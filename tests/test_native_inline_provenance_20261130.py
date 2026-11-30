@@ -22,12 +22,14 @@ def test_literal_body_preserves_bytes_and_refuses_expanding_delimiter():
     assert MODULE.python_bodies(command.removesuffix("PY\n")) == []
 
 
-def test_capture_links_own_commands_without_executing_or_reinventing(tmp_path):
+@pytest.mark.parametrize("missing_category", [None, "notes"])
+def test_capture_links_own_commands_without_executing_or_reinventing(tmp_path, missing_category):
     raw, workspace, output = tmp_path / "raw", tmp_path / "work", tmp_path / "capture"
     raw.mkdir()
     workspace.mkdir()
     for category in ("inputs", "notes", "outputs", "acquisitions"):
-        (workspace / category).mkdir()
+        if category != missing_category:
+            (workspace / category).mkdir()
     (workspace / "outputs/result.json").write_bytes(b'{"partial":true}\n')
     command = "python - <<'PY'\nraise RuntimeError('must never execute')\nPY"
     source = "await tools.exec_command({cmd:" + json.dumps(command) + "});"
@@ -51,6 +53,7 @@ def test_capture_links_own_commands_without_executing_or_reinventing(tmp_path):
     assert row["actual_execution"] == "not_established_from_literal_candidate"
     assert result["streams"][0]["trailing_partial_line"] is True
     assert result["workspace_files"][0]["path"] == "outputs/result.json"
+    assert result["workspace_categories"]["notes"] == ("absent_at_capture" if missing_category else "present")
     before = (output / "MANIFEST.json").read_bytes()
     with pytest.raises(ValueError, match="new directory"):
         MODULE.capture(raw, workspace, output)
@@ -68,3 +71,19 @@ def test_unused_and_comment_literals_do_not_hide_dynamic_call(tmp_path):
     assert [row["command"] for row in candidates] == [b"comment only", b"unused object"]
     assert streams[0]["unresolved_exec_calls"][0]["call_id"] == "ambiguous"
     assert all(row["tool_source"] == source.encode() for row in candidates)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "file"])
+def test_absent_category_does_not_hide_invalid_existing_entry(tmp_path, kind):
+    raw, workspace = tmp_path / "raw", tmp_path / "work"
+    raw.mkdir()
+    workspace.mkdir()
+    for category in ("inputs", "outputs", "acquisitions"):
+        (workspace / category).mkdir()
+    (raw / "worker-rollout.jsonl").write_text(json.dumps({"timestamp": "2026-11-30T19:01:00Z", "payload": {"id": "own-session"}}) + "\n")
+    if kind == "symlink":
+        (workspace / "notes").symlink_to(tmp_path / "missing-target")
+    else:
+        (workspace / "notes").write_bytes(b"not a directory")
+    with pytest.raises(ValueError, match="symlink" if kind == "symlink" else "directory"):
+        MODULE.capture(raw, workspace, tmp_path / "capture")

@@ -114,7 +114,7 @@ separate audits; preserving their producer code does not approve their content.
 
 ## Validation and limits
 
-Three focused offline tests verify byte-preserving extraction, refusal to extract
+Six focused offline test cases verify byte-preserving extraction, refusal to extract
 an unquoted or unterminated heredoc, exact native event linkage, exclusion of
 inherited commands, retention of unresolved dynamic calls, partial-line handling,
 and refusal to overwrite a completed capture. An adversarial fixture combines
@@ -127,6 +127,33 @@ The first test invocation lacked its explicitly chosen durable temporary parent
 and failed during fixture setup; the parent was created and the focused tests
 passed. An initial lint run identified surplus import-block blank lines; those
 were corrected. These setup/formatting failures are not acquisition results.
+
+The first capture of a second completed worker retained its raw streams and
+extracted source files, then stopped without a completion manifest
+because the original helper unnecessarily required every category directory.
+That worker had no `notes` directory. The failed partial capture remains intact.
+The maintained helper now records an absent category as `absent_at_capture`;
+existing symlinks and non-directory entries still fail. It does not create empty
+directories in the worker workspace or infer missing historical evidence. Tests
+cover a genuinely missing directory, a dangling symlink and a regular file;
+restoring the absent-directory refusal fails the regression in a fresh process.
+
+The separately reviewed repair completed that worker's offline capture at
+2026-11-30T20:06:36Z from the unchanged frozen terminal streams. A new extraction
+directory retains 53 literal candidates and 35 quoted Python bodies, alongside
+108 current workspace file pins. It explicitly records the absent notes category.
+All 194 captured source entries passed independent checksum readback; the raw
+streams still compared equal to their originals. The original failed extraction
+and original capture-program bytes remain intact. No source acquisition or
+scientific computation was repeated.
+
+| Additional private terminal artifact role | SHA256 |
+|---|---|
+| Command-event snapshot | `a0f20231f10e618d5ad791de6aff1cf9b8f501ba902368cb12f45d3fa83f7340` |
+| Native rollout snapshot | `d5ee4689f7b8790f903a150b60f9b804df7d6a2666bb60e8c6d18f4842e622a9` |
+| Source/linkage/current-file-pin manifest | `39bd32b68531c6f70122b86facacb5494520407d8b997fdf96beefca25c25e1c` |
+| Reviewed absent-category capture successor actually used | `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da` |
+| Complete 194-entry source readback | `b249ce68dea7cc9d3f2c7e07f08cc7240572f3872cb5138c1d1900633aa5fbff` |
 
 The parser supports the observed JSON double-quoted literal `cmd` fields and
 standalone quoted Python heredocs. It is not a general JavaScript or shell parser.

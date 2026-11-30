@@ -99,7 +99,8 @@ def capture(raw_dir: Path, workspace: Path, output: Path) -> dict:
     output.mkdir(mode=0o700)
     manifest = {"schema": "native-inline-source-capture/v2", "started_at_utc": started,
                 "raw_dir": str(raw_dir), "workspace": str(workspace), "streams": streams,
-                "literal_command_candidates": [], "workspace_files": [], "scientific_approval": False,
+                "literal_command_candidates": [], "workspace_files": [], "workspace_categories": {},
+                "scientific_approval": False,
                 "actual_command_execution_established_by_capture": False,
                 "execution_replayed": False, "current_file_pins_are_historical_beforeimages": False}
 
@@ -128,8 +129,14 @@ def capture(raw_dir: Path, workspace: Path, output: Path) -> dict:
         manifest["literal_command_candidates"].append(row)
     for category in ("inputs", "notes", "outputs", "acquisitions"):
         base = workspace / category
-        if not base.is_dir() or base.is_symlink():
-            raise ValueError("expected owned input/output directory missing or symlinked")
+        if base.is_symlink():
+            raise ValueError("workspace category must not be a symlink")
+        if not base.exists():
+            manifest["workspace_categories"][category] = "absent_at_capture"
+            continue
+        if not base.is_dir():
+            raise ValueError("workspace category must be a directory when present")
+        manifest["workspace_categories"][category] = "present"
         for path in sorted(base.rglob("*")):
             if path.is_symlink():
                 raise ValueError("workspace evidence symlink requires separate handling")
