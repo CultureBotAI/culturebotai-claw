@@ -176,3 +176,42 @@ The raw streams are the preservation authority for unsupported forms. Directory
 selection and privacy review remain the caller's responsibilities. This record
 grants no new source access, science approval, calibration credit, canonical
 persistence, merge permission or change to scientific thresholds.
+
+## Subsequent completed cohort: saved sources and terminal captures
+
+Three further terminal workspaces were captured on 2026-11-30 using the same
+reviewed helper `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da`.
+Each complete native stream and command-event stream was copied and compared with
+its original. Capture occurred after the corresponding genuine terminal event;
+the observations below are preservation counts, not scientific acceptance.
+
+| Capture time UTC | Literal candidates | Quoted heredoc bodies | Current file pins | Source entries read back | Separately copied script-namespace files |
+|---|---:|---:|---:|---:|---:|
+| 21:42:44.963884 | 50 | 0 | 136 | 150 | 24 |
+| 21:42:45.122064 | 44 | 0 | 137 | 132 | 12 |
+| 21:43:00.388514 | 51 | 0 | 144 | 153 | 9 |
+
+Zero extracted heredoc bodies does not mean no Python was used. These workers
+invoked saved source files; their private script namespaces were
+copied separately, recursively compared and checksum-read back. Complete native
+streams retain prior source changes and actual command/output linkage. Final
+evidence/validation records and output hash lists are also privately copied;
+these terminal snapshots do not manufacture historical beforeimages. No source
+acquisition or scientific execution was repeated, and the capture code/tests
+remain unchanged.
+
+| Private capture manifest | SHA256 |
+|---|---|
+| First subsequent terminal | `793eacae9611bd20b0bfe67324b4df7410a401b5ef29ec8de4894f5c14de7c7b` |
+| Second subsequent terminal | `56bdf3b4ad482e1f80adde0231398f0bc35ced4766cf4afa763adff3d416de70` |
+| Third subsequent terminal | `785eefb5470e28be96d1158902087077ea57c25b0a63be4eb90b4933e1843ba8` |
+
+Separately, a synthetic parser diagnostic's exact used helper, guarded source
+snapshot and result were privately preserved without rerunning it. Their hashes
+are `00f3375483c968c6515a627983bd96ef657aa59c0e0576fe8f51beab09c28df1`,
+`a69723f873158f73fe015957480418659705555cc324ee01669dfe147430efc3` and
+`c332266ff5cf8bcc748d2de24ac70a857b68af1d79b6f16dcb0d13e4f7d4b49f`.
+The retained provenance explicitly distinguishes the reviewer's reported
+invocation and observed JSON from unavailable separate shell-exit metadata.
+It introduces no executable helper here and conveys no native admission,
+scientific credit, private payload publication or merge permission.
