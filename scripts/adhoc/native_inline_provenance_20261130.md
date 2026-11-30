@@ -155,6 +155,21 @@ scientific computation was repeated.
 | Reviewed absent-category capture successor actually used | `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da` |
 | Complete 194-entry source readback | `b249ce68dea7cc9d3f2c7e07f08cc7240572f3872cb5138c1d1900633aa5fbff` |
 
+A third completed worker's source was separately captured at
+2026-11-30T20:21:02Z, after its genuine native task-complete event at
+20:19:43.013Z. The unchanged reviewed category-aware helper retained 72 literal
+candidates and 47 quoted Python bodies, with 167 current workspace file pins.
+Its absent notes category is explicit. All 263 captured source entries passed
+checksum readback, and both copied raw streams compared equal to their originals.
+This was offline preservation only; scientific result validation is separate.
+
+| Third private terminal artifact role | SHA256 |
+|---|---|
+| Command-event snapshot | `dbf6bde11c483215fc6aaff71c02dd3ceae0ab2dd8d5dbf942400c7ff6db95eb` |
+| Native rollout snapshot | `0c336631120fbb9fc52a3b09e9c451fd8884759fdab8eb4e3572d9dbbcd18434` |
+| Source/linkage/current-file-pin manifest | `583f5a1bedba36684a2fd13e73762d190f7a9c6156e2de16a4224a6417fe64f0` |
+| Complete 263-entry source readback | `d558de7e3aeca2c0cdd3ef0ba022f91a1e4e168a6d729fc2dc5d6c8a9966dca9` |
+
 The parser supports the observed JSON double-quoted literal `cmd` fields and
 standalone quoted Python heredocs. It is not a general JavaScript or shell parser.
 The raw streams are the preservation authority for unsupported forms. Directory
