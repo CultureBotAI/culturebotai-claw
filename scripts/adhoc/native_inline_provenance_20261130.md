@@ -215,3 +215,23 @@ The retained provenance explicitly distinguishes the reviewer's reported
 invocation and observed JSON from unavailable separate shell-exit metadata.
 It introduces no executable helper here and conveys no native admission,
 scientific credit, private payload publication or merge permission.
+
+One further retained-source follow-up was captured privately at
+2026-11-30T22:03:18.998572Z, after native completion at22:02:18.170Z.
+The same unchanged reviewed helper retained10 literal command candidates,
+zero quoted heredoc bodies and17 current workspace file pins. All30 extracted
+source entries passed readback. Eight saved script files and eight input/output
+receipts were copied separately and compared byte-for-byte with their originals;
+complete native and command-event streams also compared equal. This was offline
+preservation, with no acquisition or scientific computation repeated.
+
+| Further private terminal artifact role | SHA256 |
+|---|---|
+| Source/linkage/current-file-pin manifest | `e94c6f851c9ebe62086ca1a1d422c02bcc0b98c0f91edc4f73e289d149471e38` |
+| Native rollout snapshot | `8d19ef8c37104851cd796ffd6ce7bf1c9b0a33d02e691093d22db6fa5a4dfce8` |
+| Command-event snapshot | `07141a3b97876c78fdf4964011f16a3dc0749dd4503613ba1fc38a40b5d8b77f` |
+| Saved script-namespace hash list | `b81622481a2283416a94a8d30f5c0136539e1b603b7e293e0f27c26b7cc8e3a4` |
+
+The same candidate-extraction, historical-beforeimage and scientific-credit
+limits apply. Exact private producer sources remain private; this addition is
+hash-only provenance, not a new executable or scientific result publication.
