@@ -363,6 +363,55 @@ messages are allowed per stage, each after new native progress and the minimum
 delay. An explicit current agent `blocked`/`prerequisite_blocked`/
 `requires_intervention` progress report stops these repairs.
 
+## Exporting cycle status
+
+`kg-microbe-workflows cycle-status-export` prints one JSON document
+(`schema_version` 1) describing where each supervised repository's goal cycle
+stands. It is read-only and offline: it reads only the runtime's
+`config.json`, `heartbeat.json`, `STOP` (existence), each target's
+`ledger.json` and `status.json`, the current cycle's archived
+`issue-scope.json`/`pr-scope.json`, and the fleet manifest. It never creates a
+ledger, never reads `completion.json`, and makes no network, `gh`, `git` or
+subprocess call.
+
+```bash
+uv run kg-microbe-workflows cycle-status-export \
+  --runtime workspace/session-orchestration/RUN [--runtime OTHER_RUN ...] \
+  [--repository-key KEY ...] [--manifest PINNED_FLEET_YAML] [--public] \
+  [--now 2026-11-30T05:10:00+00:00] [--max-age-seconds 900] [--output FILE]
+```
+
+Each row reports the pinned parent version, stage and stage key, whether the
+stage is mandatory (derived from its key, never its number), applicability, the
+supervisor and latest-tick phase with hold reasons, the portable
+`effective_profile_hash` beside the host-dependent `workflow_sha256` pin, the
+open-PR limit (a frozen stage-1 value wins over the manifest), stage-1
+inventory counts, the stage-1 budget (`unobservable` while stage 1 is active,
+since no runtime owner records it), closure obligations split into remote and
+per-host local steps, revision heads and `observed_at`. Local steps are
+`unknown`/`host_unobserved` whenever the heartbeat or durability observation is
+older than `--max-age-seconds`, or `STOP` is present and the supervisor is not
+running. `state_revision` hashes the rows with every `observed_at` removed, so it
+changes only when reported state changes (including a row crossing the
+staleness bound); the document-level `observed_at` is the oldest ok row's.
+
+Rows carry counts, closed enums, digests and timestamps only: no native
+identities, free text, titles, branch names, paths or `run_id` (only the opaque
+`run_key`). `--public` projects rows to the manifest's public membership and
+never falls back to the full fleet. `--output` writes atomically and is refused
+inside any `--runtime`; the export reports the held or pinned state it reads and
+applies no policy of its own.
+
+| Exit | Meaning |
+|---:|---|
+| 0 | every row `ok`, current and not held; no warnings |
+| 1 | usage or input error, or untrustworthy runtime identity; nothing on stdout |
+| 2 | exported, but a row is `not_initialized`/`state_invalid` or a frozen scope or verified budget is invalid |
+| 3 | exported and complete, with warnings (stale, held, unverifiable local cleanup, durability, heartbeat) |
+
+The schema is `src/kg_microbe_progress/schema/cycle-status-export.yaml`; the
+enums are closed and documented in `kg_microbe_progress.cycle_status`.
+
 ## Agent workflow
 
 Read the adopted goal and run/stage identity in the supplied `status.json`.
