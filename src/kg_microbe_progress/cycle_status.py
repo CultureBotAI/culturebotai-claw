@@ -17,13 +17,23 @@ issue/PR titles, branch names, profile/source paths and ``run_id`` (only its
 opaque ``run_key``) are never emitted. Applicability reasons are reduced to
 ``reason_recorded``.
 
+Scope: ``--public`` and ``--repository-key`` select rows, and a run (with its
+run-level warnings) is emitted only when at least one of its targets is
+selected. Claw is never a public row. A requested ``--repository-key`` that no
+given runtime supervises (or that ``--public`` excludes) is an input error.
+
+Legacy (``schema_version`` 1) ledgers record no stage keys. Their stage keys
+for stages 1-4 and the mandatory flag of stage 4 are inferred from the 1.0.0
+parent sequence, the same fallback the supervisor's ``record_stage_key`` and
+``kg_microbe_progress._stage_keys`` use; applicability is ``unknown``.
+
 Exit codes: 0 every row ok, current and not held with no warnings; 1 usage or
 input error, or an untrustworthy runtime identity (nothing on stdout); 2 the
 export was emitted but a row is ``not_initialized`` or ``state_invalid``, or a
 frozen scope or verified budget is invalid; 3 the export is complete but has
-warnings (stale, held, unverifiable local cleanup, durability alert, supervisor
-heartbeat). Every enum below is a closed set mirrored in
-``schema/cycle-status-export.yaml``.
+warnings (stale, held, unverifiable local cleanup, durability alert or
+unverified durability, supervisor heartbeat). Every enum below is a closed set
+mirrored in ``schema/cycle-status-export.yaml``.
 """
 from __future__ import annotations
 
@@ -32,6 +42,7 @@ import copy
 import functools
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -52,6 +63,7 @@ from kg_microbe_workflows import (
     PARENT_PATH,
     REQUIRED_OUTPUTS,
     WorkflowError,
+    evidence_stage_key,
     load_document,
     portable_effective_digest,
     stage_keys_for_version,
@@ -61,7 +73,16 @@ from kg_microbe_workflows.pr_maintenance import PR_MAINTENANCE_POLICY
 from kg_microbe_workflows.pr_maintenance_remote import validate_frozen_pr_scope
 from kg_microbe_workflows.session_durability import public_summary
 
-from . import PHASES, ProgressError, _blocker, atomic_write_json, digest, read_json, run_key
+from . import (
+    PHASES,
+    ProgressError,
+    _blocker,
+    _cycle_version,
+    atomic_write_json,
+    digest,
+    read_json,
+    run_key,
+)
 
 SCHEMA_VERSION = 1
 EXPORT_NAME = "cycle-status-export"
@@ -122,16 +143,25 @@ REMOTE_STEPS = (
 LOCAL_STEPS = ("delete_branch.local", "delete_worktree", "checkout_ready", "session_durability")
 WARNING_CODES = (
     "row_not_initialized", "row_state_invalid", "frozen_scope_invalid", "verified_budget_invalid",
-    "stale_observation", "held", "durability_alert", "local_cleanup_unverifiable",
-    "supervisor_heartbeat_missing", "supervisor_heartbeat_stale", "supervisor_heartbeat_future",
+    "stale_observation", "held", "durability_alert", "durability_unverified",
+    "local_cleanup_unverifiable", "supervisor_heartbeat_missing", "supervisor_heartbeat_stale",
+    "supervisor_heartbeat_future",
 )
 # Warnings that make the export a partial failure (exit 2) rather than exit 3.
 PARTIAL_FAILURE_WARNINGS = frozenset({
     "row_not_initialized", "row_state_invalid", "frozen_scope_invalid", "verified_budget_invalid",
 })
-# Steps that a no-change closure does not perform: there was no PR, no branch and
-# no worktree to remove. The supervisor verified "no open PR" instead.
-PR_ONLY_STEPS = frozenset({*REMOTE_STEPS, "delete_branch.local", "delete_worktree"})
+# Steps a no-change closure does not perform. The supervisor's validate_receipt
+# still requires a complete review with no remaining findings at the final head
+# and checkout readiness for a no_changes receipt, so independent_adversarial_review
+# and checkout_ready stay required. It forbids issues (so nothing to make, address
+# or re-review), a PR and branch cleanup, skips worktree cleanup, and never queries
+# required CI checks (verify_checks is the PR's required-check gate in
+# verify_pr_member); it verifies "no open PR" and the unchanged HEAD instead.
+NO_CHANGE_EXEMPT_STEPS = frozenset({
+    "commit_and_push_pr", "make_issues", "address_issues", "independent_rereview",
+    "verify_checks", "merge", "delete_branch.remote", "delete_branch.local", "delete_worktree",
+})
 ROW_KEYS = frozenset({
     "repository_key", "run_key", "state", "error_code", "cycle", "parent_version", "stage",
     "stage_key", "stage_count", "mandatory_stage", "applicability", "stage_plan", "status",
@@ -157,10 +187,11 @@ class _Run:
 
     def __init__(self, root: Path, run_id: str, targets: list[dict[str, Any]],
                  heartbeat_at: str | None, running: bool | None, stop_requested: bool,
-                 observation: str) -> None:
+                 observation: str, pins_manifest: bool = False) -> None:
         self.root, self.run_id, self.key = root, run_id, run_key(run_id)
         self.targets, self.heartbeat_at, self.running = targets, heartbeat_at, running
         self.stop_requested, self.observation = stop_requested, observation
+        self.pins_manifest = pins_manifest
         self.warnings: set[str] = set()
 
     def host_unobserved(self) -> bool:
@@ -174,6 +205,12 @@ def _parse_time(value: Any) -> datetime:
     result = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if result.utcoffset() is None:
         raise ValueError("timestamp requires a timezone")
+    try:
+        # Every caller later emits the value in UTC; a parseable time whose UTC
+        # form is out of range must fail here, where each caller maps ValueError.
+        result.astimezone(timezone.utc)
+    except OverflowError as error:
+        raise ValueError("timestamp is outside the representable UTC range") from error
     return result
 
 
@@ -187,6 +224,7 @@ def _sha40(value: Any) -> str | None:
 
 
 def _exists(path: Path) -> bool:
+    """True when the entry exists; any other failure to look (EACCES, ELOOP) raises OSError."""
     try:
         path.lstat()
     except FileNotFoundError:
@@ -275,14 +313,16 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
         if key in seen:
             raise ExportInputError("runtime target is duplicated")
         seen.add(key)
+        # Messages never echo the config-derived key: the runtime may be one a
+        # --public or --repository-key projection hides.
         if key == CLAW_KEY:
             expected = CLAW_GITHUB
         elif key in manifest.mechs:
             expected = manifest.mechs[key].github
         else:
-            raise ExportInputError(f"runtime target is unknown to the fleet manifest: {key}")
+            raise ExportInputError("runtime target is unknown to the fleet manifest")
         if target.get("github_repository") != expected:
-            raise ExportInputError(f"runtime target GitHub identity differs from the manifest: {key}")
+            raise ExportInputError("runtime target GitHub identity differs from the manifest")
     heartbeat_at: str | None = None
     running: bool | None = None
     observation = "missing"
@@ -300,7 +340,8 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
                        else "stale" if age > max_age else "current")
     run = _Run(root=root, run_id=run_id, targets=targets,
                heartbeat_at=heartbeat_at, running=running,
-               stop_requested=_exists(root / "STOP"), observation=observation)
+               stop_requested=_exists(root / "STOP"), observation=observation,
+               pins_manifest=bool(config.get("manifest_path")))
     if observation != "current":
         run.warnings.add(f"supervisor_heartbeat_{observation}:{run.key}")
     return run
@@ -308,7 +349,10 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
 
 def _effective_stage_plan(effective: dict[str, Any], keys: tuple[str, ...]) -> list[dict[str, Any]]:
     stages = effective.get("stages")
-    if not isinstance(stages, list) or any(not isinstance(item, dict) for item in stages):
+    if not isinstance(stages, list) or any(
+        not isinstance(item, dict) or type(item.get("stage")) is not int for item in stages
+    ):
+        # Strictly int: True == 1 and 1.0 == 1 would pass the position check below.
         raise _RowInvalid("malformed_ledger")
     if [(item.get("stage"), item.get("key")) for item in stages] != list(enumerate(keys, 1)):
         raise _RowInvalid("stage_key_mismatch")
@@ -342,16 +386,42 @@ def _pinned_version(ledger: dict[str, Any], effective: dict[str, Any], cycle: in
 
 
 def _record_version(ledger: dict[str, Any], record: dict[str, Any]) -> str:
-    versions = ledger.get("cycle_versions") or {}
-    version = record.get("parent_version") or versions.get(str(record.get("cycle", 1))) or "1.0.0"
-    if version not in KNOWN_PARENT_VERSIONS:
+    """A closure record's parent version through kg_microbe_progress._cycle_version.
+
+    The supervisor's record_stage_key prefers the ledger's cycle history over the
+    record's own parent_version; _cycle_version requires them to agree when both
+    exist, so the answer matches whenever the supervisor's is unambiguous.
+    """
+    versions = ledger.get("cycle_versions", {})
+    if not isinstance(versions, dict):
+        raise _RowInvalid("malformed_ledger")
+    candidates = []
+    if "parent_version" in record:
+        candidates.append(record["parent_version"])
+    if str(record.get("cycle", 1)) in versions:
+        candidates.append(versions[str(record.get("cycle", 1))])
+    if any(not isinstance(value, str) for value in candidates):
+        raise _RowInvalid("malformed_ledger")
+    if any(value not in KNOWN_PARENT_VERSIONS for value in candidates):
         raise _RowInvalid("unsupported_parent_version")
-    return str(version)
+    try:
+        return _cycle_version(ledger, record)
+    except ProgressError as error:
+        raise _RowInvalid("cycle_version_conflict") from error
 
 
 def _record_stage_key(ledger: dict[str, Any], record: dict[str, Any]) -> str | None:
-    if isinstance(record.get("stage_key"), str):
+    """Mirror the supervisor's record_stage_key: stage_key, evidence, then cycle version."""
+    if record.get("stage_key"):
+        if not isinstance(record["stage_key"], str):
+            raise _RowInvalid("malformed_ledger")
         return str(record["stage_key"])
+    evidence = record.get("goal_evidence_snapshot")
+    if evidence:
+        try:
+            return evidence_stage_key(evidence)
+        except (WorkflowError, AttributeError, TypeError) as error:
+            raise _RowInvalid("malformed_ledger") from error
     keys = stage_keys_for_version(_record_version(ledger, record))
     stage = record.get("stage")
     return keys[stage - 1] if type(stage) is int and 0 < stage <= len(keys) else None
@@ -368,11 +438,11 @@ def _completed(ledger: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _read_scope(path: Path) -> tuple[str, dict[str, Any] | None]:
-    if not _exists(path):
-        return "absent", None
     try:
+        if not _exists(path):
+            return "absent", None
         return "present", read_json(path)
-    except ProgressError:
+    except (ProgressError, OSError):
         return "invalid", None
 
 
@@ -543,7 +613,7 @@ def _obligations(ledger: dict[str, Any], records: list[dict[str, Any]], version:
             outcome, verified_at = verification["status"], _utc(verification["verified_at"])
 
     def item(step: str, *, required: bool = True, reason: str | None = None) -> dict[str, Any]:
-        if outcome == "no_changes" and step in PR_ONLY_STEPS:
+        if outcome == "no_changes" and step in NO_CHANGE_EXEMPT_STEPS:
             required, reason = False, "no_change_closure"
         if not required:
             return {"step": step, "required": False, "status": "not_required", "reason": reason,
@@ -571,8 +641,12 @@ def _obligations(ledger: dict[str, Any], records: list[dict[str, Any]], version:
             if entry["status"] != "not_required":
                 entry.update(status="unknown", reason="host_unobserved", evidence_at=None)
         warnings.add(f"local_cleanup_unverifiable:{run.key}")
-    elif local[3]["status"] != "verified":
+    elif local[3]["reason"] == "durability_alert":
         warnings.add(f"durability_alert:{scope_tag}")
+    elif local[3]["status"] != "verified":
+        # not_observed, not_collected, durability_unknown or durability_invalid:
+        # nothing was found wrong, but nothing was verified either.
+        warnings.add(f"durability_unverified:{scope_tag}")
     return {"goal": goal, "remote": remote, "local": local}
 
 
@@ -608,20 +682,36 @@ def _durability_item(status: dict[str, Any] | None, now: datetime, max_age: int)
 
 def _status_file(row_dir: Path, run: _Run, key: str) -> dict[str, Any] | None:
     path = row_dir / "status.json"
-    if not _exists(path):
-        return None
     try:
+        if not _exists(path):
+            return None
         status = read_json(path)
         _parse_time(status.get("updated_at"))
-    except (ProgressError, ValueError) as error:
+    except (ProgressError, ValueError, OSError) as error:
         raise _RowInvalid("unreadable_status") from error
     if status.get("run_id") != run.run_id or status.get("repository_key") != key:
         raise _RowInvalid("identity_mismatch")
     return status
 
 
-def _latest_tick(status: dict[str, Any] | None) -> dict[str, Any] | None:
+def _latest_tick(status: dict[str, Any] | None, cycle: int, stage: int, observed: datetime,
+                 now: datetime) -> dict[str, Any] | None:
+    """The supervisor's latest status.json tick, tied to the ledger's current goal.
+
+    The supervisor saves the ledger before it writes status.json (with that
+    tick's cycle and stage), so between the two a status.json still describes
+    the previous goal. A tick for another goal that is no newer than the
+    ledger's own observation is that superseded tick: it is not reported and
+    cannot hold this goal. Any other tick is reported, so an unexplained newer
+    tick still holds. A tick dated in the future makes the row state_invalid.
+    """
     if status is None:
+        return None
+    updated = _parse_time(status["updated_at"])
+    if (now - updated).total_seconds() < -FUTURE_TOLERANCE_SECONDS:
+        raise _RowInvalid("future_observation")
+    goal = (status.get("cycle"), status.get("stage"))
+    if (any(type(value) is not int for value in goal) or goal != (cycle, stage)) and updated <= observed:
         return None
     phase = status.get("phase")
     decision = status.get("decision")
@@ -637,13 +727,15 @@ def _row(run: _Run, target: dict[str, Any], now: datetime, max_age: int,
     key = target["repository_key"]
     tag = f"{run.key}/{key}"
     row_dir = run.root / key
-    if _exists(row_dir) and (row_dir.resolve() != row_dir or not row_dir.is_dir()):
-        return _row_skeleton(key, run.key, "state_invalid", "unreadable_ledger")
-    if not _exists(row_dir / "ledger.json"):
-        return _row_skeleton(key, run.key, "not_initialized", "ledger_absent")
     try:
+        # Every filesystem look at the row is row-scoped: an unreadable target
+        # directory must not abort the sibling rows (or print its path).
+        if _exists(row_dir) and (row_dir.resolve() != row_dir or not row_dir.is_dir()):
+            return _row_skeleton(key, run.key, "state_invalid", "unreadable_ledger")
+        if not _exists(row_dir / "ledger.json"):
+            return _row_skeleton(key, run.key, "not_initialized", "ledger_absent")
         ledger = read_json(row_dir / "ledger.json")
-    except ProgressError:
+    except (ProgressError, OSError):
         return _row_skeleton(key, run.key, "state_invalid", "unreadable_ledger")
     row_warnings: set[str] = set()
     try:
@@ -719,7 +811,7 @@ def _ok_row(run: _Run, target: dict[str, Any], ledger: dict[str, Any], row_dir: 
     stage_key: str | None = current["stage_key"] if current else None
     phase = ledger.get("phase")
     phase = phase if isinstance(phase, str) and phase in PHASES else "unknown"
-    latest = _latest_tick(status_file)
+    latest = _latest_tick(status_file, cycle, stage, observed, now)
     blocker = _blocker(ledger.get("blocked_reason"), phase)
     reasons = []
     if phase in HELD_PHASES:
@@ -788,11 +880,15 @@ def _ok_row(run: _Run, target: dict[str, Any], ledger: dict[str, Any], row_dir: 
 def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime,
                  repository_keys: list[str] | None = None,
                  public: bool = False, max_age_seconds: int = DEFAULT_MAX_AGE_SECONDS,
+                 manifest_explicit: bool = True,
                  ) -> tuple[dict[str, Any], int]:
     """Build and validate the export document and return it with its exit code.
 
     Raises ExportInputError (exit 1) for anything that makes the runtime
     identity untrustworthy; row-scoped corruption is reported in the row.
+    ``manifest_explicit`` is False when the CLI fell back to the packaged
+    manifest; a runtime whose config pins its own manifest is then refused,
+    because identities and the unfrozen open-PR limit would come from another file.
     """
     if now.utcoffset() is None:
         raise ExportInputError("export time requires a timezone")
@@ -800,7 +896,10 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
         raise ExportInputError("max-age-seconds must be a positive integer")
     if not runtimes:
         raise ExportInputError("at least one runtime is required")
-    now = now.astimezone(timezone.utc)
+    try:
+        now = now.astimezone(timezone.utc)
+    except OverflowError as error:
+        raise ExportInputError("export time is outside the representable UTC range") from error
     selected = None
     if repository_keys:
         unknown = [key for key in repository_keys if key != CLAW_KEY and key not in manifest.mechs]
@@ -816,9 +915,15 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
         if any(existing.key == run.key for existing in runs):
             raise ExportInputError("two runtimes belong to the same supervisor run")
         runs.append(run)
+    if not manifest_explicit and any(run.pins_manifest for run in runs):
+        raise ExportInputError("a runtime config pins a fleet manifest; pass it with --manifest")
+    # A run is in scope only through a selected target; a run the projection
+    # hides contributes no runs[] entry, no heartbeat warning and no exit code.
+    visible = [run for run in runs
+               if any(target["repository_key"] in allowed for target in run.targets)]
     warnings: set[str] = set()
     rows: list[dict[str, Any]] = []
-    for run in runs:
+    for run in visible:
         warnings.update(run.warnings)
         for target in run.targets:
             if target["repository_key"] not in allowed:
@@ -829,8 +934,16 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
             rows.append(row)
     order = {CLAW_KEY: -1, **{key: index for index, key in enumerate(manifest.keys)}}
     rows.sort(key=lambda row: (order[row["repository_key"]], row["run_key"]))
+    if selected is not None:
+        present = {row["repository_key"] for row in rows}
+        missing = [key for key in (CLAW_KEY, *manifest.keys) if key in selected and key not in present]
+        if missing:
+            # An explicit request that yields no row is an input error, never an
+            # empty success; the key echoed is the caller's own validated argument.
+            raise ExportInputError("requested repository key has no row in the given runtimes "
+                                   f"under this projection: {missing[0]}")
     supervised = {row["repository_key"] for row in rows}
-    supervised |= {target["repository_key"] for run in runs for target in run.targets}
+    supervised |= {target["repository_key"] for run in visible for target in run.targets}
     unsupervised = [key for key in manifest.keys if key in allowed and key not in supervised]
     ok_times = [row["observed_at"] for row in rows if row["state"] == "ok"]
     oldest = min(ok_times, key=_parse_time) if ok_times else None
@@ -846,12 +959,57 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
         "runs": [{"run_key": run.key, "supervisor": {
             "heartbeat_at": run.heartbeat_at, "running": run.running,
             "stop_requested": run.stop_requested, "observation": run.observation}}
-            for run in sorted(runs, key=lambda item: item.key)],
+            for run in sorted(visible, key=lambda item: item.key)],
         "unsupervised_repository_keys": unsupervised,
         "repositories": copy.deepcopy(rows),
     }
     validate_document(document)
     return document, exit_code
+
+
+_ABSOLUTE_PATH = re.compile(r"(?<![\w.~-])/[^\s'\":,;()\[\]]+")
+
+
+def _error_text(error: BaseException) -> str:
+    """One stderr line that never carries an absolute path: an OSError keeps its
+    reason and the file's name; other messages have absolute paths cut to names."""
+    if isinstance(error, OSError):
+        reason = error.strerror or type(error).__name__
+        filename = error.filename
+        if isinstance(filename, (str, bytes, os.PathLike)):
+            return f"{reason} ({Path(os.fsdecode(filename)).name})"
+        return reason
+    return _ABSOLUTE_PATH.sub(lambda match: Path(match.group()).name or "/", str(error))
+
+
+def refuse_output_inside_runtime(output: Path, runtimes: list[Path]) -> None:
+    """Refuse an output path whose directory is, or is inside, a runtime.
+
+    Compared by device and inode, never by spelling: a case-variant path on a
+    case-insensitive filesystem, a symlinked ancestor or a ``..`` walk names the
+    same directory under another string. Both the path handed to the writer and
+    its resolved form are walked, skipping components that do not exist yet.
+    """
+    protected = set()
+    for runtime in runtimes:
+        try:
+            info = os.stat(Path(runtime).absolute())
+        except OSError as error:
+            raise ExportInputError("runtime must be an existing directory without symlink aliases") from error
+        protected.add((info.st_dev, info.st_ino))
+    try:
+        resolved = output.resolve()
+    except (OSError, RuntimeError) as error:
+        raise ExportInputError("cannot verify that the output is outside every runtime") from error
+    for candidate in (output, *output.parents, resolved, *resolved.parents):
+        try:
+            info = os.stat(candidate)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as error:
+            raise ExportInputError("cannot verify that the output is outside every runtime") from error
+        if (info.st_dev, info.st_ino) in protected:
+            raise ExportInputError("output must not be inside a supervisor runtime")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -869,7 +1027,9 @@ def build_parser(prog: str = "kg-microbe-workflows cycle-status-export") -> argp
                         help="supervisor runtime directory; repeatable")
     parser.add_argument("--repository-key", action="append", default=[],
                         help="limit rows to this repository key; repeatable")
-    parser.add_argument("--manifest", type=Path, help="pinned fleet manifest (default: packaged)")
+    parser.add_argument("--manifest", type=Path,
+                        help="pinned fleet manifest (default: packaged); required when a "
+                             "runtime config pins one")
     parser.add_argument("--public", action="store_true",
                         help="project rows to the manifest's public membership")
     parser.add_argument("--now", help="timezone-aware export time (default: current UTC)")
@@ -887,16 +1047,13 @@ def main(argv: list[str] | None = None) -> int:
         output = None
         if args.output is not None:
             output = Path(args.output).absolute()
-            resolved = output.resolve()
-            for runtime in args.runtime:
-                if resolved.is_relative_to(Path(runtime).absolute().resolve()):
-                    raise ExportInputError("output must not be inside a supervisor runtime")
+            refuse_output_inside_runtime(output, args.runtime)
             if output.is_symlink():
                 raise ExportInputError("refuse to replace a symlink")
         manifest = load_fleet_manifest(args.manifest)
         document, code = build_export(
             args.runtime, manifest=manifest, now=now, repository_keys=args.repository_key, public=args.public,
-            max_age_seconds=args.max_age_seconds)
+            max_age_seconds=args.max_age_seconds, manifest_explicit=args.manifest is not None)
         raw = canonical_bytes(document)
         if output is not None:
             atomic_write_json(output, document)
@@ -905,5 +1062,5 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.flush()
         return code
     except (ProgressError, WorkflowError, ValueError, OSError) as error:
-        print(f"error: {error}", file=sys.stderr)
+        print(f"error: {_error_text(error)}", file=sys.stderr)
         return 1

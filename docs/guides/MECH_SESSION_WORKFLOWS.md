@@ -391,23 +391,43 @@ since no runtime owner records it), closure obligations split into remote and
 per-host local steps, revision heads and `observed_at`. Local steps are
 `unknown`/`host_unobserved` whenever the heartbeat or durability observation is
 older than `--max-age-seconds`, or `STOP` is present and the supervisor is not
-running. `state_revision` hashes the rows with every `observed_at` removed, so it
-changes only when reported state changes (including a row crossing the
-staleness bound); the document-level `observed_at` is the oldest ok row's.
+running. After a no-change closure the PR, issue, re-review, required-check,
+merge and branch/worktree steps are `not_required`, while the adversarial review
+and checkout readiness stay required, as the supervisor's receipt validation
+demands. `durability_alert` warns only of an alert the observation reports; a
+missing, uncollected, unknown or invalid observation warns `durability_unverified`.
+`latest_tick` is the supervisor's `status.json` tick, omitted when it records
+another cycle or stage and is no newer than the ledger's observation (the window
+between the supervisor's ledger save and its status write); a tick dated in the
+future makes the row `state_invalid` (`future_observation`). A `schema_version` 1
+ledger records no stage keys: its stage 1-4 keys and stage 4's mandatory flag are
+inferred from the 1.0.0 sequence (the supervisor's own fallback), with
+applicability `unknown`. `state_revision` hashes the rows with every
+`observed_at` removed, so it changes only when reported state changes (including
+a row crossing the staleness bound); the document-level `observed_at` is the
+oldest ok row's.
 
 Rows carry counts, closed enums, digests and timestamps only: no native
 identities, free text, titles, branch names, paths or `run_id` (only the opaque
-`run_key`). `--public` projects rows to the manifest's public membership and
-never falls back to the full fleet. `--output` writes atomically and is refused
-inside any `--runtime`; the export reports the held or pinned state it reads and
-applies no policy of its own.
+`run_key`). `--public` (the manifest's public membership, never the full fleet;
+claw is never public) and `--repository-key` select rows, and a run with its
+run-level warnings appears only when one of its targets is selected. A requested
+key with no row in the given runtimes, or one `--public` excludes, is an input
+error. `unsupervised_repository_keys` lists manifest Mechs only. When a runtime's
+`config.json` pins `manifest_path`, pass that manifest with `--manifest`;
+otherwise the export refuses rather than judge identities and the unfrozen
+open-PR limit against the packaged copy. `--output` writes atomically and is
+refused when its directory is, or is inside, any `--runtime`, compared by device
+and inode so a case-variant or aliased spelling cannot reach supervisor state.
+Error messages name files, never absolute paths. The export reports the held or
+pinned state it reads and applies no policy of its own.
 
 | Exit | Meaning |
 |---:|---|
 | 0 | every row `ok`, current and not held; no warnings |
-| 1 | usage or input error, or untrustworthy runtime identity; nothing on stdout |
+| 1 | usage or input error (including a requested key with no row, or a pinned manifest not passed), or untrustworthy runtime identity; nothing on stdout |
 | 2 | exported, but a row is `not_initialized`/`state_invalid` or a frozen scope or verified budget is invalid |
-| 3 | exported and complete, with warnings (stale, held, unverifiable local cleanup, durability, heartbeat) |
+| 3 | exported and complete, with warnings (stale, held, unverifiable local cleanup, durability alert or unverified durability, heartbeat) |
 
 The schema is `src/kg_microbe_progress/schema/cycle-status-export.yaml`; the
 enums are closed and documented in `kg_microbe_progress.cycle_status`.

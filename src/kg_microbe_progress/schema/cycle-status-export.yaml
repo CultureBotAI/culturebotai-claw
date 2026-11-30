@@ -32,8 +32,11 @@ types:
     typeof: string
     pattern: ^[0-9a-f]{24}$
   Timestamp:
+    description: UTC in the one form the exporter emits (the isoformat of an aware
+      UTC datetime), which Python 3.9 datetime.fromisoformat also parses, so no Z
+      suffix, no other offset, and no or exactly six fractional digits.
     typeof: string
-    pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$
+    pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?\+00:00$
   RepositoryKey:
     typeof: string
     pattern: ^[a-z][a-z0-9_-]*$
@@ -59,7 +62,7 @@ types:
   WarningCode:
     description: A closed warning code scoped to a run key, or a run key and repository key.
     typeof: string
-    pattern: ^(row_not_initialized|row_state_invalid|frozen_scope_invalid|verified_budget_invalid|stale_observation|held|durability_alert|local_cleanup_unverifiable|supervisor_heartbeat_missing|supervisor_heartbeat_stale|supervisor_heartbeat_future):[0-9a-f]{24}(?:/[a-z][a-z0-9_-]*)?$
+    pattern: ^(row_not_initialized|row_state_invalid|frozen_scope_invalid|verified_budget_invalid|stale_observation|held|durability_alert|durability_unverified|local_cleanup_unverifiable|supervisor_heartbeat_missing|supervisor_heartbeat_stale|supervisor_heartbeat_future):[0-9a-f]{24}(?:/[a-z][a-z0-9_-]*)?$
 enums:
   ExportName:
     permissible_values:
@@ -260,6 +263,9 @@ classes:
         range: boolean
         required: true
       latest_tick:
+        description: The supervisor's status.json tick; null when absent, or when it
+          records another cycle or stage than the ledger's and is no newer than the
+          ledger's observation (a tick dated in the future invalidates the row).
         range: LatestTick
         inlined: true
   Pinning:
@@ -517,6 +523,8 @@ classes:
         multivalued: true
         required: true
       runs:
+        description: Runs with at least one target selected by --public and
+          --repository-key; a run with none is omitted with its warnings.
         range: Run
         multivalued: true
         inlined_as_list: true

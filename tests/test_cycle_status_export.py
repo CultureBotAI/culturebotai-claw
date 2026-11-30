@@ -10,12 +10,14 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
+import tomllib
 from dataclasses import replace
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
@@ -126,12 +128,18 @@ def durability(state="healthy", at=SEEN):
 
 
 def write_status(root, key=KEY, *, phase="waiting", updated=SEEN, blocker=None,
-                 session=None, with_durability=True):
+                 session=None, with_durability=True, goal=None):
+    """Like the supervisor, record the tick's cycle and stage from the saved ledger."""
     decision = {"phase": phase, "reason": "PRIVATE_DECISION_REASON"}
     if blocker is not None:
         decision["blocker"] = blocker
+    if goal is None:
+        ledger_path = root / key / "ledger.json"
+        saved = json.loads(ledger_path.read_text()) if ledger_path.is_file() else {}
+        goal = (saved.get("cycle", 1), saved.get("stage", 0))
     write(root / key / "status.json", {
-        "run_id": root.name, "repository_key": key, "phase": phase, "decision": decision,
+        "run_id": root.name, "repository_key": key, "cycle": goal[0], "stage": goal[1],
+        "phase": phase, "decision": decision,
         "updated_at": updated, "observation": {"summary": "PRIVATE_OBSERVATION"},
         "current_goal": "PRIVATE_GOAL", "last_step": "PRIVATE_STEP",
         "agent_progress": "PRIVATE_PROGRESS", "receipt_template": {"note": "PRIVATE_TEMPLATE"},
@@ -427,18 +435,29 @@ def test_closure_obligations_split_remote_and_local_by_parent(tmp_path):
     assert code == 0
 
 
-def test_no_change_predecessor_marks_pr_steps_not_required(tmp_path):
+def test_no_change_predecessor_keeps_the_steps_validate_receipt_requires(tmp_path):
+    # validate_receipt requires, for a no_changes receipt too, a complete review
+    # with no remaining findings at the final head and checkout readiness (#1305).
     root = make_runtime(tmp_path)
     make_ledger(tmp_path, root, stage=3, completed_stages=[closure(1, 2, status="no_changes")])
     write_status(root)
-    document, _ = export(root)
+    document, code = export(root)
     obligations = row(document)["closure_obligations"]
     statuses = {item["step"]: (item["status"], item["reason"])
                 for item in obligations["remote"] + obligations["local"]}
-    assert statuses["merge"] == ("not_required", "no_change_closure")
-    assert statuses["delete_branch.local"] == ("not_required", "no_change_closure")
-    assert statuses["checkout_ready"] == ("verified", None)
+    exempt = ("not_required", "no_change_closure")
+    assert statuses == {
+        "commit_and_push_pr": exempt, "independent_adversarial_review": ("verified", None),
+        "make_issues": exempt, "address_issues": exempt, "independent_rereview": exempt,
+        "verify_checks": exempt, "merge": exempt, "delete_branch.remote": exempt,
+        "delete_branch.local": exempt, "delete_worktree": exempt,
+        "checkout_ready": ("verified", None), "session_durability": ("verified", None),
+    }
+    review = next(item for item in obligations["remote"]
+                  if item["step"] == "independent_adversarial_review")
+    assert review["required"] is True and review["evidence_at"] == SEEN
     assert row(document)["revision"]["last_verified_head"] == "e" * 40
+    assert code == 0
 
 
 def test_offline_host_local_obligations_unknown_never_verified(tmp_path):
@@ -474,6 +493,8 @@ def test_missing_ledger_is_not_initialized_and_makes_no_external_call(tmp_path, 
     for owner, name in ((subprocess, "run"), (subprocess, "Popen"), (socket, "socket"),
                         (socket, "create_connection")):
         monkeypatch.setattr(owner, name, refuse)
+    # A cold schema build must be offline too, whatever ran before this test.
+    cs.json_schema.cache_clear()
     document, code = export(root)
     assert (row(document)["state"], row(document)["error_code"]) == ("not_initialized", "ledger_absent")
     assert row(document, OTHER)["state"] == "ok"
@@ -517,7 +538,43 @@ def _corrupt(case, root, ledger):
     elif case == "repository_directory_is_file":
         shutil.rmtree(root / KEY)
         (root / KEY).write_text("not a directory")
+    elif case in EFFECTIVE_EDITS:
+        EFFECTIVE_EDITS[case](ledger["workflow"]["effective"])
+        repin(ledger)
+        save(root, KEY, ledger)
+    elif case in LEDGER_EDITS:
+        save(root, KEY, {**ledger, **LEDGER_EDITS[case]})
+    elif case == "status_truncated":
+        write_status(root)
+        (root / KEY / "status.json").write_text('{"run_id": "run-one", "repos')
+    elif case == "status_foreign_run_id":
+        write_status(root)
+        status = json.loads((root / KEY / "status.json").read_text())
+        write(root / KEY / "status.json", {**status, "run_id": "another-run"})
+    elif case == "record_contradicts_cycle_history":
+        # The record says 2.0.0 while the ledger's cycle history says 2.1.0 for
+        # cycle 1; the supervisor would pick the history, the export refuses.
+        save(root, KEY, {**ledger, "completed_stages": [closure(1, 2, version="2.0.0")]})
 
+
+def _swap_stage_keys(effective):
+    stages = effective["stages"]
+    stages[1]["key"], stages[2]["key"] = stages[2]["key"], stages[1]["key"]
+
+
+EFFECTIVE_EDITS = {
+    "unknown_parent_version": lambda effective: effective.update(parent_version="9.9.9"),
+    "closure_policy_reordered": lambda effective: effective["closure_policy"]["steps"].reverse(),
+    "stage_keys_swapped": _swap_stage_keys,
+    "bool_stage_in_plan": lambda effective: effective["stages"][0].update(stage=True),
+    "float_stage_in_plan": lambda effective: effective["stages"][0].update(stage=1.0),
+}
+LEDGER_EDITS = {
+    "cycle_zero": {"cycle": 0},
+    "observation_not_a_time": {"last_observed_at": "yesterday"},
+    "observation_overflows_utc": {"last_observed_at": "0001-01-01T00:30:00+01:00"},
+    "schema_version_3": {"schema_version": 3},
+}
 
 CORRUPT_CASES = {
     "duplicate_key": "unreadable_ledger", "symlink": "unreadable_ledger",
@@ -529,6 +586,18 @@ CORRUPT_CASES = {
     "unhashable_verification_status": "malformed_ledger",
     "legacy_cycle_versions_list": "malformed_ledger",
     "repository_directory_is_file": "unreadable_ledger",
+    "unknown_parent_version": "unsupported_parent_version",
+    "closure_policy_reordered": "closure_policy_mismatch",
+    "stage_keys_swapped": "stage_key_mismatch",
+    "bool_stage_in_plan": "malformed_ledger",
+    "float_stage_in_plan": "malformed_ledger",
+    "cycle_zero": "invalid_cycle",
+    "observation_not_a_time": "invalid_observation",
+    "observation_overflows_utc": "invalid_observation",
+    "schema_version_3": "unsupported_ledger_schema",
+    "status_truncated": "unreadable_status",
+    "status_foreign_run_id": "identity_mismatch",
+    "record_contradicts_cycle_history": "cycle_version_conflict",
 }
 
 
@@ -771,7 +840,7 @@ def test_packaged_frozen_issue_scope_matches_supervisor(tmp_path):
     for scope in (tampered, drifted):
         with pytest.raises(ValueError):
             validate_frozen_issue_scope(scope, github(KEY))
-        with pytest.raises(Exception):
+        with pytest.raises(supervisor.SupervisorError):
             supervisor.validate_frozen_issue_scope(scope, target)
 
 
@@ -900,9 +969,311 @@ def test_schema_rejects_unknown_keys_and_values(tmp_path):
             cs.validate_document(altered)
 
 
-def test_packaged_schema_ships_with_the_wheel_data():
-    from importlib.resources import files
+def test_schema_is_declared_package_data():
+    # The wheel ships only what package-data declares (include-package-data is
+    # false); this checks the declaration rather than building a wheel.
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    setuptools = project["tool"]["setuptools"]
+    assert setuptools["include-package-data"] is False
+    globs = setuptools["package-data"]["kg_microbe_progress"]
+    relative = cs.SCHEMA_PATH.relative_to(Path(cs.__file__).parent).as_posix()
+    assert relative == "schema/cycle-status-export.yaml"
+    assert any(PurePosixPath(relative).match(pattern) for pattern in globs), globs
 
-    schema = files("kg_microbe_progress").joinpath("schema/cycle-status-export.yaml")
-    assert schema.is_file()
-    assert os.path.basename(str(cs.SCHEMA_PATH)) == "cycle-status-export.yaml"
+
+def test_output_guard_compares_directory_identity_not_spelling(tmp_path, capsys, monkeypatch):
+    # Emulate a resolver that keeps an alias's spelling, as macOS does for a
+    # case-variant path (#1306): only a device/inode comparison can see through it.
+    root = clean(tmp_path)
+    ledger = (root / KEY / "ledger.json").read_bytes()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self.absolute())
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW,
+                             "--output", alias / KEY / "ledger.json")
+    assert (code, out) == (1, "") and "inside a supervisor runtime" in err
+    assert (root / KEY / "ledger.json").read_bytes() == ledger
+    code, out, _ = run_cli(capsys, "--runtime", root, "--now", NOW,
+                           "--output", alias / "new-directory" / "status.json")
+    assert (code, out) == (1, "") and not (root / "new-directory").exists()
+
+
+def test_output_guard_refuses_case_variant_runtime_path(tmp_path, capsys):
+    root = clean(tmp_path)
+    variant = root.parent / root.name.upper()
+    if not variant.exists() or not os.path.samefile(variant, root):
+        pytest.skip("filesystem is case-sensitive: a case variant is another directory")
+    ledger = (root / KEY / "ledger.json").read_bytes()
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW,
+                             "--output", variant / KEY / "ledger.json")
+    assert (code, out) == (1, "") and "inside a supervisor runtime" in err
+    assert (root / KEY / "ledger.json").read_bytes() == ledger
+
+
+def two_runs(tmp_path):
+    shown = clean(tmp_path)
+    hidden = make_runtime(tmp_path, "run-hidden", keys=(OTHER,), heartbeat=OLD)
+    make_ledger(tmp_path, hidden, OTHER)
+    write_status(hidden, OTHER)
+    return shown, hidden
+
+
+def test_public_and_key_projections_scope_runs_and_run_warnings(tmp_path):
+    shown, hidden = two_runs(tmp_path)
+    manifest = fleet({OTHER: ("exclude-from-public",)})
+    unscoped, code = export(shown, hidden, manifest=manifest)
+    assert code == 3 and f"supervisor_heartbeat_stale:{progress.run_key('run-hidden')}" in (
+        unscoped["warnings"])
+    for kwargs in ({"public": True}, {"repository_keys": [KEY]}):
+        document, code = export(shown, hidden, manifest=manifest, **kwargs)
+        assert (code, document["warnings"]) == (0, []), kwargs
+        assert [item["run_key"] for item in document["runs"]] == [progress.run_key("run-one")]
+        assert progress.run_key("run-hidden") not in cs.canonical_bytes(document).decode()
+    nothing, code = export(hidden, manifest=manifest, public=True)
+    assert (nothing["runs"], nothing["repositories"], code) == ([], [], 0)
+
+
+def test_durability_alert_only_for_a_real_alert(tmp_path):
+    root = make_runtime(tmp_path, keys=(KEY, OTHER, THIRD, FOURTH))
+    for key in (KEY, OTHER, THIRD, FOURTH):
+        make_ledger(tmp_path, root, key)
+    write_status(root, KEY, session=durability("alert"))
+    write_status(root, OTHER, with_durability=False)
+    write_status(root, FOURTH, session=durability("unknown"))
+    document, code = export(root)
+    tag = progress.run_key("run-one")
+    assert sorted(document["warnings"]) == sorted([
+        f"durability_alert:{tag}/{KEY}", f"durability_unverified:{tag}/{OTHER}",
+        f"durability_unverified:{tag}/{THIRD}", f"durability_unverified:{tag}/{FOURTH}"])
+    reasons = {key: row(document, key)["closure_obligations"]["local"][3]["reason"]
+               for key in (KEY, OTHER, THIRD, FOURTH)}
+    assert reasons == {KEY: "durability_alert", OTHER: "not_collected", THIRD: "not_observed",
+                       FOURTH: "durability_unknown"}
+    assert code == 3
+
+
+def test_unreadable_target_directory_is_row_scoped(tmp_path, capsys, monkeypatch):
+    root = make_runtime(tmp_path, keys=(KEY, OTHER))
+    make_ledger(tmp_path, root, KEY)
+    make_ledger(tmp_path, root, OTHER)
+    write_status(root, OTHER)
+    blocked = root / KEY
+    lstat = Path.lstat
+
+    def refuse(self, *args, **kwargs):
+        if self == blocked or blocked in self.parents:
+            raise PermissionError(13, "Permission denied", str(self))
+        return lstat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", refuse)
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    document = json.loads(out)
+    assert (row(document)["state"], row(document)["error_code"]) == (
+        "state_invalid", "unreadable_ledger")
+    assert row(document, OTHER)["state"] == "ok"
+    assert code == 2 and str(tmp_path) not in err
+
+
+def test_unreadable_status_or_scope_is_row_scoped(tmp_path, monkeypatch, blocked_name):
+    root = make_runtime(tmp_path, keys=(KEY, OTHER))
+    make_ledger(tmp_path, root, KEY)
+    make_ledger(tmp_path, root, OTHER)
+    for key in (KEY, OTHER):
+        write_status(root, key)
+    write(root / KEY / "cycles/cycle-000001/issue-scope.json", issue_scope())
+    blocked = root / KEY / blocked_name
+    lstat = Path.lstat
+
+    def refuse(self, *args, **kwargs):
+        if self == blocked or blocked in self.parents:
+            raise PermissionError(13, "Permission denied", str(self))
+        return lstat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", refuse)
+    document, code = export(root)
+    current = row(document)
+    if blocked_name == "status.json":
+        assert (current["state"], current["error_code"]) == ("state_invalid", "unreadable_status")
+    else:
+        assert current["state"] == "ok"
+        assert current["stage1_inventory_status"]["issues"]["state"] == "invalid"
+        assert f"frozen_scope_invalid:{progress.run_key('run-one')}/{KEY}" in document["warnings"]
+    assert row(document, OTHER)["state"] == "ok"
+    assert code == 2
+
+
+test_unreadable_status_or_scope_is_row_scoped = pytest.mark.parametrize(
+    "blocked_name", ("status.json", "cycles"))(test_unreadable_status_or_scope_is_row_scoped)
+
+
+def test_out_of_range_times_are_input_errors_not_tracebacks(tmp_path, capsys):
+    root = clean(tmp_path)
+    with pytest.raises(cs.ExportInputError):
+        export(root, now="0001-01-01T00:00:00+01:00")
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", "0001-01-01T00:00:00+01:00")
+    assert (code, out) == (1, "") and "range" in err
+    write(root / "heartbeat.json", {"updated_at": "9999-12-31T23:59:59-01:00", "running": True})
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    assert (code, out) == (1, "") and "heartbeat" in err
+
+
+def test_error_messages_carry_no_paths_or_config_keys(tmp_path, capsys):
+    root = clean(tmp_path)
+    config = json.loads((root / "config.json").read_text())
+    unknown = make_runtime(tmp_path, "unknown-key")
+    write(unknown / "config.json", {**config, "run_id": "unknown-key", "targets": [
+        {**config["targets"][0], "repository_key": "privatekeyxyz"}]})
+    spoofed = make_runtime(tmp_path, "spoofed")
+    write(spoofed / "config.json", {**config, "run_id": "spoofed", "targets": [
+        {**config["targets"][0], "github_repository": "CultureBotAI/NotTraitMech"}]})
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file where the output directory should be")
+    for args in (("--runtime", unknown), ("--runtime", spoofed),
+                 ("--runtime", root, "--manifest", tmp_path / "missing" / "fleet.yaml"),
+                 ("--runtime", root, "--output", blocker / "status.json")):
+        code, out, err = run_cli(capsys, *args, "--now", NOW)
+        assert (code, out) == (1, ""), args
+        assert err.startswith("error: ") and str(tmp_path) not in err, err
+        assert "privatekeyxyz" not in err and KEY not in err, err
+    code, out, err = run_cli(capsys, "--runtime", tmp_path / "missing-runtime", "--now", NOW,
+                             "--output", tmp_path / "out" / "status.json")
+    assert (code, out) == (1, "") and str(tmp_path) not in err
+    assert "runtime must be an existing directory" in err
+
+
+def test_record_stage_key_parity_with_supervisor(tmp_path):
+    triage = {"schema_version": "2.0.0", "parent_version": "2.1.0", "stage": 1,
+              "stage_key": "open_issue_triage"}
+    cases = [  # (cycle_versions, record without stage_key unless given)
+        ({"1": "2.1.0"}, {"cycle": 1, "stage": 1, "parent_version": "2.1.0"}),
+        ({"1": "2.1.0"}, {"cycle": 1, "stage": 1}),
+        ({}, {"cycle": 1, "stage": 2, "parent_version": "2.0.0"}),
+        ({}, {"cycle": 1, "stage": 2}),
+        ({}, {"cycle": 1, "stage": 1, "goal_evidence_snapshot": triage}),
+        ({"1": "1.0.0"}, {"cycle": 1, "stage": 3, "goal_evidence_snapshot": triage}),
+        ({"1": "2.1.0"}, {"cycle": 1, "stage": 5, "stage_key": "record_review"}),
+    ]
+    for versions, record in cases:
+        ledger = {"cycle_versions": versions}
+        assert cs._record_stage_key(ledger, record) == supervisor.record_stage_key(ledger, record), (
+            versions, record)
+    # Where the history and the record disagree the supervisor trusts the history;
+    # the export reports neither and fails closed.
+    ledger, record = {"cycle_versions": {"1": "2.1.0"}}, {"cycle": 1, "stage": 1,
+                                                          "parent_version": "1.0.0"}
+    assert supervisor.record_stage_key(ledger, record) == "open_issue_triage"
+    with pytest.raises(cs._RowInvalid) as conflict:
+        cs._record_stage_key(ledger, record)
+    assert conflict.value.code == "cycle_version_conflict"
+
+
+def test_triage_closure_found_through_its_evidence_like_the_supervisor(tmp_path):
+    root = make_runtime(tmp_path)
+    record = closure(1, 1, evidence={**triage_evidence(2), "schema_version": "2.0.0",
+                                     "parent_version": "2.1.0", "stage": 1,
+                                     "stage_key": "open_issue_triage"})
+    del record["parent_version"]
+    ledger = make_ledger(tmp_path, root, stage=2, completed_stages=[record], cycle_versions={})
+    assert supervisor.record_stage_key(ledger, record) == "open_issue_triage"
+    document, _ = export(root)
+    assert row(document)["stage1_budget_state"]["state"] == "consumed"
+
+
+def test_runtime_pinning_a_manifest_requires_the_manifest_argument(tmp_path, capsys):
+    root = clean(tmp_path)
+    config = json.loads((root / "config.json").read_text())
+    write(root / "config.json", {**config, "manifest_path": str(tmp_path / "PRIVATE_FLEET.yaml")})
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    assert (code, out) == (1, "") and "--manifest" in err and "PRIVATE_FLEET" not in err
+    code, out, _ = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", MANIFEST.source)
+    assert code == 0 and json.loads(out)["repositories"]
+    assert export(root)[1] == 0
+
+
+def test_latest_tick_is_tied_to_the_ledger_goal(tmp_path):
+    root = make_runtime(tmp_path, keys=(KEY, OTHER, THIRD))
+    make_ledger(tmp_path, root, KEY, stage=4, observed=LATER)
+    make_ledger(tmp_path, root, OTHER, stage=4, observed=SEEN)
+    make_ledger(tmp_path, root, THIRD, stage=4)
+    # The ledger was saved at stage 4 before status.json was rewritten for it:
+    # the older stage-3 tick is superseded and cannot hold the new goal.
+    write_status(root, KEY, phase="blocked", blocker="repository_freshness", goal=(1, 3))
+    # A tick for another goal that is newer than the ledger is unexplained: kept.
+    write_status(root, OTHER, phase="blocked", goal=(1, 3), updated=LATER)
+    write_status(root, THIRD, updated="2026-11-30T06:00:00+00:00")
+    document, code = export(root)
+    superseded = row(document)["status"]
+    assert (superseded["latest_tick"], superseded["held"], superseded["hold_reasons"]) == (
+        None, False, [])
+    assert superseded["blocker_code"] != "repository_freshness_hold"
+    newer = row(document, OTHER)["status"]
+    assert newer["latest_tick"]["phase"] == "blocked"
+    assert newer["hold_reasons"] == ["latest_tick_held_phase"]
+    assert (row(document, THIRD)["state"], row(document, THIRD)["error_code"]) == (
+        "state_invalid", "future_observation")
+    assert code == 2
+    write_status(root, KEY, phase="blocked", goal=(1, 4), updated=LATER)
+    assert row(export(root)[0])["status"]["hold_reasons"] == ["latest_tick_held_phase"]
+
+
+def test_requested_repository_key_without_a_row_is_an_input_error(tmp_path):
+    root = clean(tmp_path, keys=(KEY, OTHER))
+    manifest = fleet({OTHER: ("exclude-from-public",)})
+    for kwargs in ({"repository_keys": [cs.CLAW_KEY]}, {"repository_keys": [THIRD]},
+                   {"repository_keys": [KEY, THIRD]},
+                   {"repository_keys": [OTHER], "public": True}):
+        with pytest.raises(cs.ExportInputError):
+            export(root, manifest=manifest, **kwargs)
+    document, code = export(root, manifest=manifest, repository_keys=[OTHER])
+    assert code == 0 and [item["repository_key"] for item in document["repositories"]] == [OTHER]
+
+
+STRICT_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?\+00:00\Z")
+
+
+def _timestamps(value, key=None):
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield from _timestamps(item, name)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _timestamps(item, key)
+    elif isinstance(value, str) and key in {"exported_at", "observed_at", "heartbeat_at",
+                                            "frozen_at", "started_at", "ended_at", "evidence_at"}:
+        yield value
+
+
+def test_timestamps_are_emitted_in_the_one_python39_compatible_form(tmp_path):
+    root = make_runtime(tmp_path, heartbeat="2026-11-30T05:05:00.25Z")
+    make_ledger(tmp_path, root, stage=2, observed="2026-11-30T06:05:00.5+01:00",
+                completed_stages=[closure(1, 1, stage_key="open_issue_triage",
+                                          evidence=triage_evidence(2),
+                                          verified_at="2026-11-30T05:01:00.123Z")])
+    write_status(root, updated="2026-11-30T05:05:00.000001+00:00")
+    document, _ = export(root, now="2026-11-30T05:10:00.5+00:00")
+    emitted = list(_timestamps(document))
+    assert len(emitted) > 10
+    assert all(STRICT_TIMESTAMP.match(value) for value in emitted), emitted
+    assert row(document)["observed_at"] == "2026-11-30T05:05:00.500000+00:00"
+    for loose in ("2026-11-30T05:10:00Z", "2026-11-30T05:10:00.5+00:00",
+                  "2026-11-30T06:10:00+01:00"):
+        altered = {**copy.deepcopy(document), "exported_at": loose}
+        with pytest.raises(progress.ProgressError):
+            cs.validate_document(altered)
+
+
+def test_legacy_stage_keys_are_inferred_from_the_1_0_0_sequence(tmp_path):
+    for stage in range(1, cs.LEGACY_LEDGER_STAGE_COUNT + 1):
+        root = make_runtime(tmp_path, f"legacy-{stage}")
+        ledger = {"schema_version": 1, "run_id": root.name, "repository_key": KEY, "stage": stage,
+                  "phase": "waiting", "last_observed_at": SEEN, "completed_stages": [],
+                  "adopted_goal": None, "awaiting_goal": False, "actions": {}, "created_at": SEEN}
+        save(root, KEY, ledger)
+        current = row(export(root)[0])
+        # The supervisor's own legacy view records no key; the inference is the
+        # 1.0.0 fallback its record_stage_key and progress._stage_keys share.
+        assert supervisor.workflow_stage_key(ledger) is None
+        inferred = supervisor.record_stage_key(ledger, {"cycle": 1, "stage": stage})
+        assert current["stage_key"] == inferred == progress._stage_keys()[stage - 1]
+        assert current["mandatory_stage"] is (inferred == "record_review")
+        assert {entry["applicability"] for entry in current["stage_plan"]} == {"unknown"}
