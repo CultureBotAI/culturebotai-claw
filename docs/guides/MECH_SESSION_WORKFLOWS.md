@@ -370,16 +370,25 @@ delay. An explicit current agent `blocked`/`prerequisite_blocked`/
 stands. It is read-only and offline: it reads only the runtime's
 `config.json`, `heartbeat.json`, `STOP` (existence), each target's
 `ledger.json` and `status.json`, the current cycle's archived
-`issue-scope.json`/`pr-scope.json`, and the fleet manifest. It never creates a
-ledger, never reads `completion.json`, and makes no network, `gh`, `git` or
-subprocess call.
+`issue-scope.json`/`pr-scope.json`, the fleet manifest, and the file the
+runtime's `config.json` pins as `manifest_path` (only to compare its SHA-256).
+It never creates a ledger, never reads `completion.json`, and makes no network,
+`gh`, `git` or subprocess call.
 
 ```bash
 uv run kg-microbe-workflows cycle-status-export \
-  --runtime workspace/session-orchestration/RUN [--runtime OTHER_RUN ...] \
-  [--repository-key KEY ...] [--manifest PINNED_FLEET_YAML] [--public] \
+  --runtime workspace/session-workflows/RUN [--runtime OTHER_RUN ...] \
+  [--repository-key KEY ...] [--manifest FLEET_YAML] [--public] \
   [--now 2026-11-30T05:10:00+00:00] [--max-age-seconds 900] [--output FILE]
 ```
+
+`--manifest` defaults to the file `KG_MICROBE_FLEET_MANIFEST` names, else the
+packaged manifest. The configuration recipe above always pins `manifest_path`,
+so the export compares the pinned file's SHA-256 with the bytes of the manifest
+it loaded: a pin with the same bytes as that default, wherever it lives, needs
+no `--manifest`; for a pin with other bytes, pass that file as `--manifest`. A pin whose bytes differ, or one that is
+relative, unreadable or not a regular file, is refused (exit 1) without
+naming it.
 
 Each row reports the pinned parent version, stage and stage key, whether the
 stage is mandatory (derived from its key, never its number), applicability, the
@@ -396,10 +405,10 @@ merge and branch/worktree steps are `not_required`, while the adversarial review
 and checkout readiness stay required, as the supervisor's receipt validation
 demands. `durability_alert` warns only of an alert the observation reports; a
 missing, uncollected, unknown or invalid observation warns `durability_unverified`.
-`latest_tick` is the supervisor's `status.json` tick, omitted when it records
-another cycle or stage and is no newer than the ledger's observation (the window
-between the supervisor's ledger save and its status write); a tick dated in the
-future makes the row `state_invalid` (`future_observation`). A `schema_version` 1
+`latest_tick` is the supervisor's `status.json` tick, omitted when it is no newer
+than the ledger's observation: the supervisor writes each tick after saving the
+ledger, so such a tick is superseded whatever goal it records. A tick dated in
+the future makes the row `state_invalid` (`future_observation`). A `schema_version` 1
 ledger records no stage keys: its stage 1-4 keys and stage 4's mandatory flag are
 inferred from the 1.0.0 sequence (the supervisor's own fallback), with
 applicability `unknown`. `state_revision` hashes the rows with every
@@ -412,22 +421,23 @@ identities, free text, titles, branch names, paths or `run_id` (only the opaque
 `run_key`). `--public` (the manifest's public membership, never the full fleet;
 claw is never public) and `--repository-key` select rows, and a run with its
 run-level warnings appears only when one of its targets is selected. A requested
-key with no row in the given runtimes, or one `--public` excludes, is an input
-error. `unsupervised_repository_keys` lists manifest Mechs only. When a runtime's
-`config.json` pins `manifest_path`, pass that manifest with `--manifest`;
-otherwise the export refuses rather than judge identities and the unfrozen
-open-PR limit against the packaged copy. `--output` writes atomically and is
-refused when its directory is, or is inside, any `--runtime`, compared by device
-and inode so a case-variant or aliased spelling cannot reach supervisor state.
+key that `--public` excludes is an input error; one that no given runtime
+supervises is the warning `requested_key_unsupervised:KEY` beside the rows that
+exist. An export that selects no row at all warns `no_rows_selected`.
+`unsupervised_repository_keys` lists manifest Mechs only. `--output` writes
+atomically to its resolved parent directory and is refused when that directory
+is, or is inside, any `--runtime`, compared by device and inode so a
+case-variant or aliased spelling cannot reach supervisor state;
+`RUN/../elsewhere` is outside.
 Error messages name files, never absolute paths. The export reports the held or
 pinned state it reads and applies no policy of its own.
 
 | Exit | Meaning |
 |---:|---|
 | 0 | every row `ok`, current and not held; no warnings |
-| 1 | usage or input error (including a requested key with no row, or a pinned manifest not passed), or untrustworthy runtime identity; nothing on stdout |
+| 1 | usage or input error (including a requested key `--public` excludes, an unloadable manifest, or a pinned manifest whose bytes differ or cannot be read), or untrustworthy runtime identity; nothing on stdout |
 | 2 | exported, but a row is `not_initialized`/`state_invalid` or a frozen scope or verified budget is invalid |
-| 3 | exported and complete, with warnings (stale, held, unverifiable local cleanup, durability alert or unverified durability, heartbeat) |
+| 3 | exported and complete, with warnings (stale, held, unverifiable local cleanup, durability alert or unverified durability, heartbeat, an unsupervised requested key, no row selected) |
 
 The schema is `src/kg_microbe_progress/schema/cycle-status-export.yaml`; the
 enums are closed and documented in `kg_microbe_progress.cycle_status`.

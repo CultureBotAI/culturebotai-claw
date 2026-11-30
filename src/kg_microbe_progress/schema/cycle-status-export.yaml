@@ -60,9 +60,11 @@ types:
     typeof: string
     pattern: ^(open_issue_triage|add_records|causal_graphs|protein_examples|record_review|resolve_review_findings|infrastructure)$
   WarningCode:
-    description: A closed warning code scoped to a run key, or a run key and repository key.
+    description: A closed warning code scoped to a run key, or a run key and repository
+      key; requested_key_unsupervised carries only the requested repository key and
+      no_rows_selected carries no scope.
     typeof: string
-    pattern: ^(row_not_initialized|row_state_invalid|frozen_scope_invalid|verified_budget_invalid|stale_observation|held|durability_alert|durability_unverified|local_cleanup_unverifiable|supervisor_heartbeat_missing|supervisor_heartbeat_stale|supervisor_heartbeat_future):[0-9a-f]{24}(?:/[a-z][a-z0-9_-]*)?$
+    pattern: ^(?:(row_not_initialized|row_state_invalid|frozen_scope_invalid|verified_budget_invalid|stale_observation|held|durability_alert|durability_unverified|local_cleanup_unverifiable|supervisor_heartbeat_missing|supervisor_heartbeat_stale|supervisor_heartbeat_future):[0-9a-f]{24}(?:/[a-z][a-z0-9_-]*)?|(requested_key_unsupervised):[a-z][a-z0-9_-]*|(no_rows_selected))$
 enums:
   ExportName:
     permissible_values:
@@ -263,9 +265,9 @@ classes:
         range: boolean
         required: true
       latest_tick:
-        description: The supervisor's status.json tick; null when absent, or when it
-          records another cycle or stage than the ledger's and is no newer than the
-          ledger's observation (a tick dated in the future invalidates the row).
+        description: The supervisor's status.json tick; null when absent or no newer
+          than the ledger's observation, which makes it superseded whatever goal it
+          records (a tick dated in the future invalidates the row).
         range: LatestTick
         inlined: true
   Pinning:
@@ -356,9 +358,10 @@ classes:
         required: true
         minimum_value: 1
       stage:
+        description: 0 for a closure of adopted work before stage 1.
         range: integer
         required: true
-        minimum_value: 1
+        minimum_value: 0
         maximum_value: 7
       parent_version:
         range: SemanticVersion

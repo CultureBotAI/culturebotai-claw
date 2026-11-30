@@ -6,9 +6,10 @@ document describing, per supervised repository, where its goal cycle stands.
 
 Inputs, and nothing else: ``<runtime>/config.json``, ``heartbeat.json``, ``STOP``
 (existence only), ``<key>/ledger.json``, ``<key>/status.json``,
-``<key>/cycles/cycle-NNNNNN/{issue,pr}-scope.json`` and the fleet manifest. The
-export never writes into a runtime, never creates a ledger, and makes no
-network, ``gh``, ``git`` or subprocess call. ``completion.json`` is never read:
+``<key>/cycles/cycle-NNNNNN/{issue,pr}-scope.json``, the fleet manifest and the
+file a runtime config pins as ``manifest_path`` (read only to compare its SHA-256
+with the loaded manifest's bytes). The export never writes into a runtime,
+never creates a ledger, and makes no network, ``gh``, ``git`` or subprocess call. ``completion.json`` is never read:
 an unverified receipt is not authority. Only verified closure records count.
 
 Privacy: rows carry counts, closed enums, digests and timestamps. Native
@@ -19,8 +20,10 @@ opaque ``run_key``) are never emitted. Applicability reasons are reduced to
 
 Scope: ``--public`` and ``--repository-key`` select rows, and a run (with its
 run-level warnings) is emitted only when at least one of its targets is
-selected. Claw is never a public row. A requested ``--repository-key`` that no
-given runtime supervises (or that ``--public`` excludes) is an input error.
+selected. Claw is never a public row. A requested ``--repository-key`` that
+``--public`` excludes is an input error; one that no given runtime supervises is
+the warning ``requested_key_unsupervised`` beside the rows that exist, and an
+export that selects no row at all warns ``no_rows_selected``.
 
 Legacy (``schema_version`` 1) ledgers record no stage keys. Their stage keys
 for stages 1-4 and the mandatory flag of stage 4 are inferred from the 1.0.0
@@ -32,8 +35,9 @@ input error, or an untrustworthy runtime identity (nothing on stdout); 2 the
 export was emitted but a row is ``not_initialized`` or ``state_invalid``, or a
 frozen scope or verified budget is invalid; 3 the export is complete but has
 warnings (stale, held, unverifiable local cleanup, durability alert or
-unverified durability, supervisor heartbeat). Every enum below is a closed set
-mirrored in ``schema/cycle-status-export.yaml``.
+unverified durability, supervisor heartbeat, an unsupervised requested key, no
+row selected). Every enum below is a closed set mirrored in
+``schema/cycle-status-export.yaml``.
 """
 from __future__ import annotations
 
@@ -44,6 +48,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from datetime import datetime, timezone
 from importlib import metadata
@@ -146,6 +151,8 @@ WARNING_CODES = (
     "stale_observation", "held", "durability_alert", "durability_unverified",
     "local_cleanup_unverifiable", "supervisor_heartbeat_missing", "supervisor_heartbeat_stale",
     "supervisor_heartbeat_future",
+    # Not run-scoped: the first carries the requested repository key, the second nothing.
+    "requested_key_unsupervised", "no_rows_selected",
 )
 # Warnings that make the export a partial failure (exit 2) rather than exit 3.
 PARTIAL_FAILURE_WARNINGS = frozenset({
@@ -187,11 +194,11 @@ class _Run:
 
     def __init__(self, root: Path, run_id: str, targets: list[dict[str, Any]],
                  heartbeat_at: str | None, running: bool | None, stop_requested: bool,
-                 observation: str, pins_manifest: bool = False) -> None:
+                 observation: str, manifest_pin: str | None = None) -> None:
         self.root, self.run_id, self.key = root, run_id, run_key(run_id)
         self.targets, self.heartbeat_at, self.running = targets, heartbeat_at, running
         self.stop_requested, self.observation = stop_requested, observation
-        self.pins_manifest = pins_manifest
+        self.manifest_pin = manifest_pin  # SHA-256 of the config's manifest_path file
         self.warnings: set[str] = set()
 
     def host_unobserved(self) -> bool:
@@ -230,6 +237,15 @@ def _exists(path: Path) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def _file_sha256(path: Path) -> str:
+    """SHA-256 of a regular file's bytes; a FIFO, device or directory raises OSError."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("not a regular file")
+        return hashlib.sha256(stream.read()).hexdigest()
 
 
 def canonical_bytes(document: dict[str, Any]) -> bytes:
@@ -293,7 +309,11 @@ def _row_skeleton(key: str, run: str, state: str, error: str | None) -> dict[str
 
 def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: int) -> _Run:
     root = Path(runtime).absolute()
-    if root.resolve() != root or not root.is_dir():
+    try:
+        resolved = root.resolve()
+    except (OSError, RuntimeError) as error:  # RuntimeError: a symlink loop on Python < 3.13
+        raise ExportInputError("runtime must be an existing directory without symlink aliases") from error
+    if resolved != root or not root.is_dir():
         raise ExportInputError("runtime must be an existing directory without symlink aliases")
     try:
         config = read_json(root / "config.json")
@@ -323,6 +343,18 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
             raise ExportInputError("runtime target is unknown to the fleet manifest")
         if target.get("github_repository") != expected:
             raise ExportInputError("runtime target GitHub identity differs from the manifest")
+    pin = config.get("manifest_path")
+    manifest_pin: str | None = None
+    if pin:
+        # The supervisor loads this file instead of the packaged manifest. Only its
+        # bytes are compared; a relative pin depends on the supervisor's working
+        # directory, so it cannot be verified here. Messages never echo the pin.
+        try:
+            if not isinstance(pin, str) or not Path(pin).is_absolute():
+                raise ValueError("manifest pin is not an absolute path")
+            manifest_pin = _file_sha256(Path(pin))
+        except (OSError, ValueError) as error:
+            raise ExportInputError("a runtime config pins a fleet manifest that cannot be read") from error
     heartbeat_at: str | None = None
     running: bool | None = None
     observation = "missing"
@@ -341,7 +373,7 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
     run = _Run(root=root, run_id=run_id, targets=targets,
                heartbeat_at=heartbeat_at, running=running,
                stop_requested=_exists(root / "STOP"), observation=observation,
-               pins_manifest=bool(config.get("manifest_path")))
+               manifest_pin=manifest_pin)
     if observation != "current":
         run.warnings.add(f"supervisor_heartbeat_{observation}:{run.key}")
     return run
@@ -601,7 +633,12 @@ def _obligations(ledger: dict[str, Any], records: list[dict[str, Any]], version:
     if predecessor is not None:
         subject_version = _record_version(ledger, predecessor)
         cycle, stage = predecessor.get("cycle", 1), predecessor.get("stage")
-        if type(cycle) is not int or cycle < 1 or type(stage) is not int or not 1 <= stage <= 7:
+        # Stage 0 closes adopted work before stage 1: the supervisor accepts
+        # initial_stage 0 and advance records its closure. A legacy ledger has four goals.
+        final_stage = (LEGACY_LEDGER_STAGE_COUNT if ledger.get("schema_version") == 1
+                       else len(stage_keys_for_version(subject_version)))
+        if (type(cycle) is not int or cycle < 1 or type(stage) is not int
+                or not 0 <= stage <= final_stage):
             raise _RowInvalid("malformed_ledger")
         goal = {"cycle": cycle, "stage": stage, "parent_version": subject_version}
         verification = predecessor["verification"]
@@ -694,24 +731,24 @@ def _status_file(row_dir: Path, run: _Run, key: str) -> dict[str, Any] | None:
     return status
 
 
-def _latest_tick(status: dict[str, Any] | None, cycle: int, stage: int, observed: datetime,
+def _latest_tick(status: dict[str, Any] | None, observed: datetime,
                  now: datetime) -> dict[str, Any] | None:
-    """The supervisor's latest status.json tick, tied to the ledger's current goal.
+    """The supervisor's latest status.json tick, when it is newer than the ledger's observation.
 
-    The supervisor saves the ledger before it writes status.json (with that
-    tick's cycle and stage), so between the two a status.json still describes
-    the previous goal. A tick for another goal that is no newer than the
-    ledger's own observation is that superseded tick: it is not reported and
-    cannot hold this goal. Any other tick is reported, so an unexplained newer
-    tick still holds. A tick dated in the future makes the row state_invalid.
+    The supervisor stamps the ledger's last_observed_at, saves the ledger and only
+    then writes status.json with a later updated_at, so a consistent pair always
+    has the tick newer than the observation. A tick at or before the observation
+    was written by an earlier pass and is superseded, whatever goal it records: it
+    is not reported and cannot hold the row. A newer tick is reported, for another
+    goal too, so an unexplained newer tick still holds. A tick dated in the
+    future makes the row state_invalid.
     """
     if status is None:
         return None
     updated = _parse_time(status["updated_at"])
     if (now - updated).total_seconds() < -FUTURE_TOLERANCE_SECONDS:
         raise _RowInvalid("future_observation")
-    goal = (status.get("cycle"), status.get("stage"))
-    if (any(type(value) is not int for value in goal) or goal != (cycle, stage)) and updated <= observed:
+    if updated <= observed:
         return None
     phase = status.get("phase")
     decision = status.get("decision")
@@ -735,7 +772,7 @@ def _row(run: _Run, target: dict[str, Any], now: datetime, max_age: int,
         if not _exists(row_dir / "ledger.json"):
             return _row_skeleton(key, run.key, "not_initialized", "ledger_absent")
         ledger = read_json(row_dir / "ledger.json")
-    except (ProgressError, OSError):
+    except (ProgressError, OSError, RuntimeError):  # RuntimeError: a symlink loop on Python < 3.13
         return _row_skeleton(key, run.key, "state_invalid", "unreadable_ledger")
     row_warnings: set[str] = set()
     try:
@@ -811,7 +848,7 @@ def _ok_row(run: _Run, target: dict[str, Any], ledger: dict[str, Any], row_dir: 
     stage_key: str | None = current["stage_key"] if current else None
     phase = ledger.get("phase")
     phase = phase if isinstance(phase, str) and phase in PHASES else "unknown"
-    latest = _latest_tick(status_file, cycle, stage, observed, now)
+    latest = _latest_tick(status_file, observed, now)
     blocker = _blocker(ledger.get("blocked_reason"), phase)
     reasons = []
     if phase in HELD_PHASES:
@@ -880,15 +917,14 @@ def _ok_row(run: _Run, target: dict[str, Any], ledger: dict[str, Any], row_dir: 
 def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime,
                  repository_keys: list[str] | None = None,
                  public: bool = False, max_age_seconds: int = DEFAULT_MAX_AGE_SECONDS,
-                 manifest_explicit: bool = True,
                  ) -> tuple[dict[str, Any], int]:
     """Build and validate the export document and return it with its exit code.
 
     Raises ExportInputError (exit 1) for anything that makes the runtime
-    identity untrustworthy; row-scoped corruption is reported in the row.
-    ``manifest_explicit`` is False when the CLI fell back to the packaged
-    manifest; a runtime whose config pins its own manifest is then refused,
-    because identities and the unfrozen open-PR limit would come from another file.
+    identity untrustworthy; row-scoped corruption is reported in the row. A
+    runtime whose config pins a manifest is refused unless that file's bytes are
+    the bytes of ``manifest.source``: identities and the unfrozen open-PR limit
+    must come from the same manifest the supervisor used.
     """
     if now.utcoffset() is None:
         raise ExportInputError("export time requires a timezone")
@@ -908,6 +944,11 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
         selected = set(repository_keys)
     allowed = set(manifest.public().keys) if public else {CLAW_KEY, *manifest.keys}
     if selected is not None:
+        excluded = [key for key in (CLAW_KEY, *manifest.keys) if key in selected and key not in allowed]
+        if excluded:
+            # A warning would put a key the projection hides into the document; the
+            # key echoed is the caller's own validated argument.
+            raise ExportInputError(f"requested repository key is outside this projection: {excluded[0]}")
         allowed &= selected
     runs: list[_Run] = []
     for runtime in runtimes:
@@ -915,8 +956,15 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
         if any(existing.key == run.key for existing in runs):
             raise ExportInputError("two runtimes belong to the same supervisor run")
         runs.append(run)
-    if not manifest_explicit and any(run.pins_manifest for run in runs):
-        raise ExportInputError("a runtime config pins a fleet manifest; pass it with --manifest")
+    pins = {run.manifest_pin for run in runs if run.manifest_pin is not None}
+    if pins:
+        try:
+            loaded = _file_sha256(manifest.source)
+        except (OSError, ValueError) as error:
+            raise ExportInputError("the loaded fleet manifest cannot be read for comparison") from error
+        if pins != {loaded}:
+            raise ExportInputError("a runtime config pins a fleet manifest whose bytes differ from the "
+                                   "loaded manifest; pass the pinned file with --manifest")
     # A run is in scope only through a selected target; a run the projection
     # hides contributes no runs[] entry, no heartbeat warning and no exit code.
     visible = [run for run in runs
@@ -935,13 +983,13 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
     order = {CLAW_KEY: -1, **{key: index for index, key in enumerate(manifest.keys)}}
     rows.sort(key=lambda row: (order[row["repository_key"]], row["run_key"]))
     if selected is not None:
+        # A requested key no given runtime supervises is reported beside the rows
+        # that exist rather than discarding them; it is inside the projection.
         present = {row["repository_key"] for row in rows}
-        missing = [key for key in (CLAW_KEY, *manifest.keys) if key in selected and key not in present]
-        if missing:
-            # An explicit request that yields no row is an input error, never an
-            # empty success; the key echoed is the caller's own validated argument.
-            raise ExportInputError("requested repository key has no row in the given runtimes "
-                                   f"under this projection: {missing[0]}")
+        warnings.update(f"requested_key_unsupervised:{key}" for key in allowed - present)
+    if not rows:
+        # A document without a row describes no goal cycle, so it never exits 0.
+        warnings.add("no_rows_selected")
     supervised = {row["repository_key"] for row in rows}
     supervised |= {target["repository_key"] for run in visible for target in run.targets}
     unsupervised = [key for key in manifest.keys if key in allowed and key not in supervised]
@@ -982,13 +1030,16 @@ def _error_text(error: BaseException) -> str:
     return _ABSOLUTE_PATH.sub(lambda match: Path(match.group()).name or "/", str(error))
 
 
-def refuse_output_inside_runtime(output: Path, runtimes: list[Path]) -> None:
-    """Refuse an output path whose directory is, or is inside, a runtime.
+def refuse_output_inside_runtime(output: Path, runtimes: list[Path]) -> Path:
+    """Return the path to write, refusing one whose directory is, or is inside, a runtime.
 
-    Compared by device and inode, never by spelling: a case-variant path on a
-    case-insensitive filesystem, a symlinked ancestor or a ``..`` walk names the
-    same directory under another string. Both the path handed to the writer and
-    its resolved form are walked, skipping components that do not exist yet.
+    The returned path is the output's resolved parent plus its own name, and it
+    is what the writer receives, so the path checked is the path written:
+    ``<runtime>/../elsewhere`` is outside, and ``<runtime>/missing/../..`` cannot
+    make the writer create ``missing`` inside the runtime. Its existing
+    ancestors are compared by device and inode, never by spelling: a
+    case-variant path on a case-insensitive filesystem or a symlinked ancestor
+    names the same directory under another string.
     """
     protected = set()
     for runtime in runtimes:
@@ -998,10 +1049,10 @@ def refuse_output_inside_runtime(output: Path, runtimes: list[Path]) -> None:
             raise ExportInputError("runtime must be an existing directory without symlink aliases") from error
         protected.add((info.st_dev, info.st_ino))
     try:
-        resolved = output.resolve()
+        target = output.parent.resolve() / output.name
     except (OSError, RuntimeError) as error:
         raise ExportInputError("cannot verify that the output is outside every runtime") from error
-    for candidate in (output, *output.parents, resolved, *resolved.parents):
+    for candidate in (target, *target.parents):
         try:
             info = os.stat(candidate)
         except (FileNotFoundError, NotADirectoryError):
@@ -1010,6 +1061,16 @@ def refuse_output_inside_runtime(output: Path, runtimes: list[Path]) -> None:
             raise ExportInputError("cannot verify that the output is outside every runtime") from error
         if (info.st_dev, info.st_ino) in protected:
             raise ExportInputError("output must not be inside a supervisor runtime")
+    return target
+
+
+def _load_manifest(path: Path | None) -> FleetManifest:
+    """Load the fleet manifest; a failure names only the file, never its directory or content."""
+    try:
+        return load_fleet_manifest(path)
+    except (ValueError, OSError, RuntimeError) as error:
+        name = Path(path).name if path is not None else "default fleet manifest"
+        raise ExportInputError(f"fleet manifest cannot be loaded ({name})") from error
 
 
 class _Parser(argparse.ArgumentParser):
@@ -1028,8 +1089,8 @@ def build_parser(prog: str = "kg-microbe-workflows cycle-status-export") -> argp
     parser.add_argument("--repository-key", action="append", default=[],
                         help="limit rows to this repository key; repeatable")
     parser.add_argument("--manifest", type=Path,
-                        help="pinned fleet manifest (default: packaged); required when a "
-                             "runtime config pins one")
+                        help="fleet manifest (default: KG_MICROBE_FLEET_MANIFEST, else the packaged "
+                             "one); a runtime config that pins one must pin a file with the same bytes")
     parser.add_argument("--public", action="store_true",
                         help="project rows to the manifest's public membership")
     parser.add_argument("--now", help="timezone-aware export time (default: current UTC)")
@@ -1046,14 +1107,13 @@ def main(argv: list[str] | None = None) -> int:
         now = datetime.now(timezone.utc) if args.now is None else _parse_time(args.now)
         output = None
         if args.output is not None:
-            output = Path(args.output).absolute()
-            refuse_output_inside_runtime(output, args.runtime)
+            output = refuse_output_inside_runtime(Path(args.output).absolute(), args.runtime)
             if output.is_symlink():
                 raise ExportInputError("refuse to replace a symlink")
-        manifest = load_fleet_manifest(args.manifest)
+        manifest = _load_manifest(args.manifest)
         document, code = build_export(
             args.runtime, manifest=manifest, now=now, repository_keys=args.repository_key, public=args.public,
-            max_age_seconds=args.max_age_seconds, manifest_explicit=args.manifest is not None)
+            max_age_seconds=args.max_age_seconds)
         raw = canonical_bytes(document)
         if output is not None:
             atomic_write_json(output, document)

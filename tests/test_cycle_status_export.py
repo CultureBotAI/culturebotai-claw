@@ -38,6 +38,9 @@ SUPERVISOR_SPEC.loader.exec_module(supervisor)
 NOW = "2026-11-30T05:10:00+00:00"
 SEEN = "2026-11-30T05:05:00+00:00"
 LATER = "2026-11-30T05:08:00+00:00"
+# The supervisor writes status.json after it saves the ledger, so a consistent
+# tick is strictly newer than the ledger's last_observed_at (SEEN by default).
+TICK = "2026-11-30T05:05:30+00:00"
 OLD = "2026-11-30T03:00:00+00:00"
 FROZEN = "2026-11-30T04:00:00Z"
 MANIFEST = load_fleet_manifest()
@@ -127,7 +130,7 @@ def durability(state="healthy", at=SEEN):
     return observation
 
 
-def write_status(root, key=KEY, *, phase="waiting", updated=SEEN, blocker=None,
+def write_status(root, key=KEY, *, phase="waiting", updated=TICK, blocker=None,
                  session=None, with_durability=True, goal=None):
     """Like the supervisor, record the tick's cycle and stage from the saved ledger."""
     decision = {"phase": phase, "reason": "PRIVATE_DECISION_REASON"}
@@ -721,8 +724,11 @@ def test_public_projection_never_falls_back_to_full_fleet(tmp_path):
     assert [item["repository_key"] for item in public["repositories"]] == [KEY]
     assert public["unsupervised_repository_keys"] == [FOURTH]
     private = {key: ("exclude-from-public",) for key in (KEY, OTHER, THIRD, FOURTH)}
-    empty, _ = export(root, manifest=fleet(private), public=True)
+    empty, code = export(root, manifest=fleet(private), public=True)
     assert empty["repositories"] == [] and empty["unsupervised_repository_keys"] == []
+    # No row describes no goal cycle: a warning and exit 3, never exit 0 (#1321).
+    assert (empty["warnings"], empty["runs"], empty["complete"], code) == (
+        ["no_rows_selected"], [], True, 3)
 
 
 def test_repository_key_filter_and_unknown_key(tmp_path):
@@ -897,7 +903,7 @@ def test_state_revision_ignores_observation_times_but_tracks_state(tmp_path):
     ledger["last_observed_at"] = LATER
     save(root, KEY, ledger)
     write(root / "heartbeat.json", {"updated_at": LATER, "running": True})
-    write_status(root, updated=LATER, session=durability("healthy", LATER))
+    write_status(root, updated="2026-11-30T05:08:30+00:00", session=durability("healthy", LATER))
     later, _ = export(root, now="2026-11-30T05:12:00+00:00")
     assert later["repositories"] != first["repositories"]
     assert later["state_revision"] == first["state_revision"]
@@ -943,8 +949,10 @@ def test_enum_constants_match_schema():
     assert set(cs.HELD_PHASES) <= progress.PHASES
 
     def alternatives(name):
-        pattern = schema["types"][name]["pattern"]
-        return pattern[len("^("):pattern.index(")")].split("|")
+        # Every code group of the pattern, e.g. WarningCode's run-scoped, key-scoped
+        # and unscoped branches.
+        groups = re.findall(r"\(([a-z_|]+)\)", schema["types"][name]["pattern"])
+        return [code for group in groups for code in group.split("|")]
 
     assert alternatives("ErrorCode") == list(cs.ERROR_CODES)
     assert alternatives("TickBlocker") == list(cs.TICK_BLOCKERS)
@@ -960,6 +968,9 @@ def test_schema_rejects_unknown_keys_and_values(tmp_path):
         lambda doc: doc["repositories"][0].update(state="fine"),
         lambda doc: doc["repositories"][0].pop("revision"),
         lambda doc: doc.update(warnings=["made_up:" + "0" * 24]),
+        lambda doc: doc.update(warnings=[f"held:{KEY}"]),
+        lambda doc: doc.update(warnings=[f"requested_key_unsupervised:{'0' * 24}/{KEY}"]),
+        lambda doc: doc.update(warnings=[f"no_rows_selected:{'0' * 24}"]),
         lambda doc: doc["repositories"][0].update(error_code="made_up"),
     ):
         altered = copy.deepcopy(document)
@@ -1030,7 +1041,9 @@ def test_public_and_key_projections_scope_runs_and_run_warnings(tmp_path):
         assert [item["run_key"] for item in document["runs"]] == [progress.run_key("run-one")]
         assert progress.run_key("run-hidden") not in cs.canonical_bytes(document).decode()
     nothing, code = export(hidden, manifest=manifest, public=True)
-    assert (nothing["runs"], nothing["repositories"], code) == ([], [], 0)
+    # The hidden run's stale heartbeat stays out; the empty selection itself warns.
+    assert (nothing["runs"], nothing["repositories"], code) == ([], [], 3)
+    assert nothing["warnings"] == ["no_rows_selected"]
 
 
 def test_durability_alert_only_for_a_real_alert(tmp_path):
@@ -1179,15 +1192,43 @@ def test_triage_closure_found_through_its_evidence_like_the_supervisor(tmp_path)
     assert row(document)["stage1_budget_state"]["state"] == "consumed"
 
 
-def test_runtime_pinning_a_manifest_requires_the_manifest_argument(tmp_path, capsys):
+def test_runtime_manifest_pin_is_compared_by_content(tmp_path, capsys, monkeypatch):
+    # The guide's configuration recipe always pins manifest_path (#1319). A pin with
+    # the loaded manifest's bytes passes wherever it lives; a different file, or a
+    # pin that cannot be read or is relative, is refused, and no message names it.
     root = clean(tmp_path)
     config = json.loads((root / "config.json").read_text())
-    write(root / "config.json", {**config, "manifest_path": str(tmp_path / "PRIVATE_FLEET.yaml")})
+    same = tmp_path / "PRIVATE_COPY" / "fleet.yaml"
+    edited = tmp_path / "PRIVATE_EDITED" / "fleet.yaml"
+    for path, suffix in ((same, b""), (edited, b"# a local edit\n")):
+        path.parent.mkdir()
+        path.write_bytes(MANIFEST.source.read_bytes() + suffix)
+
+    def pin(value):
+        write(root / "config.json", {**config, "manifest_path": value})
+
+    for accepted in (MANIFEST.source, same):
+        pin(str(accepted))
+        code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+        assert code == 0 and json.loads(out)["repositories"], err
+        assert export(root)[1] == 0
+    pin(str(edited))
     code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
-    assert (code, out) == (1, "") and "--manifest" in err and "PRIVATE_FLEET" not in err
-    code, out, _ = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", MANIFEST.source)
-    assert code == 0 and json.loads(out)["repositories"]
-    assert export(root)[1] == 0
+    assert (code, out) == (1, "") and "--manifest" in err and "PRIVATE" not in err, err
+    with pytest.raises(cs.ExportInputError):
+        export(root)
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", edited)
+    assert code == 0 and json.loads(out)["repositories"], err
+    # A relative pin depends on the supervisor's working directory; it is refused
+    # even where the export's own working directory would find the same bytes.
+    monkeypatch.chdir(same.parent)
+    for unreadable in (str(tmp_path / "PRIVATE_FLEET.yaml"), str(same.parent), "fleet.yaml",
+                       ["PRIVATE_LIST"]):
+        pin(unreadable)
+        code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW,
+                                 "--manifest", MANIFEST.source)
+        assert (code, out) == (1, ""), unreadable
+        assert "cannot be read" in err and "PRIVATE" not in err and str(tmp_path) not in err, err
 
 
 def test_latest_tick_is_tied_to_the_ledger_goal(tmp_path):
@@ -1212,18 +1253,33 @@ def test_latest_tick_is_tied_to_the_ledger_goal(tmp_path):
     assert (row(document, THIRD)["state"], row(document, THIRD)["error_code"]) == (
         "state_invalid", "future_observation")
     assert code == 2
-    write_status(root, KEY, phase="blocked", goal=(1, 4), updated=LATER)
+    # A tick for the ledger's own goal at or before its observation is superseded
+    # too: a consistent pair always has the tick newer (#1320).
+    for updated in (SEEN, LATER):
+        write_status(root, KEY, phase="blocked", goal=(1, 4), updated=updated)
+        status = row(export(root)[0])["status"]
+        assert (status["latest_tick"], status["held"]) == (None, False), updated
+    write_status(root, KEY, phase="blocked", goal=(1, 4), updated="2026-11-30T05:09:00+00:00")
     assert row(export(root)[0])["status"]["hold_reasons"] == ["latest_tick_held_phase"]
 
 
-def test_requested_repository_key_without_a_row_is_an_input_error(tmp_path):
+def test_requested_repository_key_without_a_row_warns_and_keeps_rows(tmp_path, capsys):
     root = clean(tmp_path, keys=(KEY, OTHER))
     manifest = fleet({OTHER: ("exclude-from-public",)})
-    for kwargs in ({"repository_keys": [cs.CLAW_KEY]}, {"repository_keys": [THIRD]},
-                   {"repository_keys": [KEY, THIRD]},
-                   {"repository_keys": [OTHER], "public": True}):
-        with pytest.raises(cs.ExportInputError):
-            export(root, manifest=manifest, **kwargs)
+    # A key --public excludes stays an input error: a warning would put it in the document.
+    with pytest.raises(cs.ExportInputError):
+        export(root, manifest=manifest, repository_keys=[OTHER], public=True)
+    # An unsupervised key is reported beside the rows that exist (#1321).
+    document, code = export(root, manifest=manifest, repository_keys=[KEY, THIRD])
+    assert [item["repository_key"] for item in document["repositories"]] == [KEY]
+    assert document["warnings"] == [f"requested_key_unsupervised:{THIRD}"]
+    assert (document["complete"], code) == (True, 3)
+    code, out, _ = run_cli(capsys, "--runtime", root, "--now", NOW,
+                           "--repository-key", KEY, "--repository-key", THIRD)
+    assert code == 3 and [item["repository_key"] for item in json.loads(out)["repositories"]] == [KEY]
+    alone, code = export(root, manifest=manifest, repository_keys=[cs.CLAW_KEY])
+    assert (alone["repositories"], alone["runs"], code) == ([], [], 3)
+    assert alone["warnings"] == ["no_rows_selected", f"requested_key_unsupervised:{cs.CLAW_KEY}"]
     document, code = export(root, manifest=manifest, repository_keys=[OTHER])
     assert code == 0 and [item["repository_key"] for item in document["repositories"]] == [OTHER]
 
@@ -1249,7 +1305,7 @@ def test_timestamps_are_emitted_in_the_one_python39_compatible_form(tmp_path):
                 completed_stages=[closure(1, 1, stage_key="open_issue_triage",
                                           evidence=triage_evidence(2),
                                           verified_at="2026-11-30T05:01:00.123Z")])
-    write_status(root, updated="2026-11-30T05:05:00.000001+00:00")
+    write_status(root, updated="2026-11-30T05:05:01.000001+00:00")
     document, _ = export(root, now="2026-11-30T05:10:00.5+00:00")
     emitted = list(_timestamps(document))
     assert len(emitted) > 10
@@ -1277,3 +1333,111 @@ def test_legacy_stage_keys_are_inferred_from_the_1_0_0_sequence(tmp_path):
         assert current["stage_key"] == inferred == progress._stage_keys()[stage - 1]
         assert current["mandatory_stage"] is (inferred == "record_review")
         assert {entry["applicability"] for entry in current["stage_plan"]} == {"unknown"}
+
+def test_stage_zero_closure_predecessor_is_valid_state(tmp_path):
+    # initial_stage 0 closes adopted work, and advance records that closure and
+    # moves to stage 1 (#1317). The bound is the record's own stage count.
+    for version in ("2.1.0", "2.0.0"):
+        root = make_runtime(tmp_path, f"run-{version}")
+        record = closure(1, 0, version=version)
+        record["stage_key"] = None  # workflow_stage_key finds no stage 0 in the plan
+        make_ledger(tmp_path, root, version=version, stage=1, completed_stages=[record])
+        write_status(root)
+        document, code = export(root)
+        assert (row(document)["state"], row(document)["error_code"], code) == ("ok", None, 0)
+        assert row(document)["closure_obligations"]["goal"] == {
+            "cycle": 1, "stage": 0, "parent_version": version}
+    legacy = make_runtime(tmp_path, "run-legacy")
+    record = closure(1, 0, version="1.0.0")
+    del record["parent_version"], record["workflow_sha256"]  # a schema_version 1 record
+    save(legacy, KEY, {"schema_version": 1, "run_id": legacy.name, "repository_key": KEY,
+                       "stage": 1, "phase": "waiting", "last_observed_at": SEEN,
+                       "completed_stages": [record], "adopted_goal": None,
+                       "awaiting_goal": False, "actions": {}, "created_at": SEEN})
+    write_status(legacy)
+    document, code = export(legacy)
+    assert (row(document)["state"], row(document)["error_code"], code) == ("ok", None, 0)
+    assert row(document)["closure_obligations"]["goal"] == {
+        "cycle": 1, "stage": 0, "parent_version": "1.0.0"}
+    # Past the record's own stage count is still corrupt: 1.0.0 pins six goals and
+    # a schema_version 1 ledger four.
+    beyond = make_runtime(tmp_path, "run-beyond", keys=(KEY, OTHER))
+    make_ledger(tmp_path, beyond, KEY, version="1.0.0", stage=1, cycle=2,
+                completed_stages=[closure(1, 7, version="1.0.0")])
+    save(beyond, OTHER, {"schema_version": 1, "run_id": beyond.name, "repository_key": OTHER,
+                         "stage": 5, "phase": "waiting", "last_observed_at": SEEN,
+                         "completed_stages": [{**record, "stage": 5}], "adopted_goal": None,
+                         "awaiting_goal": False, "actions": {}, "created_at": SEEN})
+    document, _ = export(beyond)
+    for key in (KEY, OTHER):
+        assert (row(document, key)["state"], row(document, key)["error_code"]) == (
+            "state_invalid", "malformed_ledger"), key
+
+
+def test_symlink_loop_runtime_error_is_handled(tmp_path, capsys, monkeypatch):
+    # Python 3.11 and 3.12 raise RuntimeError from resolve() on a symlink loop (#1318).
+    # The venv's 3.13 does not, so that behaviour is emulated for the two loop paths.
+    root = make_runtime(tmp_path, keys=(KEY, OTHER))
+    make_ledger(tmp_path, root, KEY)
+    write_status(root, KEY)
+    looping_row = root / OTHER
+    looping_row.symlink_to(looping_row)
+    looping_runtime = tmp_path / "PRIVATE_LOOP"
+    looping_runtime.symlink_to(looping_runtime)
+    looping_manifest = tmp_path / "PRIVATE_DIR" / "fleet.yaml"
+    looping_manifest.parent.mkdir()
+    looping_manifest.symlink_to(looping_manifest)
+    resolve = Path.resolve
+
+    def resolve_like_python_3_12(self, strict=False):
+        if self in (looping_row, looping_runtime, looping_manifest):
+            raise RuntimeError(f"Symlink loop from {str(self)!r}")
+        return resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve_like_python_3_12)
+    document, code = export(root)
+    assert (row(document, OTHER)["state"], row(document, OTHER)["error_code"]) == (
+        "state_invalid", "unreadable_ledger")
+    assert row(document)["state"] == "ok" and code == 2
+    with pytest.raises(cs.ExportInputError):
+        export(looping_runtime)
+    code, out, err = run_cli(capsys, "--runtime", looping_runtime, "--now", NOW)
+    assert (code, out) == (1, "") and "PRIVATE" not in err and str(tmp_path) not in err, err
+    # load_fleet_manifest's own resolve() catches only OSError.
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", looping_manifest)
+    assert (code, out, err) == (1, "", "error: fleet manifest cannot be loaded (fleet.yaml)\n")
+
+
+def test_manifest_load_error_names_only_the_file(tmp_path, capsys):
+    # The path scrubber stops at whitespace, so the loader's own message would leak
+    # the tail of a path with spaces (#1318); the export names only the file.
+    root = clean(tmp_path)
+    # Malformed YAML, then parseable documents of the wrong shape.
+    for index, content in enumerate((b"mechs: [PRIVATE_CONTENT\n", b"", b"- PRIVATE_A\n",
+                                     b"PRIVATE_SCALAR\n", b"mechs: 5\n", b"\xff\xfe\x00PRIVATE")):
+        broken = tmp_path / "Shared Drive" / f"PRIVATE project {index}" / "fleet.yaml"
+        broken.parent.mkdir(parents=True)
+        broken.write_bytes(content)
+        code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", broken)
+        assert (code, out, err) == (1, "", "error: fleet manifest cannot be loaded (fleet.yaml)\n"), (
+            index, err)
+
+
+def test_output_guard_checks_the_resolved_path_it_writes(tmp_path, capsys):
+    # #1322: "<runtime>/../elsewhere" is outside the runtime. The writer receives
+    # the resolved path, so "<runtime>/missing/../.." cannot create "missing" inside.
+    root = clean(tmp_path)
+    before = sorted(path.relative_to(root) for path in root.rglob("*"))
+    stdout = run_cli(capsys, "--runtime", root, "--now", NOW)[1]
+    for spelled, written in (
+        (root / ".." / "elsewhere" / "status.json", tmp_path / "elsewhere" / "status.json"),
+        (root / "missing" / ".." / ".." / "out" / "status.json", tmp_path / "out" / "status.json"),
+    ):
+        code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, "--output", spelled)
+        assert (code, out) == (0, ""), err
+        assert written.read_bytes() == stdout.encode()
+    assert sorted(path.relative_to(root) for path in root.rglob("*")) == before
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW,
+                             "--output", root / "missing" / ".." / "status.json")
+    assert (code, out) == (1, "") and "inside a supervisor runtime" in err
+    assert sorted(path.relative_to(root) for path in root.rglob("*")) == before
