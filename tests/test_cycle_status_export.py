@@ -38,9 +38,14 @@ SUPERVISOR_SPEC.loader.exec_module(supervisor)
 NOW = "2026-11-30T05:10:00+00:00"
 SEEN = "2026-11-30T05:05:00+00:00"
 LATER = "2026-11-30T05:08:00+00:00"
-# The supervisor writes status.json after it saves the ledger, so a consistent
-# tick is strictly newer than the ledger's last_observed_at (SEEN by default).
+# The supervisor writes status.json after it saves the ledger, so the tick a
+# sweep writes is newer than that sweep's last_observed_at (SEEN by default). Until
+# the next sweep rewrites status.json, its ledger save makes the tick older (#1328).
 TICK = "2026-11-30T05:05:30+00:00"
+# The next sweep's observation: after TICK, before that sweep's status.json write.
+NEXT_SEEN = "2026-11-30T05:05:45+00:00"
+FRESHNESS_REASON = "repository freshness held: PRIVATE_FRESHNESS_DETAIL"
+LEDGER_REASON = object()  # write_status default: the saved ledger's blocked_reason
 OLD = "2026-11-30T03:00:00+00:00"
 FROZEN = "2026-11-30T04:00:00Z"
 MANIFEST = load_fleet_manifest()
@@ -131,14 +136,16 @@ def durability(state="healthy", at=SEEN):
 
 
 def write_status(root, key=KEY, *, phase="waiting", updated=TICK, blocker=None,
-                 session=None, with_durability=True, goal=None):
-    """Like the supervisor, record the tick's cycle and stage from the saved ledger."""
-    decision = {"phase": phase, "reason": "PRIVATE_DECISION_REASON"}
+                 session=None, with_durability=True, goal=None, reason=LEDGER_REASON):
+    """Like the supervisor, record the tick's cycle and stage from the saved ledger, and
+    its decision reason as the ledger's blocked_reason (both come from one decision)."""
+    ledger_path = root / key / "ledger.json"
+    saved = json.loads(ledger_path.read_text()) if ledger_path.is_file() else {}
+    decision = {"phase": phase,
+                "reason": saved.get("blocked_reason") if reason is LEDGER_REASON else reason}
     if blocker is not None:
         decision["blocker"] = blocker
     if goal is None:
-        ledger_path = root / key / "ledger.json"
-        saved = json.loads(ledger_path.read_text()) if ledger_path.is_file() else {}
         goal = (saved.get("cycle", 1), saved.get("stage", 0))
     write(root / key / "status.json", {
         "run_id": root.name, "repository_key": key, "cycle": goal[0], "stage": goal[1],
@@ -625,8 +632,10 @@ HOLD_CASES = ("blocked", "requires_intervention", "closure_blocked", "requires_m
 
 def test_held_phases_and_freshness_blocker_are_reported_not_advanced(tmp_path, case):
     root = make_runtime(tmp_path)
-    phase = "waiting" if case == "freshness" else case
-    make_ledger(tmp_path, root, stage=5, cycle=2, phase=phase)
+    # The supervisor writes a freshness hold as phase blocked (SUP:2896).
+    phase = "blocked" if case == "freshness" else case
+    make_ledger(tmp_path, root, stage=5, cycle=2, phase=phase,
+                blocked_reason=FRESHNESS_REASON if case == "freshness" else None)
     write_status(root, phase=phase,
                  blocker="repository_freshness" if case == "freshness" else None)
     document, code = export(root)
@@ -634,7 +643,8 @@ def test_held_phases_and_freshness_blocker_are_reported_not_advanced(tmp_path, c
     assert status["held"] is True
     if case == "freshness":
         assert status["blocker_code"] == "repository_freshness_hold"
-        assert status["hold_reasons"] == ["repository_freshness_hold"]
+        assert status["hold_reasons"] == [
+            "held_phase", "latest_tick_held_phase", "repository_freshness_hold"]
     else:
         assert status["phase"] == case and "held_phase" in status["hold_reasons"]
     assert (row(document)["cycle"], row(document)["stage"]) == (2, 5)
@@ -1253,8 +1263,8 @@ def test_latest_tick_is_tied_to_the_ledger_goal(tmp_path):
     assert (row(document, THIRD)["state"], row(document, THIRD)["error_code"]) == (
         "state_invalid", "future_observation")
     assert code == 2
-    # A tick for the ledger's own goal at or before its observation is superseded
-    # too: a consistent pair always has the tick newer (#1320).
+    # An older tick for the ledger's own goal whose phase disagrees with the
+    # ledger's is superseded too (#1320); one that agrees is kept (#1328).
     for updated in (SEEN, LATER):
         write_status(root, KEY, phase="blocked", goal=(1, 4), updated=updated)
         status = row(export(root)[0])["status"]
@@ -1441,3 +1451,228 @@ def test_output_guard_checks_the_resolved_path_it_writes(tmp_path, capsys):
                              "--output", root / "missing" / ".." / "status.json")
     assert (code, out) == (1, "") and "inside a supervisor runtime" in err
     assert sorted(path.relative_to(root) for path in root.rglob("*")) == before
+
+
+# --- final review of #1302 at 87736d4 (#1328, #1329, #1330, #1323) ---
+
+
+def _freshness_hold(tmp_path, observed=SEEN):
+    """A freshness hold in the shape the supervisor writes (SUP:2896, 2908-2909, 2922)."""
+    root = make_runtime(tmp_path)
+    ledger = make_ledger(tmp_path, root, stage=5, phase="blocked", observed=observed,
+                         blocked_reason=FRESHNESS_REASON, completed_stages=[closure(1, 4)])
+    write_status(root, phase="blocked", blocker="repository_freshness")
+    return root, ledger
+
+
+HELD_BY_FRESHNESS = ["held_phase", "latest_tick_held_phase", "repository_freshness_hold"]
+
+
+def test_mid_sweep_ledger_save_keeps_state_revision_and_blocker(tmp_path):
+    # Each sweep saves the ledger with a new last_observed_at before it rewrites
+    # status.json (SUP:2908-2941). In between, the previous tick is older than the
+    # observation; when it agrees with the ledger nothing has changed (#1328).
+    clean_root = make_runtime(tmp_path / "clean")
+    clean_ledger = make_ledger(tmp_path, clean_root, completed_stages=[closure(1, 2)])
+    write_status(clean_root)
+    held_root, held_ledger = _freshness_hold(tmp_path / "held")
+    for root, ledger in ((clean_root, clean_ledger), (held_root, held_ledger)):
+        steady, steady_code = export(root)
+        save(root, KEY, {**ledger, "last_observed_at": NEXT_SEEN})
+        mid, mid_code = export(root)
+        assert mid["state_revision"] == steady["state_revision"]
+        assert row(mid)["status"] == row(steady)["status"] and mid_code == steady_code
+        assert row(mid)["observed_at"] == NEXT_SEEN
+    clean_status = row(export(clean_root)[0])["status"]
+    assert clean_status["latest_tick"] == {"phase": "waiting", "blocker": None, "observed_at": TICK}
+    assert (clean_status["held"], export(clean_root)[1]) == (False, 0)
+    held_status = row(export(held_root)[0])["status"]
+    assert held_status["latest_tick"] == {"phase": "blocked", "blocker": "repository_freshness_hold",
+                                          "observed_at": TICK}
+    assert held_status["blocker_code"] == "repository_freshness_hold"
+    assert held_status["hold_reasons"] == HELD_BY_FRESHNESS
+
+
+TICK_DISAGREEMENTS = {
+    "agrees": {},
+    "cycle": {"cycle": 2},
+    "cycle_is_bool": {"cycle": True},
+    "stage": {"stage": 4},
+    "phase": {"phase": "waiting"},
+    "reason": {"reason": "repository freshness held: PRIVATE_OTHER_DETAIL"},
+    "no_decision": {"decision": None},
+}
+
+
+def test_older_tick_is_dropped_only_when_it_disagrees_with_the_ledger(tmp_path, case):
+    root, _ = _freshness_hold(tmp_path, observed=NEXT_SEEN)
+    path = root / KEY / "status.json"
+    status = json.loads(path.read_text())
+    change = TICK_DISAGREEMENTS[case]
+    for name in ("cycle", "stage"):
+        if name in change:
+            status[name] = change[name]
+    if "phase" in change:
+        status["phase"] = status["decision"]["phase"] = change["phase"]
+    if "reason" in change:
+        status["decision"]["reason"] = change["reason"]
+    if "decision" in change:
+        del status["decision"]
+    write(path, status)
+    document, _ = export(root)
+    current = row(document)
+    assert current["state"] == "ok"
+    if case == "agrees":
+        assert current["status"]["latest_tick"]["observed_at"] == TICK
+        assert current["status"]["blocker_code"] == "repository_freshness_hold"
+        assert current["status"]["hold_reasons"] == HELD_BY_FRESHNESS
+    else:
+        # Superseded (#1320): the row falls back to the ledger alone. For "reason"
+        # this is the residual the guide discloses: a changed hold reason drops
+        # the freshness blocker until status.json is rewritten.
+        assert current["status"]["latest_tick"] is None
+        assert current["status"]["blocker_code"] == "review_required"
+        assert current["status"]["hold_reasons"] == ["held_phase"]
+
+
+test_older_tick_is_dropped_only_when_it_disagrees_with_the_ledger = pytest.mark.parametrize(
+    "case", sorted(TICK_DISAGREEMENTS))(test_older_tick_is_dropped_only_when_it_disagrees_with_the_ledger)
+
+
+def test_missing_heartbeat_makes_local_cleanup_unverifiable(tmp_path):
+    root = make_runtime(tmp_path, heartbeat=None)
+    make_ledger(tmp_path, root, completed_stages=[closure(1, 2)])
+    write_status(root)
+    document, code = export(root)
+    tag = progress.run_key("run-one")
+    assert document["runs"][0]["supervisor"] == {
+        "heartbeat_at": None, "running": None, "stop_requested": False, "observation": "missing"}
+    obligations = row(document)["closure_obligations"]
+    assert {item["status"] for item in obligations["remote"]} == {"verified"}
+    assert {(item["status"], item["reason"]) for item in obligations["local"]} == {
+        ("unknown", "host_unobserved")}
+    assert sorted(document["warnings"]) == [
+        f"local_cleanup_unverifiable:{tag}", f"supervisor_heartbeat_missing:{tag}"]
+    assert code == 3
+
+
+def test_stop_with_the_supervisor_not_running_makes_local_cleanup_unverifiable(tmp_path):
+    exports = {}
+    for running in (False, True):
+        root = make_runtime(tmp_path / f"running-{running}", stop=True, running=running)
+        make_ledger(tmp_path, root, completed_stages=[closure(1, 2)])
+        write_status(root)
+        exports[running] = export(root)
+    stopped, code = exports[False]
+    # A current heartbeat: only STOP plus "not running" makes the host unobserved.
+    assert stopped["runs"][0]["supervisor"]["observation"] == "current"
+    assert stopped["runs"][0]["supervisor"]["stop_requested"] is True
+    assert {(item["status"], item["reason"])
+            for item in row(stopped)["closure_obligations"]["local"]} == {("unknown", "host_unobserved")}
+    assert f"local_cleanup_unverifiable:{progress.run_key('run-one')}" in stopped["warnings"]
+    assert code == 3
+    still_running, _ = exports[True]
+    assert {item["status"] for item in row(still_running)["closure_obligations"]["local"]} == {
+        "verified"}
+
+
+def test_invalid_durability_observation_is_unknown_never_verified(tmp_path):
+    root = make_runtime(tmp_path)
+    make_ledger(tmp_path, root, completed_stages=[closure(1, 2)])
+    write_status(root, session={"schema_version": "1.0.0", "status": "healthy"})
+    document, code = export(root)
+    local = row(document)["closure_obligations"]["local"]
+    assert [(item["step"], item["status"], item["reason"]) for item in local] == [
+        ("delete_branch.local", "verified", None), ("delete_worktree", "verified", None),
+        ("checkout_ready", "verified", None), ("session_durability", "unknown", "durability_invalid")]
+    assert local[3]["observed_at"] is None
+    assert document["warnings"] == [f"durability_unverified:{progress.run_key('run-one')}/{KEY}"]
+    assert code == 3
+
+
+def test_target_without_a_verified_closure_has_only_pending_obligations(tmp_path):
+    root = make_runtime(tmp_path)
+    make_ledger(tmp_path, root, stage=1)
+    write_status(root)
+    document, code = export(root)
+    obligations = row(document)["closure_obligations"]
+    assert obligations["goal"] is None
+    assert [(item["step"], item["status"], item["evidence_at"]) for item in obligations["remote"]] == [
+        (step, "pending", None) for step in cs.REMOTE_STEPS]
+    assert [(item["step"], item["status"]) for item in obligations["local"]] == [
+        ("delete_branch.local", "pending"), ("delete_worktree", "pending"),
+        ("checkout_ready", "pending"), ("session_durability", "verified")]
+    assert row(document)["revision"]["last_verified_head"] is None
+    assert code == 0
+
+
+def test_pinning_revision_and_awaiting_goal_fields_follow_their_inputs(tmp_path):
+    root = make_runtime(tmp_path, keys=(KEY, OTHER))
+    config = json.loads((root / "config.json").read_text())
+    # Every target carries workflow_profile_path; only KEY queues a next profile.
+    config["targets"][0].update(workflow_next_profile_path=str(tmp_path / "PRIVATE_NEXT"),
+                                workflow_parent_migration={"parent_version": "2.1.0"})
+    write(root / "config.json", config)
+    make_ledger(tmp_path, root, KEY, awaiting_goal=True,
+                repository_freshness={"pre_goal": {"after": "c" * 40}})
+    make_ledger(tmp_path, root, OTHER, version="2.0.0", baseline_head="not-a-sha",
+                repository_freshness={"pre_goal": {"after": None}})
+    for key in (KEY, OTHER):
+        write_status(root, key)
+    document, _ = export(root)
+    current, older = row(document), row(document, OTHER)
+    assert current["pinning"] == {"parent_version": "2.1.0", "is_current_parent": True,
+                                  "pending_next_profile": True, "pending_parent_migration": True}
+    assert older["pinning"] == {"parent_version": "2.0.0", "is_current_parent": False,
+                                "pending_next_profile": False, "pending_parent_migration": False}
+    assert (current["revision"]["repository_baseline_head"],
+            current["revision"]["freshness_fetched_head"]) == ("b" * 40, "c" * 40)
+    assert (older["revision"]["repository_baseline_head"],
+            older["revision"]["freshness_fetched_head"]) == (None, None)
+    assert (current["status"]["awaiting_goal"], older["status"]["awaiting_goal"]) == (True, False)
+
+
+def test_runtime_with_a_dotdot_component_is_refused_with_an_accurate_message(tmp_path, capsys):
+    root = clean(tmp_path)
+    (tmp_path / "sub").mkdir()
+    code, out, err = run_cli(capsys, "--runtime", tmp_path / "sub" / ".." / root.name, "--now", NOW)
+    assert (code, out) == (1, "")
+    assert "'..'" in err and "symlink" not in err and str(tmp_path) not in err, err
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+    code, out, err = run_cli(capsys, "--runtime", alias, "--now", NOW)
+    assert (code, out) == (1, "") and "symlink" in err and "'..'" not in err, err
+    assert run_cli(capsys, "--runtime", root, "--now", NOW)[0] == 0
+
+
+def test_deeply_nested_runtime_json_is_an_error_not_a_traceback(tmp_path, capsys):
+    root = clean(tmp_path, keys=(KEY, OTHER))
+    depth = 100_000  # deeper than the JSON decoder allows on any supported Python
+    (root / KEY / "status.json").write_text(
+        '{"updated_at": "%s", "nested": %s%s}' % (TICK, "[" * depth, "]" * depth))
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    document = json.loads(out)
+    assert (row(document)["state"], row(document)["error_code"]) == ("state_invalid", "unreadable_status")
+    assert row(document, OTHER)["state"] == "ok"
+    assert (code, err) == (2, "")
+    (root / "config.json").write_text("[" * depth + "]" * depth)
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    assert (code, out) == (1, "")
+    assert err == "error: cannot read valid progress input (config.json)\n", err
+
+
+def test_json_too_deep_to_process_is_row_scoped(tmp_path):
+    # Nesting the decoder accepts can still exceed the interpreter's recursion
+    # limit later, in a digest or copy of the pinned workflow (#1323).
+    root = clean(tmp_path, keys=(KEY, OTHER))
+    ledger = json.loads((root / KEY / "ledger.json").read_text())
+    nested: object = 1
+    for _ in range(2000):
+        nested = {"n": nested}
+    ledger["workflow"]["effective"]["nested"] = nested
+    repin(ledger)
+    save(root, KEY, ledger)
+    document, code = export(root)
+    assert (row(document)["state"], row(document)["error_code"]) == ("state_invalid", "malformed_ledger")
+    assert row(document, OTHER)["state"] == "ok"
+    assert code == 2

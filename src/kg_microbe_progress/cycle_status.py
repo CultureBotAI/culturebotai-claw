@@ -309,6 +309,10 @@ def _row_skeleton(key: str, run: str, state: str, error: str | None) -> dict[str
 
 def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: int) -> _Run:
     root = Path(runtime).absolute()
+    if ".." in root.parts:
+        # resolve() drops the component, so the alias comparison below could
+        # never match and would blame a symlink that need not exist (#1330).
+        raise ExportInputError("runtime must be named without '..' components; pass its canonical path")
     try:
         resolved = root.resolve()
     except (OSError, RuntimeError) as error:  # RuntimeError: a symlink loop on Python < 3.13
@@ -731,24 +735,44 @@ def _status_file(row_dir: Path, run: _Run, key: str) -> dict[str, Any] | None:
     return status
 
 
-def _latest_tick(status: dict[str, Any] | None, observed: datetime,
-                 now: datetime) -> dict[str, Any] | None:
-    """The supervisor's latest status.json tick, when it is newer than the ledger's observation.
+def _tick_agrees(status: dict[str, Any], ledger: dict[str, Any], cycle: int, stage: int) -> bool:
+    """True when a tick records the ledger's own cycle, stage, phase and reason (#1328).
 
-    The supervisor stamps the ledger's last_observed_at, saves the ledger and only
-    then writes status.json with a later updated_at, so a consistent pair always
-    has the tick newer than the observation. A tick at or before the observation
-    was written by an earlier pass and is superseded, whatever goal it records: it
-    is not reported and cannot hold the row. A newer tick is reported, for another
-    goal too, so an unexplained newer tick still holds. A tick dated in the
-    future makes the row state_invalid.
+    The supervisor copies the tick's cycle and stage from the ledger and writes
+    the ledger's phase and blocked_reason and the tick's phase and decision from
+    one decision object, so in steady state the four always agree. Values are
+    compared raw and type-strict (True is not stage 1); the reason is compared
+    here and never emitted.
+    """
+    decision = status.get("decision")
+    if not isinstance(decision, dict):
+        return False
+    tick = (status.get("cycle"), status.get("stage"), status.get("phase"), decision.get("reason"))
+    saved = (cycle, stage, ledger.get("phase"), ledger.get("blocked_reason"))
+    return all(type(left) is type(right) and left == right for left, right in zip(tick, saved))
+
+
+def _latest_tick(status: dict[str, Any] | None, ledger: dict[str, Any], cycle: int, stage: int,
+                 observed: datetime, now: datetime) -> dict[str, Any] | None:
+    """The supervisor's latest status.json tick, unless a later pass superseded it.
+
+    Each sweep stamps the ledger's last_observed_at and saves the ledger, scans
+    session durability, and only then rewrites status.json with a later
+    updated_at. Until that write, status.json still holds the previous sweep's
+    tick, older than the observation. That older tick is reported when it agrees
+    with the ledger (same cycle, stage, phase and reason): it carries nothing the
+    ledger contradicts, so the row, its blocker and state_revision do not change
+    mid-sweep (#1328). An older tick that disagrees was superseded and cannot
+    hold the row (#1320). A newer tick is reported whatever it records, so an
+    unexplained newer tick (a ledger the supervisor did not save) still holds. A
+    tick dated in the future makes the row state_invalid.
     """
     if status is None:
         return None
     updated = _parse_time(status["updated_at"])
     if (now - updated).total_seconds() < -FUTURE_TOLERANCE_SECONDS:
         raise _RowInvalid("future_observation")
-    if updated <= observed:
+    if updated <= observed and not _tick_agrees(status, ledger, cycle, stage):
         return None
     phase = status.get("phase")
     decision = status.get("decision")
@@ -779,9 +803,11 @@ def _row(run: _Run, target: dict[str, Any], now: datetime, max_age: int,
         row = _ok_row(run, target, ledger, row_dir, now, max_age, manifest, row_warnings, tag)
     except _RowInvalid as invalid:
         return _row_skeleton(key, run.key, "state_invalid", invalid.code)
-    except (TypeError, AttributeError, KeyError, ValueError, OSError):
+    except (TypeError, AttributeError, KeyError, ValueError, OSError, RecursionError):
         # A parseable ledger, status or scope of an unexpected shape is row-scoped
-        # corruption: report it and keep exporting the sibling rows.
+        # corruption: report it and keep exporting the sibling rows. RecursionError:
+        # JSON nested deeper than the interpreter can walk loads, then fails in a
+        # digest or copy of it (#1323).
         return _row_skeleton(key, run.key, "state_invalid", "malformed_ledger")
     warnings.update(row_warnings)
     return row
@@ -848,7 +874,7 @@ def _ok_row(run: _Run, target: dict[str, Any], ledger: dict[str, Any], row_dir: 
     stage_key: str | None = current["stage_key"] if current else None
     phase = ledger.get("phase")
     phase = phase if isinstance(phase, str) and phase in PHASES else "unknown"
-    latest = _latest_tick(status_file, observed, now)
+    latest = _latest_tick(status_file, ledger, cycle, stage, observed, now)
     blocker = _blocker(ledger.get("blocked_reason"), phase)
     reasons = []
     if phase in HELD_PHASES:

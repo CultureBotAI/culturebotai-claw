@@ -7,17 +7,29 @@ named tests run in a fresh pytest process and must fail, and the original bytes
 are restored and verified by SHA-256. The selectors must pass before and after
 every case. Supersedes cases M7-M9 of check_cycle_status_export_mutations_1302.py.
 
-Inputs: this worktree's fixed sources (uncommitted). Outputs: JSON receipts at
---output; keep them under the ignored .temp/. Run without concurrent edits or
-tests. No Git, network or GitHub operation is performed.
+Since the final review of 87736d4 (#1332) the script never rewrites a tracked
+file: it copies the working tree of the checkout it lives in to a disposable
+temporary directory, runs every case there, and deletes the copy; a killed run
+leaves only that directory behind. A reverted hunk counts as caught only when
+pytest exits 1 (a test failure, never a collection or usage error).
+
+Inputs: the working tree of this checkout, read only (the fixes it checks are
+committed on the PR branch). Outputs: JSON receipts at --output (keep them under
+the ignored .temp/) and a one-line JSON summary on stdout. No Git, network or
+GitHub operation is performed. Run from the checkout root:
+  uv run --frozen --extra dev python scripts/adhoc/check_cycle_status_export_mutations_1317_1322.py \
+    --output .temp/<name>.json
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -82,16 +94,16 @@ CASES = [
         "            if not isinstance(pin, str) or not Path(pin).is_absolute():",
         "            if not isinstance(pin, str):")],
         [TESTS + "test_runtime_manifest_pin_is_compared_by_content"]),
-    Case("N4 #1320 goal-tied supersession", SOURCE, [
-        ("def _latest_tick(status: dict[str, Any] | None, observed: datetime,\n",
-         "def _latest_tick(status: dict[str, Any] | None, cycle: int, stage: int, observed: datetime,\n"),
-        ("    if updated <= observed:\n        return None\n",
-         "    goal = (status.get(\"cycle\"), status.get(\"stage\"))\n"
-         "    if (any(type(value) is not int for value in goal) or goal != (cycle, stage)) and updated <= observed:\n"
-         "        return None\n"),
-        ("    latest = _latest_tick(status_file, observed, now)",
-         "    latest = _latest_tick(status_file, cycle, stage, observed, now)"),
-    ], [TESTS + "test_latest_tick_is_tied_to_the_ledger_goal"]),
+    # Re-anchored after #1328, which keeps an older tick that agrees with the
+    # ledger on cycle, stage, phase and reason: the e55c994 behaviour is
+    # agreement on the goal alone.
+    Case("N4 #1320 goal-tied supersession", SOURCE, [(
+        "    tick = (status.get(\"cycle\"), status.get(\"stage\"), status.get(\"phase\"), "
+        "decision.get(\"reason\"))\n"
+        "    saved = (cycle, stage, ledger.get(\"phase\"), ledger.get(\"blocked_reason\"))\n",
+        "    tick = (status.get(\"cycle\"), status.get(\"stage\"))\n"
+        "    saved = (cycle, stage)\n")],
+        [TESTS + "test_latest_tick_is_tied_to_the_ledger_goal"]),
     Case("N5a #1321 unsupervised key is an input error", SOURCE, [(
         "        warnings.update(f\"requested_key_unsupervised:{key}\" for key in allowed - present)\n",
         "        if allowed - present:\n"
@@ -124,9 +136,32 @@ CASES = [
 ]
 
 
-def pytest(selectors: list[str]) -> subprocess.CompletedProcess[str]:
+
+# Not copied: VCS metadata, the virtualenv (the running interpreter is used),
+# ignored session state and caches.
+IGNORED = (".git", ".venv", ".temp", "workspace", "__pycache__", ".mypy_cache",
+           ".pytest_cache", ".ruff_cache", "node_modules")
+
+
+def environment(tree: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    # The copy's sources come first, ahead of the checkout's editable install.
+    env["PYTHONPATH"] = os.pathsep.join([str(tree / "src"), str(tree)])
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def check_imports(tree: Path, env: dict[str, str]) -> None:
+    probe = subprocess.run(
+        [sys.executable, "-c", "import kg_microbe_progress.cycle_status as m; print(m.__file__)"],
+        cwd=tree, env=env, text=True, capture_output=True, check=True)
+    if not Path(probe.stdout.strip()).resolve().is_relative_to(tree.resolve()):
+        raise SystemExit("the copy's sources are not the ones imported; refusing to continue")
+
+
+def pytest(tree: Path, env: dict[str, str], selectors: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *selectors],
-                          cwd=ROOT, text=True, capture_output=True, check=False)
+                          cwd=tree, env=env, text=True, capture_output=True, check=False)
 
 
 def summary(result: subprocess.CompletedProcess[str]) -> str:
@@ -134,13 +169,12 @@ def summary(result: subprocess.CompletedProcess[str]) -> str:
     return lines[-1] if lines else ""
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    receipts = []
+def run(tree: Path) -> list[dict[str, object]]:
+    env = environment(tree)
+    check_imports(tree, env)
+    receipts: list[dict[str, object]] = []
     for case in CASES:
-        path = ROOT / case.path
+        path = tree / case.path
         original = path.read_bytes()
         digest = hashlib.sha256(original).hexdigest()
         text = original.decode()
@@ -150,23 +184,36 @@ def main() -> int:
         mutated = text
         for fixed, reverted in case.hunks:
             mutated = mutated.replace(fixed, reverted)
-        green = pytest(case.selectors)
+        green = pytest(tree, env, case.selectors)
         try:
             path.write_bytes(mutated.encode())
-            red = pytest(case.selectors)
+            red = pytest(tree, env, case.selectors)
         finally:
             path.write_bytes(original)
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-            raise SystemExit(f"{case.name}: source bytes were not restored")
-        again = pytest(case.selectors)
+            raise SystemExit(f"{case.name}: source bytes were not restored in the copy")
+        again = pytest(tree, env, case.selectors)
         receipts.append({"case": case.name, "file": case.path, "selectors": case.selectors,
                          "green_before": [green.returncode, summary(green)],
                          "red_reverted": [red.returncode, summary(red)],
                          "green_after": [again.returncode, summary(again)]})
+    return receipts
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="cycle-status-mutations-") as scratch:
+        tree = Path(scratch) / "tree"
+        shutil.copytree(ROOT, tree, symlinks=True, ignore=shutil.ignore_patterns(*IGNORED))
+        receipts = run(tree)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(receipts, indent=2) + "\n")
+    # Caught means pytest exit 1, a test failure; 2-5 are collection or usage errors.
     failures = [item["case"] for item in receipts
-                if item["green_before"][0] or not item["red_reverted"][0] or item["green_after"][0]]
+                if item["green_before"][0] != 0 or item["red_reverted"][0] != 1  # type: ignore[index]
+                or item["green_after"][0] != 0]  # type: ignore[index]
     print(json.dumps({"cases": len(receipts), "failures": failures}))
     return 1 if failures else 0
 
