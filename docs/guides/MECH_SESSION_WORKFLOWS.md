@@ -363,6 +363,112 @@ messages are allowed per stage, each after new native progress and the minimum
 delay. An explicit current agent `blocked`/`prerequisite_blocked`/
 `requires_intervention` progress report stops these repairs.
 
+## Exporting cycle status
+
+`kg-microbe-workflows cycle-status-export` prints one JSON document
+(`schema_version` 1) describing where each supervised repository's goal cycle
+stands. It is read-only and offline: it reads only the runtime's
+`config.json`, `heartbeat.json`, `STOP` (existence), each target's
+`ledger.json` and `status.json`, the current cycle's archived
+`issue-scope.json`/`pr-scope.json`, the fleet manifest, and the file the
+runtime's `config.json` pins as `manifest_path` (only to compare its SHA-256).
+It never creates a ledger, never reads `completion.json`, and makes no network,
+`gh`, `git` or subprocess call.
+
+```bash
+uv run kg-microbe-workflows cycle-status-export \
+  --runtime workspace/session-workflows/RUN [--runtime OTHER_RUN ...] \
+  [--repository-key KEY ...] [--manifest FLEET_YAML] [--public] \
+  [--now 2026-11-30T05:10:00+00:00] [--max-age-seconds 900] [--output FILE]
+```
+
+`--manifest` defaults to the file `KG_MICROBE_FLEET_MANIFEST` names, else the
+packaged manifest. The configuration recipe above always pins `manifest_path`,
+so the export compares the pinned file's SHA-256 with the bytes of the manifest
+it loaded: a pin with the same bytes as that default, wherever it lives, needs
+no `--manifest`; for a pin with other bytes, pass that file as `--manifest`. A pin whose bytes differ, or one that is
+relative, unreadable or not a regular file, is refused (exit 1) without
+naming it.
+
+Each row reports the pinned parent version, stage and stage key, whether the
+stage is mandatory (derived from its key, never its number), applicability, the
+supervisor and latest-tick phase with hold reasons, the portable
+`effective_profile_hash` beside the host-dependent `workflow_sha256` pin, the
+open-PR limit (a frozen stage-1 value wins over the manifest), stage-1
+inventory counts, the stage-1 budget (`unobservable` while stage 1 is active,
+since no runtime owner records it), closure obligations split into remote and
+per-host local steps, revision heads and `observed_at`. Local steps are
+`unknown`/`host_unobserved` whenever the supervisor heartbeat is missing, older
+than `--max-age-seconds` or dated more than 60 seconds in the future; whenever
+the durability observation is older than `--max-age-seconds` or dated more than
+60 seconds in the future; and whenever `STOP` is present and the heartbeat says
+the supervisor is not running. After a no-change closure the PR, issue,
+re-review, required-check, merge and branch/worktree steps are `not_required`,
+while the adversarial review
+and checkout readiness stay required, as the supervisor's receipt validation
+demands. `durability_alert` warns only of an alert the observation reports; a
+missing, uncollected, unknown or invalid observation warns `durability_unverified`.
+`latest_tick` is the supervisor's `status.json` tick. Each sweep saves the ledger
+with a new `last_observed_at`, scans session durability and only then rewrites
+`status.json`, so for part of every sweep `status.json` still holds the previous
+tick, older than the observation. An older tick is reported when its cycle,
+stage, phase and decision reason equal the ledger's cycle, stage, phase and
+`blocked_reason` (the supervisor writes both from one decision; the reason is
+compared, never emitted), so the row and `state_revision` do not change in that
+window. An older tick that disagrees was superseded by a later pass: it is
+omitted and cannot hold the row. A newer tick is reported whatever it records,
+so an unexplained newer tick (a ledger the supervisor did not save) still holds.
+Residual: the reason is the supervisor's decision text, which changes whenever
+the observed situation does while cycle, stage and phase stay the same (for
+example a `waiting` row's readiness reason, an `unavailable` row's observation
+error, the agent's reported summary under `requires_intervention`, or a
+freshness hold's reason under `blocked`). From the ledger save to the
+`status.json` write of the sweep that sees such a change, the older tick
+disagrees: the row reports `latest_tick` as null and drops
+`latest_tick_held_phase`, and a freshness hold reports the blocker derived from
+the ledger's reason (usually `review_required`) instead of
+`repository_freshness_hold`, because only the tick records that blocker. Its
+`state_revision` differs for that window. A row whose reason does not change
+between sweeps keeps one revision. A tick dated in the future makes the row
+`state_invalid` (`future_observation`). A `schema_version` 1
+ledger records no stage keys: its stage 1-4 keys and stage 4's mandatory flag are
+inferred from the 1.0.0 sequence (the supervisor's own fallback), with
+applicability `unknown`. `state_revision` hashes the rows with every
+`observed_at` removed, so it changes only when reported state changes (including
+a row crossing the staleness bound, and the residual window above); the
+document-level `observed_at` is the oldest ok row's.
+
+Rows carry counts, closed enums, digests and timestamps only: no native
+identities, free text, titles, branch names, paths or `run_id` (only the opaque
+`run_key`). `--public` (the manifest's public membership, never the full fleet;
+claw is never public) and `--repository-key` select rows, and a run with its
+run-level warnings appears only when one of its targets is selected. A requested
+key that `--public` excludes is an input error; one that no given runtime
+supervises is the warning `requested_key_unsupervised:KEY` beside the rows that
+exist. An export that selects no row at all warns `no_rows_selected`.
+`unsupervised_repository_keys` lists manifest Mechs only. `--output` writes
+atomically to its resolved parent directory and is refused when that directory
+is, or is inside, any `--runtime`, compared by device and inode so a
+case-variant or aliased spelling cannot reach supervisor state;
+`RUN/../elsewhere` is outside. Each `--runtime` must name an existing directory
+by its canonical path: one reached through a symlink, or written with a `..`
+component, is refused (exit 1) with a message saying which.
+Error messages name files, never absolute paths. JSON nested too deeply to read
+or process is treated like any other corrupt input, never a traceback: in a
+target's files it makes only that row `state_invalid`, and in `config.json` or
+`heartbeat.json` it is an input error (exit 1). The export reports the held or
+pinned state it reads and applies no policy of its own.
+
+| Exit | Meaning |
+|---:|---|
+| 0 | every row `ok`, current and not held; no warnings |
+| 1 | usage or input error (including a requested key `--public` excludes, an unloadable manifest, or a pinned manifest whose bytes differ or cannot be read), or untrustworthy runtime identity; nothing on stdout |
+| 2 | exported, but a row is `not_initialized`/`state_invalid` or a frozen scope or verified budget is invalid |
+| 3 | exported and complete, with warnings (stale, held, unverifiable local cleanup, durability alert or unverified durability, heartbeat, an unsupervised requested key, no row selected) |
+
+The schema is `src/kg_microbe_progress/schema/cycle-status-export.yaml`; the
+enums are closed and documented in `kg_microbe_progress.cycle_status`.
+
 ## Agent workflow
 
 Read the adopted goal and run/stage identity in the supplied `status.json`.

@@ -1,0 +1,544 @@
+id: https://w3id.org/culturebotai/claw/cycle-status-export
+name: cycle_status_export
+title: Read-only export of supervisor goal-cycle state
+version: 1.0.0
+description: A deterministic, closed projection of saved supervisor runtime state
+  for one or more explicit runtimes. It carries counts, enums, digests and
+  timestamps only; never native identities, free text, titles or paths. Schema
+  validation is supplemented by exact per-row key checks in
+  kg_microbe_progress.cycle_status.
+prefixes:
+  cse: https://w3id.org/culturebotai/claw/cycle-status-export/
+  xsd: http://www.w3.org/2001/XMLSchema#
+default_prefix: cse
+default_range: string
+types:
+  string:
+    base: str
+    uri: xsd:string
+  integer:
+    base: int
+    uri: xsd:integer
+  boolean:
+    base: Bool
+    uri: xsd:boolean
+  SHA256:
+    typeof: string
+    pattern: ^[0-9a-f]{64}$
+  GitSHA:
+    typeof: string
+    pattern: ^[0-9a-f]{40}$
+  RunKey:
+    typeof: string
+    pattern: ^[0-9a-f]{24}$
+  Timestamp:
+    description: UTC in the one form the exporter emits (the isoformat of an aware
+      UTC datetime), which Python 3.9 datetime.fromisoformat also parses, so no Z
+      suffix, no other offset, and no or exactly six fractional digits.
+    typeof: string
+    pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?\+00:00$
+  RepositoryKey:
+    typeof: string
+    pattern: ^[a-z][a-z0-9_-]*$
+  SemanticVersion:
+    typeof: string
+    pattern: ^\d+\.\d+\.\d+$
+  ErrorCode:
+    description: Closed row error codes; null for an ok row.
+    typeof: string
+    pattern: ^(ledger_absent|unreadable_ledger|unreadable_status|identity_mismatch|unsupported_ledger_schema|malformed_ledger|workflow_pin_mismatch|unsupported_parent_version|cycle_version_conflict|invalid_cycle|stage_out_of_range|stage_key_mismatch|mandatory_stage_not_enabled|closure_policy_mismatch|invalid_observation|future_observation)$
+  TickBlocker:
+    description: Closed status.json decision blocker codes; null when none.
+    typeof: string
+    pattern: ^(repository_freshness_hold|unknown)$
+  ObligationReason:
+    description: Closed closure-obligation reasons; null when none.
+    typeof: string
+    pattern: ^(host_unobserved|not_observed|not_collected|durability_alert|durability_unknown|durability_invalid|no_change_closure|parent_version)$
+  CurrentStageKey:
+    description: A canonical stage key (the StageKey enum); null before stage 1 or outside the pinned plan.
+    typeof: string
+    pattern: ^(open_issue_triage|add_records|causal_graphs|protein_examples|record_review|resolve_review_findings|infrastructure)$
+  WarningCode:
+    description: A closed warning code scoped to a run key, or a run key and repository
+      key; requested_key_unsupervised carries only the requested repository key and
+      no_rows_selected carries no scope.
+    typeof: string
+    pattern: ^(?:(row_not_initialized|row_state_invalid|frozen_scope_invalid|verified_budget_invalid|stale_observation|held|durability_alert|durability_unverified|local_cleanup_unverifiable|supervisor_heartbeat_missing|supervisor_heartbeat_stale|supervisor_heartbeat_future):[0-9a-f]{24}(?:/[a-z][a-z0-9_-]*)?|(requested_key_unsupervised):[a-z][a-z0-9_-]*|(no_rows_selected))$
+enums:
+  ExportName:
+    permissible_values:
+      cycle-status-export: {}
+  Network:
+    permissible_values:
+      none: {}
+  RowState:
+    permissible_values:
+      ok: {}
+      not_initialized: {}
+      state_invalid: {}
+  HeartbeatObservation:
+    permissible_values:
+      current: {}
+      stale: {}
+      missing: {}
+      future: {}
+  Phase:
+    permissible_values:
+      assessment: {}
+      unavailable: {}
+      requires_migration: {}
+      blocked: {}
+      waiting: {}
+      awaiting_native_acceptance: {}
+      ready_to_dispatch: {}
+      requires_intervention: {}
+      closure_blocked: {}
+      awaiting_closure_receipt: {}
+      unknown: {}
+  BlockerCode:
+    permissible_values:
+      none: {}
+      closure_repairs_exhausted: {}
+      agent_busy: {}
+      composer_unavailable: {}
+      working_tree_changes: {}
+      goal_cancelled: {}
+      goal_identity_changed: {}
+      review_required: {}
+      repository_freshness_hold: {}
+  HoldReason:
+    permissible_values:
+      held_phase: {}
+      latest_tick_held_phase: {}
+      repository_freshness_hold: {}
+      stop_requested: {}
+      policy_notification_required: {}
+      legacy_migration_required: {}
+  StageKey:
+    permissible_values:
+      open_issue_triage: {}
+      add_records: {}
+      causal_graphs: {}
+      protein_examples: {}
+      record_review: {}
+      resolve_review_findings: {}
+      infrastructure: {}
+  Applicability:
+    permissible_values:
+      enabled: {}
+      blocked: {}
+      not_applicable: {}
+      unknown: {}
+  PRLimitSource:
+    permissible_values:
+      not_applicable_parent_version: {}
+      default: {}
+      manifest: {}
+      archived_stage1_scope: {}
+      invalid_frozen_scope: {}
+  InventoryState:
+    permissible_values:
+      frozen: {}
+      invalid: {}
+      absent: {}
+      pending_freshness: {}
+      not_applicable_parent_version: {}
+      not_required_parent_2_0: {}
+  BudgetState:
+    permissible_values:
+      not_applicable_parent_version: {}
+      not_started: {}
+      unobservable: {}
+      unused: {}
+      consumed: {}
+      no_verified_closure: {}
+      invalid: {}
+  ObligationStatus:
+    permissible_values:
+      verified: {}
+      pending: {}
+      unknown: {}
+      not_required: {}
+  RemoteStep:
+    permissible_values:
+      commit_and_push_pr: {}
+      independent_adversarial_review: {}
+      make_issues: {}
+      address_issues: {}
+      independent_rereview: {}
+      verify_checks: {}
+      merge: {}
+      delete_branch.remote: {}
+  LocalStep:
+    permissible_values:
+      delete_branch.local: {}
+      delete_worktree: {}
+      checkout_ready: {}
+      session_durability: {}
+classes:
+  Exporter:
+    attributes:
+      package_version:
+        range: string
+        required: true
+      known_parent_version:
+        range: SemanticVersion
+        required: true
+      known_parent_sha256:
+        range: SHA256
+        required: true
+  Supervisor:
+    attributes:
+      heartbeat_at:
+        range: Timestamp
+      running:
+        range: boolean
+      stop_requested:
+        range: boolean
+        required: true
+      observation:
+        range: HeartbeatObservation
+        required: true
+  Run:
+    attributes:
+      run_key:
+        range: RunKey
+        required: true
+      supervisor:
+        range: Supervisor
+        inlined: true
+        required: true
+  ApplicabilityState:
+    attributes:
+      value:
+        range: Applicability
+        required: true
+      reason_recorded:
+        range: boolean
+        required: true
+  StagePlanEntry:
+    attributes:
+      stage:
+        range: integer
+        required: true
+        minimum_value: 1
+        maximum_value: 7
+      stage_key:
+        range: StageKey
+        required: true
+      mandatory:
+        range: boolean
+        required: true
+      applicability:
+        range: Applicability
+        required: true
+  LatestTick:
+    attributes:
+      phase:
+        range: Phase
+        required: true
+      blocker:
+        range: TickBlocker
+      observed_at:
+        range: Timestamp
+        required: true
+  Status:
+    attributes:
+      phase:
+        range: Phase
+        required: true
+      blocker_code:
+        range: BlockerCode
+        required: true
+      awaiting_goal:
+        range: boolean
+        required: true
+      held:
+        range: boolean
+        required: true
+      hold_reasons:
+        range: HoldReason
+        multivalued: true
+        required: true
+      stale:
+        range: boolean
+        required: true
+      latest_tick:
+        description: The supervisor's status.json tick; null when absent, or when it
+          is no newer than the ledger's observation and disagrees with the ledger's
+          cycle, stage, phase or blocked reason, which makes it superseded (a tick
+          dated in the future invalidates the row).
+        range: LatestTick
+        inlined: true
+  Pinning:
+    attributes:
+      parent_version:
+        range: SemanticVersion
+        required: true
+      is_current_parent:
+        range: boolean
+        required: true
+      pending_next_profile:
+        range: boolean
+        required: true
+      pending_parent_migration:
+        range: boolean
+        required: true
+  OpenPRLimit:
+    attributes:
+      value:
+        range: integer
+        minimum_value: 1
+        maximum_value: 1000
+      source:
+        range: PRLimitSource
+        required: true
+      frozen:
+        range: boolean
+        required: true
+  IssueInventory:
+    attributes:
+      state:
+        range: InventoryState
+        required: true
+      count:
+        range: integer
+        minimum_value: 0
+      frozen_at:
+        range: Timestamp
+      sha256:
+        range: SHA256
+  PRInventory:
+    attributes:
+      state:
+        range: InventoryState
+        required: true
+      count:
+        range: integer
+        minimum_value: 0
+      non_draft_count:
+        range: integer
+        minimum_value: 0
+      frozen_at:
+        range: Timestamp
+      sha256:
+        range: SHA256
+  InventoryStatus:
+    attributes:
+      issues:
+        range: IssueInventory
+        inlined: true
+        required: true
+      prs:
+        range: PRInventory
+        inlined: true
+        required: true
+  BudgetStatus:
+    attributes:
+      state:
+        range: BudgetState
+        required: true
+      selected_group_count:
+        range: integer
+        minimum_value: 0
+      limit_seconds:
+        range: integer
+        minimum_value: 0
+      started_at:
+        range: Timestamp
+      ended_at:
+        range: Timestamp
+      elapsed_seconds:
+        range: integer
+        minimum_value: 0
+  ObligationGoal:
+    attributes:
+      cycle:
+        range: integer
+        required: true
+        minimum_value: 1
+      stage:
+        description: 0 for a closure of adopted work before stage 1.
+        range: integer
+        required: true
+        minimum_value: 0
+        maximum_value: 7
+      parent_version:
+        range: SemanticVersion
+        required: true
+  RemoteObligation:
+    attributes:
+      step:
+        range: RemoteStep
+        required: true
+      required:
+        range: boolean
+        required: true
+      status:
+        range: ObligationStatus
+        required: true
+      reason:
+        range: ObligationReason
+      evidence_at:
+        range: Timestamp
+      observed_at:
+        range: Timestamp
+  LocalObligation:
+    attributes:
+      step:
+        range: LocalStep
+        required: true
+      required:
+        range: boolean
+        required: true
+      status:
+        range: ObligationStatus
+        required: true
+      reason:
+        range: ObligationReason
+      evidence_at:
+        range: Timestamp
+      observed_at:
+        range: Timestamp
+  ClosureObligations:
+    attributes:
+      goal:
+        description: The verified closure the statuses describe (the current goal's predecessor); null before any.
+        range: ObligationGoal
+        inlined: true
+      remote:
+        range: RemoteObligation
+        multivalued: true
+        inlined_as_list: true
+        required: true
+      local:
+        range: LocalObligation
+        multivalued: true
+        inlined_as_list: true
+        required: true
+  Revision:
+    attributes:
+      parent_revision:
+        range: GitSHA
+      repository_baseline_head:
+        range: GitSHA
+      freshness_fetched_head:
+        range: GitSHA
+      last_verified_head:
+        range: GitSHA
+  RepositoryRow:
+    attributes:
+      repository_key:
+        range: RepositoryKey
+        required: true
+      run_key:
+        range: RunKey
+        required: true
+      state:
+        range: RowState
+        required: true
+      error_code:
+        range: ErrorCode
+      cycle:
+        range: integer
+        minimum_value: 1
+      parent_version:
+        range: SemanticVersion
+      stage:
+        range: integer
+        minimum_value: 0
+        maximum_value: 7
+      stage_key:
+        range: CurrentStageKey
+      stage_count:
+        range: integer
+        minimum_value: 4
+        maximum_value: 7
+      mandatory_stage:
+        range: boolean
+      applicability:
+        range: ApplicabilityState
+        inlined: true
+      stage_plan:
+        range: StagePlanEntry
+        multivalued: true
+        inlined_as_list: true
+      status:
+        range: Status
+        inlined: true
+      pinning:
+        range: Pinning
+        inlined: true
+      effective_profile_hash:
+        range: SHA256
+      workflow_sha256:
+        range: SHA256
+      open_pr_limit:
+        range: OpenPRLimit
+        inlined: true
+      stage1_inventory_status:
+        range: InventoryStatus
+        inlined: true
+      stage1_budget_state:
+        range: BudgetStatus
+        inlined: true
+      closure_obligations:
+        range: ClosureObligations
+        inlined: true
+      revision:
+        range: Revision
+        inlined: true
+      observed_at:
+        range: Timestamp
+  CycleStatusExport:
+    tree_root: true
+    attributes:
+      schema_version:
+        range: integer
+        required: true
+        minimum_value: 1
+        maximum_value: 1
+      export:
+        range: ExportName
+        required: true
+      exported_at:
+        range: Timestamp
+        required: true
+      observed_at:
+        description: Oldest ledger observation among ok rows; null when there is none.
+        range: Timestamp
+      state_revision:
+        description: SHA-256 of the canonical JSON of the rows with every observed_at key removed.
+        range: SHA256
+        required: true
+      exporter:
+        range: Exporter
+        inlined: true
+        required: true
+      network:
+        range: Network
+        required: true
+      complete:
+        range: boolean
+        required: true
+      warnings:
+        range: WarningCode
+        multivalued: true
+        required: true
+      runs:
+        description: Runs with at least one target selected by --public and
+          --repository-key; a run with none is omitted with its warnings.
+        range: Run
+        multivalued: true
+        inlined_as_list: true
+        required: true
+      unsupervised_repository_keys:
+        range: RepositoryKey
+        multivalued: true
+        required: true
+      repositories:
+        range: RepositoryRow
+        multivalued: true
+        inlined_as_list: true
+        required: true

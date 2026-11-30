@@ -1,4 +1,8 @@
-"""Offline validation of pinned workflow profiles and immutable goal evidence."""
+"""Offline validation of pinned workflow profiles and immutable goal evidence.
+
+`cycle-status-export` is a read-only JSON export of saved supervisor goal-cycle
+state; see kg_microbe_progress.cycle_status.
+"""
 import argparse
 import json
 import sys
@@ -14,10 +18,25 @@ from . import (
     validate_parent,
 )
 
+EXPORT_COMMAND = "cycle-status-export"
+
+
+def _export(argv):
+    # Imported lazily: kg_microbe_progress imports this package at module load.
+    from kg_microbe_progress.cycle_status import main as export_main
+    return export_main(argv)
+
 
 def main(argv=None):
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if arguments[:1] == [EXPORT_COMMAND]:
+        # Its own parser maps usage errors to 1; exit 2 means a partial export.
+        return _export(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser(EXPORT_COMMAND, add_help=False,
+                        help="read-only JSON export of saved supervisor goal-cycle state; "
+                             "see its own --help")
     validate = commands.add_parser("validate", help="validate and resolve a local profile")
     validate.add_argument("--profile", type=Path, required=True)
     validate.add_argument("--parent", type=Path, default=PARENT_PATH)
@@ -33,7 +52,9 @@ def main(argv=None):
     evidence.add_argument("--previous", type=Path)
     evidence.add_argument("--required-output", action="append", default=[],
                           help="additional output kind required by the pinned effective stage; repeatable")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
+    if args.command == EXPORT_COMMAND:
+        return _export([])
     try:
         if args.command == "validate":
             result = load_effective_workflow(args.parent, args.profile, args.repository_key,

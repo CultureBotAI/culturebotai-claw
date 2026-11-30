@@ -140,7 +140,8 @@ def read_json(path: Path) -> dict[str, Any]:
             raise ProgressError("source must be a JSON object")
         json.dumps(value, allow_nan=False)
         return value
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
+        # RecursionError: JSON nested deeper than the decoder allows (#1323).
         raise ProgressError(f"cannot read valid progress input ({path.name})") from exc
 
 
