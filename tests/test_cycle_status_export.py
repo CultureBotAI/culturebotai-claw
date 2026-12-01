@@ -5,6 +5,7 @@ driven by an input where the two sides of its distinction differ.
 """
 from __future__ import annotations
 
+import ast
 import copy
 import hashlib
 import importlib.util
@@ -18,6 +19,7 @@ import tomllib
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -113,7 +115,7 @@ def make_ledger(tmp_path, root, key=KEY, *, version="2.1.0", stage=3, cycle=1, p
         "schema_version": 2, "run_id": root.name, "repository_key": key, "cycle": cycle,
         "stage": stage, "created_at": "2026-11-29T00:00:00+00:00", "last_observed_at": observed,
         "completed_stages": [], "phase": phase,
-        "blocked_reason": "PRIVATE_REASON busy/background/queued",
+        "blocked_reason": "PRIVATE_REASON native execution is unknown",
         "adopted_goal": {"conversation_id": "PRIVATE_CONVERSATION"}, "awaiting_goal": False,
         "actions": {"a": {"message": "PRIVATE_MESSAGE"}}, "baseline_head": "b" * 40,
         "active_profile_path": str(root.parent / "PRIVATE_PROFILE" / key),
@@ -1743,19 +1745,24 @@ def test_json_too_deep_to_process_is_row_scoped(tmp_path, monkeypatch):
 
 
 def test_real_deeply_nested_workflow_is_row_scoped_on_every_python(tmp_path):
-    # The ledger text is written by hand: building or pinning 2000 levels with
-    # json.dumps raises RecursionError on Python 3.11 (#1336). Its pin is not
-    # recomputed, so each version's first failing step gives its own code; every
-    # one is row-scoped, and the sibling row is exported.
+    # The ledger text and its pin are built by hand: building or pinning 2000
+    # levels with json.dumps raises RecursionError on Python 3.11 (#1336). The
+    # pin is the SHA-256 of the supervisor's canonical JSON with the nesting
+    # spliced in, so the row gets past the pin check wherever the decoder accepts
+    # the depth and fails in the deep digest or copy (#1323, #1339). Python 3.11
+    # refuses it earlier, in read_json; both are row-scoped.
     root = clean(tmp_path, keys=(KEY, OTHER))
     ledger = json.loads((root / KEY / "ledger.json").read_text())
     ledger["workflow"]["effective"]["nested"] = TOO_DEEP
     depth = 2000
-    (root / KEY / "ledger.json").write_text(
-        json.dumps(ledger).replace(f'"{TOO_DEEP}"', '{"n": ' * depth + "1" + "}" * depth))
+    nested = '{"n": ' * depth + "1" + "}" * depth
+    canonical = json.dumps(ledger["workflow"]["effective"], sort_keys=True)  # progress.digest's form
+    ledger["workflow"]["sha256"] = hashlib.sha256(
+        canonical.replace(f'"{TOO_DEEP}"', nested).encode()).hexdigest()
+    (root / KEY / "ledger.json").write_text(json.dumps(ledger).replace(f'"{TOO_DEEP}"', nested))
     document, code = export(root)
     assert row(document)["state"] == "state_invalid"
-    assert row(document)["error_code"] in {"unreadable_ledger", "malformed_ledger", "workflow_pin_mismatch"}
+    assert row(document)["error_code"] in {"unreadable_ledger", "malformed_ledger"}
     assert row(document, OTHER)["state"] == "ok"
     assert code == 2
 
@@ -1826,7 +1833,34 @@ def test_manifest_hash_is_chunked_and_capped(tmp_path, capsys, monkeypatch):
     data = bytes(range(256)) * (3 * cs.HASH_CHUNK_BYTES // 256) + b"tail"
     path = tmp_path / "PRIVATE_LARGE.bin"
     path.write_bytes(data)
-    assert cs._file_sha256(path) == hashlib.sha256(data).hexdigest()
+    sizes = []
+    real_read = os.read
+
+    def recording(descriptor, size):
+        sizes.append(size)
+        return real_read(descriptor, size)
+
+    monkeypatch.setattr(cs.os, "read", recording)
+    try:
+        assert cs._file_sha256(path) == hashlib.sha256(data).hexdigest()
+    finally:
+        monkeypatch.undo()
+    # Three full chunks, the tail and end of file: never one read of the whole file (#1340).
+    assert sizes == [cs.HASH_CHUNK_BYTES] * 5
+    # A file that grows after fstat is refused by the read loop itself (#1340).
+    real_fstat = os.fstat
+
+    def shrunk(descriptor):
+        info = real_fstat(descriptor)
+        return SimpleNamespace(st_mode=info.st_mode, st_size=0)
+
+    monkeypatch.setattr(cs, "MAX_MANIFEST_BYTES", len(data) - 1)
+    monkeypatch.setattr(cs.os, "fstat", shrunk)
+    try:
+        with pytest.raises(OSError, match="manifest size limit"):
+            cs._file_sha256(path)
+    finally:
+        monkeypatch.undo()
     # The cap is inclusive; one byte over refuses the pin as unreadable (#1326).
     root = clean(tmp_path)
     pin_manifest(root, str(MANIFEST.source))
@@ -1841,29 +1875,32 @@ def test_manifest_hash_is_chunked_and_capped(tmp_path, capsys, monkeypatch):
 
 
 def test_manifest_hash_closes_the_descriptor_of_a_directory(tmp_path, monkeypatch):
-    opened = []
-    real_open = os.open
+    # Opens and closes are recorded while _file_sha256 runs, so a reused
+    # descriptor number cannot pass or fail the test (#1344).
+    opened, closed = [], []
+    real_open, real_close = os.open, os.close
 
-    def recording(path, flags, *args, **kwargs):
+    def recording_open(path, flags, *args, **kwargs):
         descriptor = real_open(path, flags, *args, **kwargs)
         opened.append(descriptor)
         return descriptor
 
-    monkeypatch.setattr(cs.os, "open", recording)
+    def recording_close(descriptor):
+        closed.append(descriptor)
+        real_close(descriptor)
+
+    monkeypatch.setattr(cs.os, "open", recording_open)
+    monkeypatch.setattr(cs.os, "close", recording_close)
     try:
         with pytest.raises(OSError):
             cs._file_sha256(tmp_path)
     finally:
         monkeypatch.undo()
+        for descriptor in opened:
+            if descriptor not in closed:  # leaked: close only what was opened here
+                real_close(descriptor)
     assert len(opened) == 1
-    try:
-        with pytest.raises(OSError):  # EBADF: closed by _file_sha256 (#1334)
-            os.fstat(opened[0])
-    finally:
-        try:
-            os.close(opened[0])
-        except OSError:
-            pass
+    assert closed == opened  # closed by _file_sha256 (#1334)
 
 
 BUSY_SCREEN = "PRIVATE_OUTPUT\n\n  thinking...  (esc to interrupt)\n"
@@ -1876,6 +1913,24 @@ def test_agent_busy_derives_from_the_supervisor_decision(tmp_path):
     # as blocked_reason (SUP:2908-2909). Only these whole reasons are agent_busy.
     busy = supervisor.terminal_busy_reason(BUSY_SCREEN)
     assert busy is not None and supervisor.terminal_busy_reason("PRIVATE_OUTPUT\n> \n") is None
+    # The other reason is composed in observe(); its parts are read from the code,
+    # not from comments: the supervisor's "native execution is " + execution, and
+    # "busy" among the states mech_session_native assigns (#1345).
+    scripts = Path(__file__).parents[1] / "scripts"
+    composed = {(node.left.value, node.right.id)
+                for node in ast.walk(ast.parse((scripts / "mech_session_supervisor.py").read_text()))
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add)
+                and isinstance(node.left, ast.Constant) and isinstance(node.right, ast.Name)}
+    assert ("native execution is ", "execution") in composed
+    states = {constant.value
+              for node in ast.walk(ast.parse((scripts / "mech_session_native.py").read_text()))
+              if isinstance(node, ast.Assign) and any(
+                  isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant)
+                  and target.slice.value == "native_execution_state" for target in node.targets)
+              for constant in ast.walk(node.value)
+              if isinstance(constant, ast.Constant) and isinstance(constant.value, str)}
+    assert {"busy", "unknown"} <= states
+    assert progress.AGENT_BUSY_REASONS == {busy, "native execution is " + "busy"}
     cases = {
         "terminal": (busy, "agent_busy"),
         "native": ("native execution is " + "busy", "agent_busy"),

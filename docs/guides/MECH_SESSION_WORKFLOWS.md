@@ -388,7 +388,8 @@ so the export compares the pinned file's SHA-256 with the bytes of the manifest
 it loaded: a pin with the same bytes as that default, wherever it lives, needs
 no `--manifest`; for a pin with other bytes, pass that file as `--manifest`. A
 leading `~` in a pin is expanded as the supervisor's manifest loader expands
-it. A pin whose bytes differ, or one that is relative, unreadable, not a
+it, but against the exporting process's `HOME`: run the export with the
+supervisor's `HOME`, or a `~` pin names another file. A pin whose bytes differ, or one that is relative, unreadable, not a
 regular file or larger than 64 MiB, is refused (exit 1) without naming it.
 Runtimes whose pins differ from each other cannot share one `--manifest`: the
 export refuses them together (exit 1) and says to export them separately, each
@@ -433,8 +434,10 @@ disagrees: the row reports `latest_tick` as null and drops
 `latest_tick_held_phase`, and it reports the blocker derived from the ledger's
 reason (usually `review_required`) instead of `repository_freshness_hold`,
 because only the tick records that blocker. Its `state_revision` differs for
-that window. Every other row keeps one revision while its cycle, stage and
-phase stay the same. A tick dated in the future makes the row
+that window. Any other row's revision changes at most once in a sweep, at the
+ledger save and only when the state it reports changes (for example a
+`waiting` reason that maps to another `blocker_code`), and never flips back
+within the sweep. A tick dated in the future makes the row
 `state_invalid` (`future_observation`). A `schema_version` 1
 ledger records no stage keys: its stage 1-4 keys and stage 4's mandatory flag are
 inferred from the 1.0.0 sequence (the supervisor's own fallback), with

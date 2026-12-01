@@ -6,7 +6,8 @@ case reverts the status fixture to the shape that Python 3.14 decodes, and the
 depth-3 case reproduces 3.14's identity_mismatch on any interpreter. The 3.11
 half of #1336 (pinning a 2000-level workflow with json.dumps) cannot be
 reverted on another interpreter; run tests/test_cycle_status_export.py under
-Python 3.11 for that receipt.
+Python 3.11 for that receipt. After the PR's review (#1339-#1345), C1 is split
+into C1a-C1c (#1340) and H1 holds the re-pinned real-depth workflow (#1339).
 
 Method (the harness of check_cycle_status_export_mutations_1328.py): the
 checkout this script lives in is copied to a disposable temporary directory,
@@ -117,10 +118,7 @@ CASES = [
         '                               "separately, each with its pinned file as --manifest")\n', "")],
         [SEPARATELY]),
     Case("B1 #1325 '~' not expanded", SOURCE, [(
-        "            if isinstance(pin, str):\n"
-        "                # load_fleet_manifest expands a leading \"~\" before it reads the\n"
-        "                # pin; an unknown \"~user\" raises RuntimeError (#1325).\n"
-        "                pin = str(Path(pin).expanduser())\n", "")],
+        "                pin = str(Path(pin).expanduser())\n", "                pass\n")],
         [HOME]),
     Case("B2 #1325 unknown home escapes as RuntimeError", SOURCE, [(
         "        except (OSError, ValueError, RuntimeError) as error:\n"
@@ -128,11 +126,18 @@ CASES = [
         "        except (OSError, ValueError) as error:\n"
         '            raise ExportInputError("a runtime config pins a fleet manifest that cannot be read")')],
         [HOME]),
-    Case("C1 #1326 no size cap", SOURCE, [
+    # Split after review finding R2 (#1340): each cap check and the chunking alone.
+    Case("C1a #1326 no fstat size cap", SOURCE, [
         ("        if info.st_size > MAX_MANIFEST_BYTES:\n"
-         '            raise OSError("file exceeds the manifest size limit")\n', ""),
+         '            raise OSError("file exceeds the manifest size limit")\n', "")],
+        [CAPPED]),
+    Case("C1b #1326/#1340 no read-loop size cap (file grown after fstat)", SOURCE, [
         ("            if total > MAX_MANIFEST_BYTES:  # the file grew after fstat\n"
          '                raise OSError("file exceeds the manifest size limit")\n', "")],
+        [CAPPED]),
+    Case("C1c #1326/#1340 whole file in one read", SOURCE, [
+        ("        while chunk := os.read(descriptor, HASH_CHUNK_BYTES):\n",
+         "        while chunk := os.read(descriptor, MAX_MANIFEST_BYTES + 1):\n")],
         [CAPPED]),
     Case("D1 #1334 c4f4bca descriptor handling", SOURCE, [(FIXED_HASH, ORIGINAL_HASH)], [CLOSED]),
     Case("E1 #1333 c4f4bca busy needles", READER, [(BUSY_FIXED, BUSY_ORIGINAL)], [BUSY]),
@@ -145,6 +150,12 @@ CASES = [
         [DISAGREE + "[reason]"]),
     Case("G1 #1336 c4f4bca status fixture (3.14 decodes it: identity_mismatch)", TEST_FILE,
          [(NESTED_STATUS, ORIGINAL_STATUS)], [NESTED + "[3]"]),
+    # Review finding R1 (#1339): the re-pinned real-depth workflow reaches the deep
+    # digest or copy, so the row scope's RecursionError catch is held by it too.
+    Case("H1 #1339 row scope lets RecursionError escape (real depth)", SOURCE, [(
+        "    except (TypeError, AttributeError, KeyError, ValueError, OSError, RecursionError):\n",
+        "    except (TypeError, AttributeError, KeyError, ValueError, OSError):\n")],
+        [TESTS + "test_real_deeply_nested_workflow_is_row_scoped_on_every_python"]),
 ]
 
 

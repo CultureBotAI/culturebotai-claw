@@ -245,9 +245,10 @@ def _exists(path: Path) -> bool:
 
 
 def _file_sha256(path: Path) -> str:
-    """SHA-256 of a regular file's bytes, read in chunks of at most MAX_MANIFEST_BYTES.
+    """SHA-256 of a regular file's bytes, read in HASH_CHUNK_BYTES chunks.
 
-    A FIFO, device or directory, or a larger file, raises OSError (#1326). The
+    A FIFO, device or directory, or a file of more than MAX_MANIFEST_BYTES in
+    total (by fstat, or while it is read), raises OSError (#1326). The
     descriptor is checked before anything else owns it and is closed on every
     path, including a directory that a file object would refuse (#1334).
     """
@@ -378,7 +379,8 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
         try:
             if isinstance(pin, str):
                 # load_fleet_manifest expands a leading "~" before it reads the
-                # pin; an unknown "~user" raises RuntimeError (#1325).
+                # pin; an unknown "~user" raises RuntimeError (#1325). "~" is this
+                # process's HOME, so the export must run with the supervisor's.
                 pin = str(Path(pin).expanduser())
             if not isinstance(pin, str) or not Path(pin).is_absolute():
                 raise ValueError("manifest pin is not an absolute path")
