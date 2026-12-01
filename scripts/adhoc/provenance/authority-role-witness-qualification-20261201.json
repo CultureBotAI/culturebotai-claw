@@ -1,0 +1,196 @@
+{
+  "base_commit": "4fad8df5b2367da68faca6379ce32eb9b8f4ba9b",
+  "date": "2026-12-01",
+  "fixture": {
+    "before_sha256": "e4c27055afb9b85de18985234d15c476b86b298cf283a0d83bb5b61cd7f8325a",
+    "candidate_sha256": "7993124225f4466ff1089963098a1d96587f911de3af108d714c845b622d9748",
+    "patch_sha256": "930a0dcb64dbff965bc649aa9d773e883b2caabcbaaa4f46bedee323324e7119",
+    "path": "tests/test_skill_references.py",
+    "production_resolver_changed": false
+  },
+  "inputs": {
+    "docs/proposals/authority-role-witness-qualification-20261201.md": {
+      "bytes": 6359,
+      "sha256": "87167848af8be37f89dc6b4450ec429a4561eb34d8d84a2c0bd259c0dea543bb"
+    },
+    "docs/proposals/authority-witness-qualification-contract-20261130.md": {
+      "bytes": 9393,
+      "sha256": "2091061006af5c1619636dc473b108fa456dc0634f70b8369c0d90f02fb3643b"
+    },
+    "scripts/adhoc/contrast_authority_qualification_20261130.py": {
+      "bytes": 3521,
+      "sha256": "6f914fb08378df86b99c1c26b0421c6dda0656f549081591066559d7862a4426"
+    },
+    "scripts/adhoc/contrast_authority_role_qualification_20261201.py": {
+      "bytes": 6209,
+      "sha256": "9db39b1f1b2dbc8ba727cdd62c61ad8a5df597f68add537f3aeaea3d35ae0f4e"
+    },
+    "src/kg_microbe_governance/artifacts/schema/authority_role_witness_qualification.yaml": {
+      "bytes": 16320,
+      "sha256": "60f9cdc27f0507617343bad41b6cdec9c17db9f0870798c6ec588f3c2e1cef72"
+    },
+    "src/kg_microbe_governance/artifacts/schema/authority_witness_qualification.yaml": {
+      "bytes": 13482,
+      "sha256": "e7280cf44f1812264b2e4715bdde417e3761c4dbb502ead21ccd4ffcb07da6fb"
+    },
+    "src/kg_microbe_governance/artifacts/scripts/authority_role_witness_qualification.py": {
+      "bytes": 8365,
+      "sha256": "7c926714e78da645e5bfd303c9f744369f678e430a0f1975a8abec0bd9cc3110"
+    },
+    "src/kg_microbe_governance/artifacts/scripts/authority_witness_qualification.py": {
+      "bytes": 11449,
+      "sha256": "7d930d381f70618eafe6d78551a2bbc00c3dbf3ac549202c3424f0485d41acb8"
+    },
+    "tests/test_authority_role_witness_qualification.py": {
+      "bytes": 15700,
+      "sha256": "5a3d0367b43f8f75ed093d39158b933100266ecbd91de496c589132615d93b1d"
+    },
+    "tests/test_authority_witness_qualification.py": {
+      "bytes": 17106,
+      "sha256": "685448554ce35e83d36cda7806c4002a5a44f32044469e6f807bd7d5d595b5e6"
+    }
+  },
+  "issues": [
+    "https://github.com/CultureBotAI/EdgeMech/issues/220",
+    "https://github.com/CultureBotAI/EdgeMech/issues/228",
+    "https://github.com/CultureBotAI/EdgeMech/issues/267"
+  ],
+  "limits": {
+    "calibration_credit": 0,
+    "canonical_save": false,
+    "exact_public_head_review_complete": false,
+    "historical_results_rewritten": false,
+    "literal_literature_and_source_wide_quotation_rules_unchanged": true,
+    "merge": false,
+    "native_admission": false,
+    "production_credit": 0,
+    "scientific_approval": false
+  },
+  "outputs": {
+    "actual_wheel_import_without_installation": true,
+    "packaged_resource_count": 6,
+    "sdist": {
+      "bytes": 1807985,
+      "name": "kg_microbe_orchestration-0.1.0.tar.gz",
+      "sha256": "4a356846e3bd70396daffd0f4eee32fd7703ade7fe8354b3208e18c9fde072ee"
+    },
+    "source_snapshot_file_count": 2042,
+    "wheel": {
+      "bytes": 1064270,
+      "name": "kg_microbe_orchestration-0.1.0-py3-none-any.whl",
+      "sha256": "05bcbe78f2e356d794fbeb35fd2fa8714a83fa52166e2ea46e94665e7a09aac8"
+    },
+    "wheel_member_count": 308
+  },
+  "private_evidence_sha256": {
+    "additive_disposition_producer": "f5697f5e1179c8eab50ab741efc934bbca54da72b60d1a0780256cf2e28a17f0",
+    "build_source_manifest": "c4b194aaa4d76f86d2645b99d018eb56f7ed8d3dfe8bcc14b7d55c2de66e088c",
+    "exact_node_delta": "94e7e9437ce0423b00302c3209de3112fdbd06899dbe4886b7841e0b818a2d76",
+    "independent_additive_collection_disposition": "6d16bac4e16eac5318de831c352b51e2a50fddd97748e5f6f31fa120473c82b6",
+    "original_expected_collection": "ad36f0e2dcedf5add700d9f6a6b7aa5a0ceb35e3b60d437f2532c0fa193fbb3d",
+    "original_supervisor_receipt": "6b1d88985b3dc0afe8c9dbc2ee84ee33eaff7e6f79b2f115321be90ae740a051",
+    "proposal_producer": "1a8e433957d18813d9bf5a1403c2a9e5c887b8e5136abdf0108c54a1a08e3d34",
+    "terminal_capture_producer": "44b2620025812f8c63ac86f1358e6f335a71f097929792f46ca9d17024d7b9a2",
+    "terminal_handoff": "c301516380601c5486c58153178e01d03484921d710e8463dbb6ee37cd9e2b47",
+    "wheel_readback": "0fd350502e7c60b9e41a2bbae316b16aa576d5a025ed5ea44c3c29f3ca2654dd"
+  },
+  "purpose": "Hash-only provenance for completed offline shared authority and role-witness qualification validation.",
+  "schema": "shared-authority-qualification-public-validation/v1",
+  "unchanged_canonical_resources": {
+    "src/kg_microbe_governance/artifacts/schema/record_review.yaml": "6fd8191b6c039b822b23245a0ab312697df9c2ff1c6c27989ce7b1f62d00e6d3",
+    "src/kg_microbe_governance/artifacts/scripts/record_review.py": "292ab82fecd0b01ef2760d0b251f30ae27263aa0e65a789dfd25e4530bed0da0"
+  },
+  "validation": {
+    "aggregate_coverage": {
+      "minimum": 70,
+      "pass": true,
+      "percent": 87.82
+    },
+    "checks": {
+      "build-readback-01": {
+        "exit_code": 0,
+        "receipt_sha256": "c0adb238360d98cbcbdb63a0716a615cf3c97e3aa5a7a6dfc4135801b747bec6",
+        "stderr_bytes": 0,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "b9f5e2ddb7c9d32c29bee8bdf8d69db23d48cac3826d7a541790a06e117e25cb"
+      },
+      "build-snapshot-01": {
+        "exit_code": 0,
+        "receipt_sha256": "265064f110e369e100480f57c53d04017c44cd01490e65990dae3d90c5d7a6b9",
+        "stderr_bytes": 0,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "6c4ae6e2d298363968ddff57db764817a3d0a3856856d6e83d01a7d9a5ddd508"
+      },
+      "core-coverage-01": {
+        "exit_code": 0,
+        "receipt_sha256": "9026cf04b4293e15e728d1f319d162c5b7f4568079d6a573e6d8d228d4fdea3e",
+        "stderr_bytes": 0,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "7d28b1d7a51cf24abcdb0c0a21fd2bfe8822036615be738a28adfb02164fdb5a"
+      },
+      "full-ruff-01": {
+        "exit_code": 0,
+        "receipt_sha256": "61697b7da5c66de12c14b50def164fe210534224159c429a2fd80f30770860fb",
+        "stderr_bytes": 0,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "c2275ab96ff8f41472d9402d2ac19ed59dfa87c0d680f89856ec6b767df74989"
+      },
+      "helper-ruff-01": {
+        "exit_code": 0,
+        "receipt_sha256": "081fbe01ed0eb5e931f2fef9b41b7ae60e4337a009312d6c56bd408403718eb6",
+        "stderr_bytes": 0,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "bebb4716c47ffed140173ac053ba3eeb11681a237111b64650519c24753a5d2e"
+      },
+      "listed-mypy-01": {
+        "exit_code": 0,
+        "receipt_sha256": "2d660bab57a79011f25a4c8a2e4dbbb572a5805deaf8f923b6f5334ace9d2fcb",
+        "stderr_bytes": 0,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "fea0916f7c1ba539b16d26fabe5155fef745f07e1d96d4ad304f39b9d2b1bba9"
+      },
+      "offline-build-01": {
+        "exit_code": 0,
+        "receipt_sha256": "157ffca31c962ee5ce1e5964f28ec7d5dbb26c693512bbe95672549b8f9a2757",
+        "stderr_bytes": 173637,
+        "stderr_sha256": "d061e031f184c17ef076d55665ca286beecddcf9208faae7767beb2e2c98c705",
+        "stdout_sha256": "3460bd2898821e9cc70fd707b2c8f492bcc4920ee6bbf30398e9b5fbf4116dab"
+      },
+      "targeted-mypy-01": {
+        "exit_code": 0,
+        "receipt_sha256": "4e9071b8cdd1afa7a43c3bfc4831c48c11d929bb3b28ecf0f825f02574074bf0",
+        "stderr_bytes": 0,
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8caa7e24805740cb26b0d95b6c29c399149a9e6da03a3af746c7f0832e2c180c"
+      }
+    },
+    "collection_delta": {
+      "added_actual": 46,
+      "combined_focused_tests_present": 123,
+      "missing_expected": 60,
+      "new_role_tests_present": 59
+    },
+    "collection_disposition": "ACCEPTED_OFFLINE_ENGINEERING_WITH_CORRECTED_COLLECTION_DISPOSITION",
+    "core_coverage": {
+      "displayed_percent": 78,
+      "minimum": 60,
+      "missed": 263,
+      "pass": true,
+      "statements": 1176
+    },
+    "counts": {
+      "actual_nodeids": 12510,
+      "passed": 11968,
+      "planned_nodeids": 12524,
+      "pytest_seconds": 2348.82,
+      "skipped": 542,
+      "subtests_passed": 4,
+      "warnings": 394
+    },
+    "original_supervisor_exit": 1,
+    "original_supervisor_pass": false,
+    "pytest_exit": 0,
+    "source_derived_current_collection_equal": true,
+    "tests_rerun_for_collection_discrepancy": 0
+  }
+}
