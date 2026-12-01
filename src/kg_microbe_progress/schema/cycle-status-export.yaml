@@ -267,8 +267,9 @@ classes:
       latest_tick:
         description: The supervisor's status.json tick; null when absent, or when it
           is no newer than the ledger's observation and disagrees with the ledger's
-          cycle, stage, phase or blocked reason, which makes it superseded (a tick
-          dated in the future invalidates the row).
+          cycle, stage or phase, or (for a tick that carries a blocker) its blocked
+          reason, which makes it superseded (a tick dated in the future invalidates
+          the row).
         range: LatestTick
         inlined: true
   Pinning:

@@ -386,9 +386,13 @@ uv run kg-microbe-workflows cycle-status-export \
 packaged manifest. The configuration recipe above always pins `manifest_path`,
 so the export compares the pinned file's SHA-256 with the bytes of the manifest
 it loaded: a pin with the same bytes as that default, wherever it lives, needs
-no `--manifest`; for a pin with other bytes, pass that file as `--manifest`. A pin whose bytes differ, or one that is
-relative, unreadable or not a regular file, is refused (exit 1) without
-naming it.
+no `--manifest`; for a pin with other bytes, pass that file as `--manifest`. A
+leading `~` in a pin is expanded as the supervisor's manifest loader expands
+it. A pin whose bytes differ, or one that is relative, unreadable, not a
+regular file or larger than 64 MiB, is refused (exit 1) without naming it.
+Runtimes whose pins differ from each other cannot share one `--manifest`: the
+export refuses them together (exit 1) and says to export them separately, each
+with its own pinned file.
 
 Each row reports the pinned parent version, stage and stage key, whether the
 stage is mandatory (derived from its key, never its number), applicability, the
@@ -412,24 +416,25 @@ missing, uncollected, unknown or invalid observation warns `durability_unverifie
 with a new `last_observed_at`, scans session durability and only then rewrites
 `status.json`, so for part of every sweep `status.json` still holds the previous
 tick, older than the observation. An older tick is reported when its cycle,
-stage, phase and decision reason equal the ledger's cycle, stage, phase and
-`blocked_reason` (the supervisor writes both from one decision; the reason is
-compared, never emitted), so the row and `state_revision` do not change in that
-window. An older tick that disagrees was superseded by a later pass: it is
-omitted and cannot hold the row. A newer tick is reported whatever it records,
-so an unexplained newer tick (a ledger the supervisor did not save) still holds.
-Residual: the reason is the supervisor's decision text, which changes whenever
-the observed situation does while cycle, stage and phase stay the same (for
-example a `waiting` row's readiness reason, an `unavailable` row's observation
-error, the agent's reported summary under `requires_intervention`, or a
-freshness hold's reason under `blocked`). From the ledger save to the
+stage and phase equal the ledger's cycle, stage and phase and, if the tick
+carries a blocker, its decision reason equals the ledger's `blocked_reason`
+(the supervisor writes both from one decision; the reason is compared, never
+emitted), so the row and `state_revision` do not change in that window. A tick
+without a blocker contributes only its phase, so a `waiting` row's readiness
+reason, an `unavailable` row's observation error or the agent's summary under
+`requires_intervention` may change between sweeps without superseding it. An
+older tick that disagrees was superseded by a later pass: it is omitted and
+cannot hold the row. A newer tick is reported whatever it records, so an
+unexplained newer tick (a ledger the supervisor did not save) still holds.
+Residual: a freshness hold whose reason text changes between sweeps while
+cycle, stage and phase stay `blocked`. From the ledger save to the
 `status.json` write of the sweep that sees such a change, the older tick
 disagrees: the row reports `latest_tick` as null and drops
-`latest_tick_held_phase`, and a freshness hold reports the blocker derived from
-the ledger's reason (usually `review_required`) instead of
-`repository_freshness_hold`, because only the tick records that blocker. Its
-`state_revision` differs for that window. A row whose reason does not change
-between sweeps keeps one revision. A tick dated in the future makes the row
+`latest_tick_held_phase`, and it reports the blocker derived from the ledger's
+reason (usually `review_required`) instead of `repository_freshness_hold`,
+because only the tick records that blocker. Its `state_revision` differs for
+that window. Every other row keeps one revision while its cycle, stage and
+phase stay the same. A tick dated in the future makes the row
 `state_invalid` (`future_observation`). A `schema_version` 1
 ledger records no stage keys: its stage 1-4 keys and stage 4's mandatory flag are
 inferred from the 1.0.0 sequence (the supervisor's own fallback), with
@@ -462,7 +467,7 @@ pinned state it reads and applies no policy of its own.
 | Exit | Meaning |
 |---:|---|
 | 0 | every row `ok`, current and not held; no warnings |
-| 1 | usage or input error (including a requested key `--public` excludes, an unloadable manifest, or a pinned manifest whose bytes differ or cannot be read), or untrustworthy runtime identity; nothing on stdout |
+| 1 | usage or input error (including a requested key `--public` excludes, an unloadable manifest, a pinned manifest whose bytes differ or cannot be read, or runtimes pinning manifests with different bytes), or untrustworthy runtime identity; nothing on stdout |
 | 2 | exported, but a row is `not_initialized`/`state_invalid` or a frozen scope or verified budget is invalid |
 | 3 | exported and complete, with warnings (stale, held, unverifiable local cleanup, durability alert or unverified durability, heartbeat, an unsupervised requested key, no row selected) |
 

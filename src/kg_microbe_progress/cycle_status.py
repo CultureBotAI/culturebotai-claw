@@ -79,6 +79,7 @@ from kg_microbe_workflows.pr_maintenance_remote import validate_frozen_pr_scope
 from kg_microbe_workflows.session_durability import public_summary
 
 from . import (
+    MAX_INPUT_BYTES,
     PHASES,
     ProgressError,
     _blocker,
@@ -97,6 +98,10 @@ DEFAULT_MAX_AGE_SECONDS = 900
 FUTURE_TOLERANCE_SECONDS = 60
 CLAW_KEY = "claw"
 CLAW_GITHUB = "CultureBotAI/culturebotai-claw"
+# A fleet manifest (loaded or pinned) is hashed in chunks, never past the cap
+# read_json applies to every other input (#1326). The packaged one is ~120 KiB.
+MAX_MANIFEST_BYTES = MAX_INPUT_BYTES
+HASH_CHUNK_BYTES = 1 << 16
 # Parent versions with a packaged template. Anything else fails closed per row.
 KNOWN_PARENT_VERSIONS = ("1.0.0", "2.0.0", MAINTENANCE_PARENT_VERSION)
 # A schema_version 1 ledger predates pinned workflows: four goals, then stage 5
@@ -240,12 +245,29 @@ def _exists(path: Path) -> bool:
 
 
 def _file_sha256(path: Path) -> str:
-    """SHA-256 of a regular file's bytes; a FIFO, device or directory raises OSError."""
+    """SHA-256 of a regular file's bytes, read in chunks of at most MAX_MANIFEST_BYTES.
+
+    A FIFO, device or directory, or a larger file, raises OSError (#1326). The
+    descriptor is checked before anything else owns it and is closed on every
+    path, including a directory that a file object would refuse (#1334).
+    """
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-    with os.fdopen(descriptor, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
             raise OSError("not a regular file")
-        return hashlib.sha256(stream.read()).hexdigest()
+        if info.st_size > MAX_MANIFEST_BYTES:
+            raise OSError("file exceeds the manifest size limit")
+        hasher = hashlib.sha256()
+        total = 0
+        while chunk := os.read(descriptor, HASH_CHUNK_BYTES):
+            total += len(chunk)
+            if total > MAX_MANIFEST_BYTES:  # the file grew after fstat
+                raise OSError("file exceeds the manifest size limit")
+            hasher.update(chunk)
+        return hasher.hexdigest()
+    finally:
+        os.close(descriptor)
 
 
 def canonical_bytes(document: dict[str, Any]) -> bytes:
@@ -354,10 +376,14 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
         # bytes are compared; a relative pin depends on the supervisor's working
         # directory, so it cannot be verified here. Messages never echo the pin.
         try:
+            if isinstance(pin, str):
+                # load_fleet_manifest expands a leading "~" before it reads the
+                # pin; an unknown "~user" raises RuntimeError (#1325).
+                pin = str(Path(pin).expanduser())
             if not isinstance(pin, str) or not Path(pin).is_absolute():
                 raise ValueError("manifest pin is not an absolute path")
             manifest_pin = _file_sha256(Path(pin))
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, RuntimeError) as error:
             raise ExportInputError("a runtime config pins a fleet manifest that cannot be read") from error
     heartbeat_at: str | None = None
     running: bool | None = None
@@ -736,19 +762,27 @@ def _status_file(row_dir: Path, run: _Run, key: str) -> dict[str, Any] | None:
 
 
 def _tick_agrees(status: dict[str, Any], ledger: dict[str, Any], cycle: int, stage: int) -> bool:
-    """True when a tick records the ledger's own cycle, stage, phase and reason (#1328).
+    """True when a tick records the ledger's own cycle, stage and phase, and, for a
+    tick that carries a blocker, its reason (#1328, #1335).
 
     The supervisor copies the tick's cycle and stage from the ledger and writes
     the ledger's phase and blocked_reason and the tick's phase and decision from
-    one decision object, so in steady state the four always agree. Values are
-    compared raw and type-strict (True is not stage 1); the reason is compared
-    here and never emitted.
+    one decision object, so in steady state they always agree. A blocker is the
+    one thing a tick records that the ledger does not, so only a blocker tick's
+    reason must match: it tells a freshness hold from a later block of the same
+    phase. Any other tick contributes only its phase, so a changed reason (a
+    readiness or observation text) does not supersede it. Values are compared
+    raw and type-strict (True is not stage 1); the reason is compared here and
+    never emitted.
     """
     decision = status.get("decision")
     if not isinstance(decision, dict):
         return False
     tick = (status.get("cycle"), status.get("stage"), status.get("phase"), decision.get("reason"))
     saved = (cycle, stage, ledger.get("phase"), ledger.get("blocked_reason"))
+    if decision.get("blocker") is None:
+        # Not a blocker tick: its own reason stands in for the ledger's (#1335).
+        saved = saved[:3] + (decision.get("reason"),)
     return all(type(left) is type(right) and left == right for left, right in zip(tick, saved))
 
 
@@ -760,9 +794,10 @@ def _latest_tick(status: dict[str, Any] | None, ledger: dict[str, Any], cycle: i
     session durability, and only then rewrites status.json with a later
     updated_at. Until that write, status.json still holds the previous sweep's
     tick, older than the observation. That older tick is reported when it agrees
-    with the ledger (same cycle, stage, phase and reason): it carries nothing the
-    ledger contradicts, so the row, its blocker and state_revision do not change
-    mid-sweep (#1328). An older tick that disagrees was superseded and cannot
+    with the ledger (same cycle, stage and phase, and the same reason when it
+    carries a blocker): it carries nothing the ledger contradicts, so the row,
+    its blocker and state_revision do not change mid-sweep (#1328, #1335). An
+    older tick that disagrees was superseded and cannot
     hold the row (#1320). A newer tick is reported whatever it records, so an
     unexplained newer tick (a ledger the supervisor did not save) still holds. A
     tick dated in the future makes the row state_invalid.
@@ -950,7 +985,9 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
     identity untrustworthy; row-scoped corruption is reported in the row. A
     runtime whose config pins a manifest is refused unless that file's bytes are
     the bytes of ``manifest.source``: identities and the unfrozen open-PR limit
-    must come from the same manifest the supervisor used.
+    must come from the same manifest the supervisor used. Runtimes whose pins
+    differ from each other cannot share one export and are refused with their
+    own message.
     """
     if now.utcoffset() is None:
         raise ExportInputError("export time requires a timezone")
@@ -983,6 +1020,10 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
             raise ExportInputError("two runtimes belong to the same supervisor run")
         runs.append(run)
     pins = {run.manifest_pin for run in runs if run.manifest_pin is not None}
+    if len(pins) > 1:
+        # No single --manifest has the bytes of two different pins (#1324).
+        raise ExportInputError("runtimes pin fleet manifests with different bytes; export them "
+                               "separately, each with its pinned file as --manifest")
     if pins:
         try:
             loaded = _file_sha256(manifest.source)
@@ -1116,7 +1157,8 @@ def build_parser(prog: str = "kg-microbe-workflows cycle-status-export") -> argp
                         help="limit rows to this repository key; repeatable")
     parser.add_argument("--manifest", type=Path,
                         help="fleet manifest (default: KG_MICROBE_FLEET_MANIFEST, else the packaged "
-                             "one); a runtime config that pins one must pin a file with the same bytes")
+                             "one); a runtime config that pins one must pin a file with the same bytes, "
+                             "so runtimes pinning different manifests are exported separately")
     parser.add_argument("--public", action="store_true",
                         help="project rows to the manifest's public membership")
     parser.add_argument("--now", help="timezone-aware export time (default: current UTC)")

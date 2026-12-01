@@ -1645,34 +1645,288 @@ def test_runtime_with_a_dotdot_component_is_refused_with_an_accurate_message(tmp
     assert run_cli(capsys, "--runtime", root, "--now", NOW)[0] == 0
 
 
-def test_deeply_nested_runtime_json_is_an_error_not_a_traceback(tmp_path, capsys):
+# How deep the JSON decoder, the encoder and copy.deepcopy can go differs by
+# Python version (3.11 encodes 2000 levels no deeper than its recursion limit;
+# 3.14 decodes 100 000). The RecursionError is therefore injected where the code
+# under test must catch it, and real-depth inputs are built so that every
+# version's outcome is the same row state (#1336).
+TOO_DEEP = "PRIVATE_TOO_DEEP"
+
+
+def decoder_recursion_on(monkeypatch, sentinel=TOO_DEEP):
+    """Make read_json's decoder raise RecursionError on an object holding ``sentinel``."""
+    unique_pairs = progress._unique_pairs
+
+    def pairs(items):
+        if any(key == sentinel for key, _ in items):
+            raise RecursionError("maximum recursion depth exceeded while decoding a JSON object")
+        return unique_pairs(items)
+
+    monkeypatch.setattr(progress, "_unique_pairs", pairs)
+
+
+def nested_status(root, key, depth):
+    """A status.json with its identity whose updated_at is ``depth`` lists deep.
+
+    Whether a decoder accepts that depth or not, the row is unreadable_status: a
+    decoder (or read_json's re-encode) that gives up raises RecursionError, and
+    one that succeeds yields an updated_at that is not a timestamp. The identity
+    is right, so a version whose decoder succeeds cannot report identity_mismatch.
+    """
+    (root / key / "status.json").write_text(
+        '{"run_id": "%s", "repository_key": "%s", "updated_at": %s"%s"%s}'
+        % (root.name, key, "[" * depth, TICK, "]" * depth))
+
+
+def test_deeply_nested_runtime_json_is_an_error_not_a_traceback(tmp_path, capsys, monkeypatch):
     root = clean(tmp_path, keys=(KEY, OTHER))
-    depth = 100_000  # deeper than the JSON decoder allows on any supported Python
-    (root / KEY / "status.json").write_text(
-        '{"updated_at": "%s", "nested": %s%s}' % (TICK, "[" * depth, "]" * depth))
+    good_config = (root / "config.json").read_text()
+    status = json.loads((root / KEY / "status.json").read_text())
+    write(root / KEY / "status.json", {**status, TOO_DEEP: True})
+    decoder_recursion_on(monkeypatch)
     code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
     document = json.loads(out)
     assert (row(document)["state"], row(document)["error_code"]) == ("state_invalid", "unreadable_status")
     assert row(document, OTHER)["state"] == "ok"
     assert (code, err) == (2, "")
+    config = json.loads(good_config)
+    write(root / "config.json", {**config, TOO_DEEP: True})
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    assert (code, out) == (1, "")
+    assert err == "error: cannot read valid progress input (config.json)\n", err
+    # Real depth: a top-level array is refused with this message whether or not
+    # the decoder accepts the depth ("source must be a JSON object" is re-raised
+    # as the same read error).
+    monkeypatch.undo()
+    depth = 100_000
     (root / "config.json").write_text("[" * depth + "]" * depth)
     code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
     assert (code, out) == (1, "")
     assert err == "error: cannot read valid progress input (config.json)\n", err
 
 
-def test_json_too_deep_to_process_is_row_scoped(tmp_path):
-    # Nesting the decoder accepts can still exceed the interpreter's recursion
-    # limit later, in a digest or copy of the pinned workflow (#1323).
+def test_nested_status_is_unreadable_whether_or_not_the_decoder_accepts_its_depth(
+        tmp_path, capsys, depth):
+    # 3 is accepted by every decoder, as 100 000 is by Python 3.14's; on 3.11-3.13
+    # the decoder gives up at 100 000. The row is the same either way (#1336).
     root = clean(tmp_path, keys=(KEY, OTHER))
-    ledger = json.loads((root / KEY / "ledger.json").read_text())
-    nested: object = 1
-    for _ in range(2000):
-        nested = {"n": nested}
-    ledger["workflow"]["effective"]["nested"] = nested
-    repin(ledger)
-    save(root, KEY, ledger)
+    nested_status(root, KEY, depth)
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    document = json.loads(out)
+    assert (row(document)["state"], row(document)["error_code"]) == ("state_invalid", "unreadable_status")
+    assert row(document, OTHER)["state"] == "ok"
+    assert (code, err) == (2, "")
+
+
+test_nested_status_is_unreadable_whether_or_not_the_decoder_accepts_its_depth = pytest.mark.parametrize(
+    "depth", [3, 100_000])(test_nested_status_is_unreadable_whether_or_not_the_decoder_accepts_its_depth)
+
+
+def test_json_too_deep_to_process_is_row_scoped(tmp_path, monkeypatch):
+    # Nesting the decoder accepts can still exceed the interpreter's recursion
+    # limit later, in a digest or copy of the pinned workflow (#1323). Which step
+    # gives up first depends on the Python version, so the error is injected into
+    # the portable digest of one row's workflow (#1336).
+    root = clean(tmp_path, keys=(KEY, OTHER))
+    portable = cs.portable_effective_digest
+
+    def too_deep(effective):
+        if effective.get("repository_key") == KEY:
+            raise RecursionError("maximum recursion depth exceeded")
+        return portable(effective)
+
+    monkeypatch.setattr(cs, "portable_effective_digest", too_deep)
     document, code = export(root)
     assert (row(document)["state"], row(document)["error_code"]) == ("state_invalid", "malformed_ledger")
     assert row(document, OTHER)["state"] == "ok"
     assert code == 2
+
+
+def test_real_deeply_nested_workflow_is_row_scoped_on_every_python(tmp_path):
+    # The ledger text is written by hand: building or pinning 2000 levels with
+    # json.dumps raises RecursionError on Python 3.11 (#1336). Its pin is not
+    # recomputed, so each version's first failing step gives its own code; every
+    # one is row-scoped, and the sibling row is exported.
+    root = clean(tmp_path, keys=(KEY, OTHER))
+    ledger = json.loads((root / KEY / "ledger.json").read_text())
+    ledger["workflow"]["effective"]["nested"] = TOO_DEEP
+    depth = 2000
+    (root / KEY / "ledger.json").write_text(
+        json.dumps(ledger).replace(f'"{TOO_DEEP}"', '{"n": ' * depth + "1" + "}" * depth))
+    document, code = export(root)
+    assert row(document)["state"] == "state_invalid"
+    assert row(document)["error_code"] in {"unreadable_ledger", "malformed_ledger", "workflow_pin_mismatch"}
+    assert row(document, OTHER)["state"] == "ok"
+    assert code == 2
+
+
+# --- follow-ups of #1302 (#1324, #1325, #1326, #1333, #1334, #1335) ---
+
+
+def pin_manifest(root, value):
+    config = json.loads((root / "config.json").read_text())
+    write(root / "config.json", {**config, "manifest_path": value})
+
+
+def manifest_copy(path, suffix=b""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(MANIFEST.source.read_bytes() + suffix)
+    return path
+
+
+def test_runtimes_pinning_different_manifests_are_told_to_export_separately(tmp_path, capsys):
+    one = clean(tmp_path / "one")
+    two = make_runtime(tmp_path / "two", name="run-two")
+    make_ledger(tmp_path, two)
+    write_status(two)
+    first = manifest_copy(tmp_path / "PRIVATE_FIRST" / "fleet.yaml")
+    second = manifest_copy(tmp_path / "PRIVATE_SECOND" / "fleet.yaml", b"# a local edit\n")
+    pin_manifest(one, str(first))
+    pin_manifest(two, str(second))
+    # Neither the default manifest nor either pinned file satisfies both (#1324).
+    for manifest in ((), ("--manifest", first), ("--manifest", second)):
+        code, out, err = run_cli(capsys, "--runtime", one, "--runtime", two, "--now", NOW, *manifest)
+        assert (code, out) == (1, ""), err
+        assert "export them separately" in err and "PRIVATE" not in err, err
+    for root, manifest in ((one, first), (two, second)):
+        code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", manifest)
+        assert code == 0 and json.loads(out)["repositories"], err
+    # One mismatched pin keeps the --manifest advice; equal bytes at two paths pass.
+    code, out, err = run_cli(capsys, "--runtime", two, "--now", NOW)
+    assert code == 1 and "--manifest" in err and "separately" not in err, err
+    pin_manifest(two, str(manifest_copy(tmp_path / "PRIVATE_THIRD" / "fleet.yaml")))
+    code, out, err = run_cli(capsys, "--runtime", one, "--runtime", two, "--now", NOW)
+    assert code == 0 and len(json.loads(out)["repositories"]) == 2, err
+
+
+def test_home_relative_manifest_pin_is_expanded_like_the_fleet_loader(tmp_path, capsys, monkeypatch):
+    root = clean(tmp_path)
+    home = tmp_path / "PRIVATE_HOME"
+    manifest_copy(home / "fleet.yaml")
+    manifest_copy(home / "edited.yaml", b"# a local edit\n")
+    monkeypatch.setenv("HOME", str(home))
+    # The supervisor reads the pin through load_fleet_manifest, which expands "~"
+    # (#1325): the same bytes pass, other bytes are compared and refused.
+    assert load_fleet_manifest(Path("~/fleet.yaml")).source == (home / "fleet.yaml").resolve()
+    pin_manifest(root, "~/fleet.yaml")
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    assert code == 0 and json.loads(out)["repositories"], err
+    pin_manifest(root, "~/edited.yaml")
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    assert (code, out) == (1, "") and "bytes differ" in err and "PRIVATE" not in err, err
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", home / "edited.yaml")
+    assert code == 0, err
+    # A home that cannot be determined is an unreadable pin, never a traceback.
+    pin_manifest(root, "~PRIVATE_NO_SUCH_USER_1325/fleet.yaml")
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    assert (code, out) == (1, "") and "cannot be read" in err and "PRIVATE" not in err, err
+
+
+def test_manifest_hash_is_chunked_and_capped(tmp_path, capsys, monkeypatch):
+    data = bytes(range(256)) * (3 * cs.HASH_CHUNK_BYTES // 256) + b"tail"
+    path = tmp_path / "PRIVATE_LARGE.bin"
+    path.write_bytes(data)
+    assert cs._file_sha256(path) == hashlib.sha256(data).hexdigest()
+    # The cap is inclusive; one byte over refuses the pin as unreadable (#1326).
+    root = clean(tmp_path)
+    pin_manifest(root, str(MANIFEST.source))
+    size = MANIFEST.source.stat().st_size
+    monkeypatch.setattr(cs, "MAX_MANIFEST_BYTES", size)
+    assert run_cli(capsys, "--runtime", root, "--now", NOW)[0] == 0
+    monkeypatch.setattr(cs, "MAX_MANIFEST_BYTES", size - 1)
+    code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
+    assert (code, out) == (1, "") and "cannot be read" in err, err
+    with pytest.raises(OSError):
+        cs._file_sha256(path)
+
+
+def test_manifest_hash_closes_the_descriptor_of_a_directory(tmp_path, monkeypatch):
+    opened = []
+    real_open = os.open
+
+    def recording(path, flags, *args, **kwargs):
+        descriptor = real_open(path, flags, *args, **kwargs)
+        opened.append(descriptor)
+        return descriptor
+
+    monkeypatch.setattr(cs.os, "open", recording)
+    try:
+        with pytest.raises(OSError):
+            cs._file_sha256(tmp_path)
+    finally:
+        monkeypatch.undo()
+    assert len(opened) == 1
+    try:
+        with pytest.raises(OSError):  # EBADF: closed by _file_sha256 (#1334)
+            os.fstat(opened[0])
+    finally:
+        try:
+            os.close(opened[0])
+        except OSError:
+            pass
+
+
+BUSY_SCREEN = "PRIVATE_OUTPUT\n\n  thinking...  (esc to interrupt)\n"
+
+
+def test_agent_busy_derives_from_the_supervisor_decision(tmp_path):
+    # The supervisor's waiting decision carries its readiness reason verbatim:
+    # terminal_busy_reason's text, or "native execution is " + the native
+    # execution state (observe(), SUP:2391-2394). The ledger saves that reason
+    # as blocked_reason (SUP:2908-2909). Only these whole reasons are agent_busy.
+    busy = supervisor.terminal_busy_reason(BUSY_SCREEN)
+    assert busy is not None and supervisor.terminal_busy_reason("PRIVATE_OUTPUT\n> \n") is None
+    cases = {
+        "terminal": (busy, "agent_busy"),
+        "native": ("native execution is " + "busy", "agent_busy"),
+        "native_unknown": ("native execution is " + "unknown", "none"),
+        "composer": ("no-empty-composer", "composer_unavailable"),
+        # A reason that merely contains a busy phrase is not one the supervisor wrote.
+        "free_text": ("PRIVATE summary: native execution is busy elsewhere", "none"),
+    }
+    keys = (KEY, OTHER, THIRD, FOURTH, next(key for key in MANIFEST.keys
+                                            if key not in {KEY, OTHER, THIRD, FOURTH}))
+    root = make_runtime(tmp_path, keys=keys)
+    for key, (reason, _) in zip(keys, cases.values()):
+        ledger = make_ledger(tmp_path, root, key)
+        decision = supervisor.decide(ledger, {"ready": False, "readiness_reason": reason})
+        assert decision == {"phase": "waiting", "reason": reason}
+        save(root, key, {**ledger, "phase": decision["phase"], "blocked_reason": decision["reason"]})
+        write_status(root, key, phase=decision["phase"])
+    document, _ = export(root)
+    for key, (name, (reason, expected)) in zip(keys, cases.items()):
+        assert row(document, key)["status"]["blocker_code"] == expected, name
+        assert progress._blocker(reason, "waiting") == expected, name
+
+
+NEXT_TICK = "2026-11-30T05:06:15+00:00"  # the next sweep's status.json write, after NEXT_SEEN
+REASON_CHANGES = {
+    # phase: (reason at one sweep, reason at the next), mapping to one blocker_code
+    "waiting": ("native execution is unknown", "PRIVATE_READINESS_REASON"),
+    "requires_intervention": ("agent reports blocked: PRIVATE_SUMMARY_A",
+                              "agent reports blocked: PRIVATE_SUMMARY_B"),
+    "unavailable": ("PRIVATE_OBSERVATION_ERROR_A", "PRIVATE_OBSERVATION_ERROR_B"),
+}
+
+
+def test_changed_reason_without_a_blocker_keeps_one_revision(tmp_path, phase):
+    # Sweep 1 wrote reason A; sweep 2 saves the ledger with reason B and only then
+    # rewrites status.json. A tick without a blocker carries nothing the ledger
+    # contradicts, so the revision stays A/A/A through the window (#1335).
+    first, second = REASON_CHANGES[phase]
+    root = make_runtime(tmp_path)
+    ledger = make_ledger(tmp_path, root, phase=phase, blocked_reason=first)
+    write_status(root, phase=phase)
+    steady, steady_code = export(root)
+    save(root, KEY, {**ledger, "last_observed_at": NEXT_SEEN, "blocked_reason": second})
+    mid, mid_code = export(root)
+    write_status(root, phase=phase, updated=NEXT_TICK)
+    after, after_code = export(root)
+    assert steady["state_revision"] == mid["state_revision"] == after["state_revision"]
+    assert steady_code == mid_code == after_code
+    assert row(mid)["status"]["latest_tick"] == {"phase": phase, "blocker": None, "observed_at": TICK}
+    assert row(after)["status"]["latest_tick"]["observed_at"] == NEXT_TICK
+
+
+test_changed_reason_without_a_blocker_keeps_one_revision = pytest.mark.parametrize(
+    "phase", sorted(REASON_CHANGES))(test_changed_reason_without_a_blocker_keeps_one_revision)
