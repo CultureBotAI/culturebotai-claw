@@ -1,0 +1,167 @@
+{
+  "baseline": {
+    "bytes": 9604,
+    "prior_sources": 67,
+    "sha256": "b29a606c8d4f253ced2b3d049af552813ae6188a49c9c0087ca04013b3dc6584",
+    "source_ref": "9f9257ad32099933b9c7292ea3df74aff2025ede",
+    "sources": 69,
+    "version": "1.1.0"
+  },
+  "calibration_credit": 0,
+  "candidate193_final_acceptance_inferred": false,
+  "canonical_save": false,
+  "date": "2026-12-01",
+  "evidence_sha256": {
+    "annotation_independent_review": {
+      "bytes": 23709,
+      "sha256": "393bb65601fdbd4a1578ed3a339a1bdd8540b1d9699e0fcf18bbbbf028fb79ff"
+    },
+    "baseline_check_receipt": {
+      "bytes": 2021,
+      "sha256": "3e0f26de9cf3d35ab020acec5a882f64bea26cd3a5578d8ca98111522590207f"
+    },
+    "build_receipt": {
+      "bytes": 2034,
+      "sha256": "0b5a724a0c7ae6b099862a1b504f439558158dd5fe2efd9ce64ce8955511b023"
+    },
+    "core_receipt": {
+      "bytes": 1929,
+      "sha256": "cde838d43d63c670aeffa5ff87dade7467e91ec88616b67846ccc92c3df4f893"
+    },
+    "final_independent_readback": {
+      "bytes": 73689,
+      "sha256": "441b33e12022a8cca16379fa344f0a9bea9be4b6b3d3fedeee47046389e6f0a9"
+    },
+    "focused_handoff": {
+      "bytes": 8276,
+      "sha256": "bdfcf7efbd1e60e869a4bffa60f9a92167cb964415e5a188dab289558c93d66b"
+    },
+    "full_lint_receipt": {
+      "bytes": 1902,
+      "sha256": "70bcfa0f9a15c28ff09df44aca0f536308b82e3b7c04c5280cd7050b09d6bba4"
+    },
+    "full_receipt": {
+      "bytes": 2500,
+      "sha256": "61a89fad264446cdfbecfd8eb470436d0f44aa8af0f37a2278cc25217db04636"
+    },
+    "helper_lint_receipt": {
+      "bytes": 1917,
+      "sha256": "a30d3b11d40d7dee6f5688a6b6d5d62d1bb932f97b733d575e1a5c4cb65b733d"
+    },
+    "listed_mypy_receipt": {
+      "bytes": 3709,
+      "sha256": "ef140a14f23d50553046731b8172efd5e3e9a2ddf8e7e1810f0a8a5d411b75ef"
+    },
+    "original_contrasts": {
+      "bytes": 15951,
+      "sha256": "cdcdffe535f758240165902785902cc298da75844ba1f47b28dcd5b2e0a81bc3"
+    },
+    "original_interrupted_full": {
+      "bytes": 3169,
+      "sha256": "658a24ef2817d5ab8f6b7964db92788d1040ec7180cb7b1a089fef6b48984243"
+    },
+    "original_typing_failure": {
+      "bytes": 1694,
+      "sha256": "6d3bbe930602e5c74868e5464a0905c6ce816501f8340e76e69ea399955598a6"
+    },
+    "package_independent_readback": {
+      "bytes": 245656,
+      "sha256": "ca170391bf704350203cfcfb222f9ee6ddba417b8730a3f2953e0acafdae8079"
+    },
+    "producer": {
+      "bytes": 24244,
+      "sha256": "3f82c988eed13ee2263ccfc1ee0a2888d4df9a40749cc2e5a78ad782f10de69e"
+    },
+    "readback_receipt": {
+      "bytes": 2230,
+      "sha256": "2aee2d4d4d5fb17e3a6324462574831f14865110b0c38ad13650208e627c4970"
+    },
+    "snapshot_receipt": {
+      "bytes": 2126,
+      "sha256": "2317375896839cfa4a71ed820767c14aaef0cef294e5b191f419c14e22737360"
+    },
+    "source_independent_review": {
+      "bytes": 86385,
+      "sha256": "5ca5d23c7f5e1d4019ef74baa2a0414275b84dbe040c9e6fefd73f552ae1fd6a"
+    },
+    "targeted_mypy_receipt": {
+      "bytes": 1986,
+      "sha256": "2a1ca06fa9692bdf9b84cec082de97450c2e015b768ad82322a9b82a4c574030"
+    }
+  },
+  "history": {
+    "annotation_change": "Two local list annotations only; original contrast evidence remains bound to the predecessor source.",
+    "historical_review_exposure": "Independent engineering source/readback review; not blind scientific approval.",
+    "initial_typing_failure_preserved": true,
+    "interrupted_initial_full_is_not_a_pass": true
+  },
+  "issues": [
+    220,
+    228,
+    267
+  ],
+  "native_admission": false,
+  "package": {
+    "actual_wheel_import": true,
+    "exact_required_resources": 9,
+    "installation_performed": false,
+    "sdist": {
+      "bytes": 1814772,
+      "sha256": "8045083aa4b95ee4508b16cbfa14c1b0be939f2603f75fff189f24179ed1612d"
+    },
+    "sdist_members": 680,
+    "wheel": {
+      "bytes": 1071635,
+      "sha256": "289b04ef6bce645865bc38183cd743529a75966f8765c6c48e4a4337559d2940"
+    },
+    "wheel_members": 310
+  },
+  "production_credit": 0,
+  "profile": "authority-category-qualification-validation-provenance/v1",
+  "real_source_calls": 0,
+  "reporting_delta_scope": "Two public reporting files were generated after the validated 2,049-file source snapshot; they are not claimed as included in its tests or package.",
+  "scientific_approval": false,
+  "source_commits": {
+    "annotation_successor": "9f9257ad32099933b9c7292ea3df74aff2025ede",
+    "base": "bd0d42b6f37b60f291166a64cfa85d2eadb24983",
+    "initial_source": "f7354c49c33a4d945f11abe4cbb0e7ea55206d10"
+  },
+  "source_files": {
+    "docs/plans/authority-category-witness-qualification-20261201.md": {
+      "bytes": 4615,
+      "sha256": "24549ded41aeb4751b3a4d03a11f4ea20fc3c501137be17bf7fe0b8f2bf27af8"
+    },
+    "scripts/adhoc/check_category_qualification_contrasts_20261201.py": {
+      "bytes": 7401,
+      "sha256": "b950bd648491f8c25917094c0f4c2288c459cac9e7351aac4de51b9d3c864fb0"
+    },
+    "src/kg_microbe_governance/artifacts/schema/authority_category_witness_qualification.yaml": {
+      "bytes": 23184,
+      "sha256": "cd7716ddcf9136261c2cb42265d10d06007f62c9e52e8f9edcaf893063f347ad"
+    },
+    "src/kg_microbe_governance/artifacts/scripts/authority_category_witness_qualification.py": {
+      "bytes": 13100,
+      "sha256": "82160511fd9dc410ceb53efa8e4745eb237d852d9678e9dd9b989b738fcb1d8d"
+    },
+    "tests/test_authority_category_witness_qualification.py": {
+      "bytes": 19886,
+      "sha256": "06b0925516cbee37d0d8179ca7fc4457656a2684ae5a3a22ab3aa10aa46505e9"
+    }
+  },
+  "validation": {
+    "aggregate_coverage_percent": 87.87,
+    "aggregate_measurement": "Detailed pytest-cov Total coverage line",
+    "aggregate_rounded_TOTAL_percent": 88.0,
+    "aggregate_threshold": 70,
+    "core_coverage_percent": 78.0,
+    "core_measurement": "Coverage report TOTAL row",
+    "core_threshold": 60,
+    "focused_passed": 209,
+    "full_passed": 12035,
+    "full_seconds": 1713.53,
+    "full_summary": "12035 passed, 542 skipped, 394 warnings, 4 subtests passed in 1713.53s (0:28:33)",
+    "lint_and_mypy": "Actual final receipts passed",
+    "snapshot_overlay": "Only the maintained 69-entry baseline overlays the committed source snapshot",
+    "source_members": 2049
+  }
+}
