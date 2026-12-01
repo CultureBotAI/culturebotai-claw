@@ -434,10 +434,12 @@ disagrees: the row reports `latest_tick` as null and drops
 `latest_tick_held_phase`, and it reports the blocker derived from the ledger's
 reason (usually `review_required`) instead of `repository_freshness_hold`,
 because only the tick records that blocker. Its `state_revision` differs for
-that window. Any other row's revision changes at most once in a sweep, at the
-ledger save and only when the state it reports changes (for example a
-`waiting` reason that maps to another `blocker_code`), and never flips back
-within the sweep. A tick dated in the future makes the row
+that window. Any other row whose cycle, stage and phase stay the same keeps one
+revision unless the state it reports changes. A `waiting` reason that maps to
+another `blocker_code` changes it once, at the ledger save. A new tick that
+carries a blocker changes it once, at the `status.json` write. A change of
+cycle, stage or phase passes through a revision with `latest_tick` null between
+the ledger save and the `status.json` write. A tick dated in the future makes the row
 `state_invalid` (`future_observation`). A `schema_version` 1
 ledger records no stage keys: its stage 1-4 keys and stage 4's mandatory flag are
 inferred from the 1.0.0 sequence (the supervisor's own fallback), with

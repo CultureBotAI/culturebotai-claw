@@ -8,6 +8,10 @@ half of #1336 (pinning a 2000-level workflow with json.dumps) cannot be
 reverted on another interpreter; run tests/test_cycle_status_export.py under
 Python 3.11 for that receipt. After the PR's review (#1339-#1345), C1 is split
 into C1a-C1c (#1340) and H1 holds the re-pinned real-depth workflow (#1339).
+After the re-review, C1d checks the cap only after the loop (#1350). H1 is
+killed only where the decoder accepts depth 2000 (Python 3.12 and later); on
+3.11 read_json refuses it first, and the injected
+test_json_too_deep_to_process_is_row_scoped holds the catch instead (#1352).
 
 Method (the harness of check_cycle_status_export_mutations_1328.py): the
 checkout this script lives in is copied to a disposable temporary directory,
@@ -134,6 +138,16 @@ CASES = [
     Case("C1b #1326/#1340 no read-loop size cap (file grown after fstat)", SOURCE, [
         ("            if total > MAX_MANIFEST_BYTES:  # the file grew after fstat\n"
          '                raise OSError("file exceeds the manifest size limit")\n', "")],
+        [CAPPED]),
+    Case("C1d #1350 cap checked only after the read loop", SOURCE, [
+        ("            if total > MAX_MANIFEST_BYTES:  # the file grew after fstat\n"
+         '                raise OSError("file exceeds the manifest size limit")\n'
+         "            hasher.update(chunk)\n"
+         "        return hasher.hexdigest()\n",
+         "            hasher.update(chunk)\n"
+         "        if total > MAX_MANIFEST_BYTES:\n"
+         '            raise OSError("file exceeds the manifest size limit")\n'
+         "        return hasher.hexdigest()\n")],
         [CAPPED]),
     Case("C1c #1326/#1340 whole file in one read", SOURCE, [
         ("        while chunk := os.read(descriptor, HASH_CHUNK_BYTES):\n",

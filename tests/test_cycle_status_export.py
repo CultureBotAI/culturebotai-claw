@@ -115,6 +115,7 @@ def make_ledger(tmp_path, root, key=KEY, *, version="2.1.0", stage=3, cycle=1, p
         "schema_version": 2, "run_id": root.name, "repository_key": key, "cycle": cycle,
         "stage": stage, "created_at": "2026-11-29T00:00:00+00:00", "last_observed_at": observed,
         "completed_stages": [], "phase": phase,
+        # A private placeholder (never emitted) that maps to no blocker code (#1351).
         "blocked_reason": "PRIVATE_REASON native execution is unknown",
         "adopted_goal": {"conversation_id": "PRIVATE_CONVERSATION"}, "awaiting_goal": False,
         "actions": {"a": {"message": "PRIVATE_MESSAGE"}}, "baseline_head": "b" * 40,
@@ -1847,20 +1848,24 @@ def test_manifest_hash_is_chunked_and_capped(tmp_path, capsys, monkeypatch):
         monkeypatch.undo()
     # Three full chunks, the tail and end of file: never one read of the whole file (#1340).
     assert sizes == [cs.HASH_CHUNK_BYTES] * 5
-    # A file that grows after fstat is refused by the read loop itself (#1340).
+    # A file that grows after fstat is refused by the read loop itself, which
+    # stops reading at the chunk that passes the cap (#1340, #1350).
     real_fstat = os.fstat
 
     def shrunk(descriptor):
         info = real_fstat(descriptor)
         return SimpleNamespace(st_mode=info.st_mode, st_size=0)
 
-    monkeypatch.setattr(cs, "MAX_MANIFEST_BYTES", len(data) - 1)
+    sizes.clear()
+    monkeypatch.setattr(cs, "MAX_MANIFEST_BYTES", cs.HASH_CHUNK_BYTES)
     monkeypatch.setattr(cs.os, "fstat", shrunk)
+    monkeypatch.setattr(cs.os, "read", recording)
     try:
         with pytest.raises(OSError, match="manifest size limit"):
             cs._file_sha256(path)
     finally:
         monkeypatch.undo()
+    assert sizes == [cs.HASH_CHUNK_BYTES] * 2
     # The cap is inclusive; one byte over refuses the pin as unreadable (#1326).
     root = clean(tmp_path)
     pin_manifest(root, str(MANIFEST.source))
@@ -1919,7 +1924,9 @@ def test_agent_busy_derives_from_the_supervisor_decision(tmp_path):
     assert busy is not None and supervisor.terminal_busy_reason("PRIVATE_OUTPUT\n> \n") is None
     # The other reason is composed in observe(); its parts are read from the code,
     # not from comments: the supervisor's "native execution is " + execution, and
-    # "busy" among the states mech_session_native assigns (#1345).
+    # "busy" among the states mech_session_native assigns (#1345). The check is
+    # deliberately literal: if that line is rewritten (an f-string, say), update
+    # this test and AGENT_BUSY_REASONS together (#1351).
     scripts = Path(__file__).parents[1] / "scripts"
     composed = {(node.left.value, node.right.id)
                 for node in ast.walk(ast.parse((scripts / "mech_session_supervisor.py").read_text()))
