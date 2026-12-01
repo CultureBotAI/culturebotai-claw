@@ -115,7 +115,8 @@ def make_ledger(tmp_path, root, key=KEY, *, version="2.1.0", stage=3, cycle=1, p
         "schema_version": 2, "run_id": root.name, "repository_key": key, "cycle": cycle,
         "stage": stage, "created_at": "2026-11-29T00:00:00+00:00", "last_observed_at": observed,
         "completed_stages": [], "phase": phase,
-        # A private placeholder (never emitted) that maps to no blocker code (#1351).
+        # A private placeholder (never emitted) with no reason-specific blocker code
+        # (#1351, #1355).
         "blocked_reason": "PRIVATE_REASON native execution is unknown",
         "adopted_goal": {"conversation_id": "PRIVATE_CONVERSATION"}, "awaiting_goal": False,
         "actions": {"a": {"message": "PRIVATE_MESSAGE"}}, "baseline_head": "b" * 40,

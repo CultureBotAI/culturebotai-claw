@@ -9,7 +9,8 @@ reverted on another interpreter; run tests/test_cycle_status_export.py under
 Python 3.11 for that receipt. After the PR's review (#1339-#1345), C1 is split
 into C1a-C1c (#1340) and H1 holds the re-pinned real-depth workflow (#1339).
 After the re-review, C1d checks the cap only after the loop (#1350). H1 is
-killed only where the decoder accepts depth 2000 (Python 3.12 and later); on
+killed only where the decoder accepts depth 2000 (observed on Python 3.12 and
+3.13; 3.14 not run, #1356); on
 3.11 read_json refuses it first, and the injected
 test_json_too_deep_to_process_is_row_scoped holds the catch instead (#1352).
 
