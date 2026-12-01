@@ -176,7 +176,8 @@ def validate_category_authority_qualification(
                  "Duplicate semantic comparison coverage ID")
     exact_ids = {item["coverage_id"] for item in coverage if item["disposition"] == "QUALIFIED_EXACT"}
     base.require(set(comparisons) == exact_ids, "Semantic comparisons must name exactly the exact coverage cells")
-    eligible, contextual = [], []
+    eligible: list[dict] = []
+    contextual: list[dict] = []
     for item in coverage:
         allowed = {"QUALIFIED_EXACT": {"supports", "refutes"},
                    "PARTIAL": {"partial", "context_only", "unknown"},
