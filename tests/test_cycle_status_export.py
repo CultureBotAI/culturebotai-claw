@@ -1870,8 +1870,12 @@ def test_manifest_hash_is_chunked_and_capped(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cs, "MAX_MANIFEST_BYTES", size - 1)
     code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW)
     assert (code, out) == (1, "") and "cannot be read" in err, err
-    with pytest.raises(OSError):
+    # A file fstat already shows to be too large is refused before any read.
+    sizes.clear()
+    monkeypatch.setattr(cs.os, "read", recording)
+    with pytest.raises(OSError, match="manifest size limit"):
         cs._file_sha256(path)
+    assert sizes == []
 
 
 def test_manifest_hash_closes_the_descriptor_of_a_directory(tmp_path, monkeypatch):
