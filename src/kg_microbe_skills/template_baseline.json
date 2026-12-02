@@ -1,7 +1,7 @@
 {
   "baseline_version": "1.1.0",
   "schema_version": 1,
-  "source_ref": "6c3bbf7cdc9a34c880d5aa9189bf95af0501a062",
+  "source_ref": "f9d36d9d7e4316b36fab79ffe3a1de3d84d036dc",
   "sources": {
     "src/kg_microbe_fleet/fleet.yaml": "1cf926eb16d70bfc81e120eb622b16063c4511e9c3d9cb534765a1f67621a91f",
     "src/kg_microbe_governance/artifacts/__init__.py": "4e47389554e9e8d6e05a90ecf7dc6ad5708f08e56d012d9129970d58b9c6d069",
@@ -13,6 +13,7 @@
     "src/kg_microbe_governance/artifacts/schema/authority_category_witness_qualification.yaml": "cd7716ddcf9136261c2cb42265d10d06007f62c9e52e8f9edcaf893063f347ad",
     "src/kg_microbe_governance/artifacts/schema/authority_role_union_witness_qualification.yaml": "edcb3bbd616ef9e8d8af4a730c3e940b39c41312c164b9e2bcf18ea33dfdfca5",
     "src/kg_microbe_governance/artifacts/schema/authority_role_witness_qualification.yaml": "60f9cdc27f0507617343bad41b6cdec9c17db9f0870798c6ec588f3c2e1cef72",
+    "src/kg_microbe_governance/artifacts/schema/authority_skos_snapshot_qualification.yaml": "2c295b73906a151a0957a2cc6d2feea918b73c5911618cd68f6fb39397e2bdce",
     "src/kg_microbe_governance/artifacts/schema/authority_witness_qualification.yaml": "e7280cf44f1812264b2e4715bdde417e3761c4dbb502ead21ccd4ffcb07da6fb",
     "src/kg_microbe_governance/artifacts/schema/history.yaml": "b01b06f1b9a37db205c26c31ec0fd910690848507c7e1bfb73b424ac0829c52d",
     "src/kg_microbe_governance/artifacts/schema/mech_shared.yaml": "01d09b7d91a21235b97cc37d8482518a7b2c36ab63d8898796fede3877061ed9",
@@ -22,6 +23,7 @@
     "src/kg_microbe_governance/artifacts/scripts/authority_category_witness_qualification.py": "82160511fd9dc410ceb53efa8e4745eb237d852d9678e9dd9b989b738fcb1d8d",
     "src/kg_microbe_governance/artifacts/scripts/authority_role_union_witness_qualification.py": "b39b646503b3b54274e659231a9b0344b64fd86196ce0d3d07d4757e9670b6dc",
     "src/kg_microbe_governance/artifacts/scripts/authority_role_witness_qualification.py": "7c926714e78da645e5bfd303c9f744369f678e430a0f1975a8abec0bd9cc3110",
+    "src/kg_microbe_governance/artifacts/scripts/authority_skos_snapshot_qualification.py": "0d60f2d08d7096e7cb7dd72bcecf7bd3fe5ec49193e3536206a5c5ce99dcb3ce",
     "src/kg_microbe_governance/artifacts/scripts/authority_witness_qualification.py": "7d930d381f70618eafe6d78551a2bbc00c3dbf3ac549202c3424f0485d41acb8",
     "src/kg_microbe_governance/artifacts/scripts/auto_merge_ready_prs.py": "1011cac5fb1c3c66ea3dc2c528339b4ea019189b5716f52fdd088cabbfed5c38",
     "src/kg_microbe_governance/artifacts/scripts/check_vendored_sync.py": "fa527882d9a50ec3f49148afe0032ecc65a2a3c3eb31d62bdfc14fa7104e7bfb",
