@@ -1,0 +1,997 @@
+{
+  "$defs": {
+    "binding": {
+      "additionalProperties": false,
+      "properties": {
+        "entity": {
+          "const": "skos:closeMatch"
+        },
+        "explanation": {
+          "$ref": "#/$defs/explanation"
+        },
+        "original_field": {
+          "const": "relation"
+        },
+        "packet_binding": {
+          "$ref": "#/$defs/packet_binding"
+        },
+        "replay": {
+          "$ref": "#/$defs/replay"
+        },
+        "role_definition": {
+          "$ref": "#/$defs/role_definition"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        }
+      },
+      "required": [
+        "packet_binding",
+        "original_field",
+        "entity",
+        "source",
+        "replay",
+        "explanation",
+        "role_definition"
+      ],
+      "type": "object"
+    },
+    "bridge": {
+      "additionalProperties": false,
+      "properties": {
+        "authority_relationship": {
+          "const": "SAME_AUTHORITY_DIFFERENT_BYTE_REPRESENTATIONS"
+        },
+        "bytes": {
+          "maximum": 8388608,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "entry_locator": {
+          "additionalProperties": false,
+          "properties": {
+            "URI_row": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "end_byte_exclusive": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sha256": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "start_byte": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start_byte",
+                "end_byte_exclusive",
+                "bytes",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "compact_token": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "end_byte_exclusive": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sha256": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "start_byte": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start_byte",
+                "end_byte_exclusive",
+                "bytes",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "contiguous_identity_block": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "end_byte_exclusive": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sha256": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "start_byte": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start_byte",
+                "end_byte_exclusive",
+                "bytes",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "entry_original_id": {
+              "const": "skos:closeMatch"
+            },
+            "full_IRI": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "end_byte_exclusive": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sha256": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "start_byte": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start_byte",
+                "end_byte_exclusive",
+                "bytes",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "header_row": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "end_byte_exclusive": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sha256": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "start_byte": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start_byte",
+                "end_byte_exclusive",
+                "bytes",
+                "sha256"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "entry_original_id",
+            "compact_token",
+            "full_IRI",
+            "header_row",
+            "URI_row",
+            "contiguous_identity_block"
+          ],
+          "type": "object"
+        },
+        "format": {
+          "const": "w3c_html_serialized_identifier_association"
+        },
+        "identity": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "namespace": {
+          "const": "skos"
+        },
+        "original_generating_version": {
+          "const": "NOT_ESTABLISHED"
+        },
+        "original_id": {
+          "const": "skos:closeMatch"
+        },
+        "reference": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "replay_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "source_entity": {
+          "const": "http://www.w3.org/2004/02/skos/core#closeMatch"
+        },
+        "version": {
+          "additionalProperties": false,
+          "properties": {
+            "date": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            },
+            "kind": {
+              "const": "html_document_metadata_only"
+            },
+            "reference": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "^https?://[^\\s<>]+$",
+              "type": "string"
+            },
+            "status": {
+              "const": "W3C Recommendation"
+            }
+          },
+          "required": [
+            "kind",
+            "reference",
+            "date",
+            "status"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "identity",
+        "reference",
+        "sha256",
+        "version",
+        "namespace",
+        "original_id",
+        "source_entity",
+        "entry_locator",
+        "replay_sha256",
+        "format",
+        "bytes",
+        "authority_relationship",
+        "original_generating_version"
+      ],
+      "type": "object"
+    },
+    "coverage": {
+      "additionalProperties": false,
+      "properties": {
+        "assertion_scope": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "axis": {
+          "enum": [
+            "relation",
+            "claim"
+          ]
+        },
+        "coverage_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "dimension": {
+          "enum": [
+            "definition",
+            "direction",
+            "domain_range",
+            "specificity",
+            "qualifiers"
+          ]
+        },
+        "disposition": {
+          "enum": [
+            "CONTEXT_ONLY",
+            "PARTIAL",
+            "QUALIFIED_EXACT"
+          ]
+        },
+        "original_field": {
+          "const": "relation"
+        },
+        "original_id": {
+          "const": "skos:closeMatch"
+        },
+        "purpose": {
+          "enum": [
+            "definition",
+            "modeling",
+            "source_report"
+          ]
+        },
+        "review_receipt_sha256": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "enum": [
+            "context",
+            "partial",
+            "exact"
+          ]
+        },
+        "semantic_role": {
+          "const": "predicate"
+        }
+      },
+      "required": [
+        "coverage_id",
+        "purpose",
+        "original_field",
+        "original_id",
+        "semantic_role",
+        "axis",
+        "dimension",
+        "scope",
+        "assertion_scope",
+        "disposition",
+        "review_receipt_sha256"
+      ],
+      "type": "object"
+    },
+    "explanation": {
+      "additionalProperties": false,
+      "properties": {
+        "author_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "authorship": {
+          "const": "independently_authored_declared"
+        },
+        "text_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "author_id",
+        "authorship",
+        "text_sha256"
+      ],
+      "type": "object"
+    },
+    "hash": {
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "original_fields": {
+      "additionalProperties": false,
+      "properties": {
+        "object": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "predicate": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "relation": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "subject": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject",
+        "predicate",
+        "relation",
+        "object"
+      ],
+      "type": "object"
+    },
+    "packet_binding": {
+      "additionalProperties": false,
+      "properties": {
+        "occurrence_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "original_fields": {
+          "$ref": "#/$defs/original_fields"
+        },
+        "source_instances": {
+          "items": {
+            "$ref": "#/$defs/source_instance"
+          },
+          "maxItems": 256,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "original_fields",
+        "source_instances"
+      ],
+      "type": "object"
+    },
+    "policy": {
+      "additionalProperties": false,
+      "properties": {
+        "policy_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "profile": {
+          "const": "kg-microbe-authority-skos-snapshot-policy/v1"
+        },
+        "protocol_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "registrations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "registration_id": {
+                "maxLength": 2048,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "sha256": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "registration_id",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array"
+        },
+        "replay_implementation_sha256s": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "review_receipt_sha256s": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "scope": {
+          "const": "QUALIFICATION_CONTRACT_ONLY_NOT_NATIVE_ADMISSION"
+        },
+        "snapshot_scope_policy": {
+          "additionalProperties": false,
+          "properties": {
+            "claim": {
+              "const": "INSPECTED_SNAPSHOT_ONLY_NOT_EMBEDDED_OR_ORIGINAL_RELEASE"
+            },
+            "original_field": {
+              "const": "relation"
+            },
+            "original_id": {
+              "const": "skos:closeMatch"
+            },
+            "representation": {
+              "const": "RDF_SNAPSHOT_AND_SERIALIZED_HTML_ASSOCIATION"
+            },
+            "review_receipt_sha256": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "claim",
+            "representation",
+            "original_field",
+            "original_id",
+            "review_receipt_sha256"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "profile",
+        "policy_id",
+        "scope",
+        "protocol_id",
+        "registrations",
+        "review_receipt_sha256s",
+        "replay_implementation_sha256s",
+        "snapshot_scope_policy"
+      ],
+      "type": "object"
+    },
+    "registration": {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "bridge_independence": {
+          "$ref": "#/$defs/review"
+        },
+        "bridge_origin": {
+          "$ref": "#/$defs/review"
+        },
+        "coverage": {
+          "items": {
+            "$ref": "#/$defs/coverage"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
+        "explanation_authorship": {
+          "$ref": "#/$defs/review"
+        },
+        "independence": {
+          "$ref": "#/$defs/review"
+        },
+        "profile": {
+          "const": "kg-microbe-authority-skos-snapshot-qualification/v1"
+        },
+        "registration_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "source_origin": {
+          "$ref": "#/$defs/review"
+        },
+        "status": {
+          "const": "SCOPED_REVIEW_RECORD_NOT_NATIVE_ADMISSION"
+        }
+      },
+      "required": [
+        "profile",
+        "registration_id",
+        "status",
+        "binding",
+        "source_origin",
+        "independence",
+        "explanation_authorship",
+        "coverage",
+        "bridge_origin",
+        "bridge_independence"
+      ],
+      "type": "object"
+    },
+    "replay": {
+      "additionalProperties": false,
+      "properties": {
+        "context_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "definition_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "facts_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "implementation_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "packet_reconstruction_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "source_replay_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "implementation_sha256",
+        "facts_sha256",
+        "definition_sha256",
+        "context_sha256",
+        "source_replay_sha256",
+        "packet_reconstruction_sha256"
+      ],
+      "type": "object"
+    },
+    "review": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "review_receipt_sha256": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "UNESTABLISHED",
+            "INDEPENDENTLY_REVIEWED"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "basis",
+        "review_receipt_sha256"
+      ],
+      "type": "object"
+    },
+    "role_definition": {
+      "additionalProperties": false,
+      "properties": {
+        "bridge": {
+          "$ref": "#/$defs/bridge"
+        },
+        "definition_locator": {
+          "additionalProperties": false,
+          "properties": {
+            "characters": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "content_span": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "end_byte_exclusive": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sha256": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "start_byte": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start_byte",
+                "end_byte_exclusive",
+                "bytes",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "datatype": {
+              "type": "null"
+            },
+            "decoded_text_sha256": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "direct_child_index": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "field_iri": {
+              "const": "http://www.w3.org/2004/02/skos/core#definition"
+            },
+            "language": {
+              "const": "en"
+            },
+            "node_span": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "end_byte_exclusive": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "sha256": {
+                  "maxLength": 64,
+                  "minLength": 64,
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "start_byte": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start_byte",
+                "end_byte_exclusive",
+                "bytes",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "property_iri": {
+              "const": "http://www.w3.org/2004/02/skos/core#closeMatch"
+            },
+            "utf8_bytes": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "property_iri",
+            "field_iri",
+            "language",
+            "datatype",
+            "direct_child_index",
+            "node_span",
+            "content_span",
+            "decoded_text_sha256",
+            "characters",
+            "utf8_bytes"
+          ],
+          "type": "object"
+        },
+        "extent": {
+          "const": "full_selected_node_direct_named_constraint_nodes_and_ontology_header/v1"
+        },
+        "ontology_iri": {
+          "const": "http://www.w3.org/2004/02/skos/core"
+        },
+        "source_entity": {
+          "const": "http://www.w3.org/2004/02/skos/core#closeMatch"
+        }
+      },
+      "required": [
+        "source_entity",
+        "ontology_iri",
+        "definition_locator",
+        "extent",
+        "bridge"
+      ],
+      "type": "object"
+    },
+    "source": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "maximum": 8388608,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "format": {
+          "const": "rdfxml_skos_relation_snapshot"
+        },
+        "identity": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "original_generating_version": {
+          "const": "NOT_ESTABLISHED"
+        },
+        "reference": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "retrieved_at": {
+          "maxLength": 64,
+          "minLength": 20,
+          "type": "string"
+        },
+        "sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "version": {
+          "additionalProperties": false,
+          "properties": {
+            "embedded_ontology_release": {
+              "type": "null"
+            },
+            "kind": {
+              "const": "retained_artifact_snapshot"
+            },
+            "value": {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value",
+            "embedded_ontology_release"
+          ],
+          "type": "object"
+        },
+        "version_role": {
+          "const": "inspected_retained_artifact_snapshot"
+        }
+      },
+      "required": [
+        "identity",
+        "reference",
+        "sha256",
+        "format",
+        "version",
+        "version_role",
+        "original_generating_version",
+        "retrieved_at",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "source_instance": {
+      "additionalProperties": false,
+      "properties": {
+        "locator": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "packet",
+            "packet_input",
+            "embedded_source_text"
+          ]
+        },
+        "sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "locator",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "text": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "pattern": "\\S",
+      "type": "string"
+    }
+  },
+  "$id": "https://w3id.org/kg-microbe/authority-skos-snapshot-qualification/v1",
+  "$ref": "#/$defs/registration",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Separate additive profile: inspected RDF artifact snapshot only; same-authority association and five independent reviews remain distinct. No original generating version or embedded release invented.",
+  "title": "Scoped SKOS relation snapshot and serialized HTML association qualification; no native admission"
+}
