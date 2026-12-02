@@ -51,14 +51,14 @@ def test_real_shared_imports_and_resource_identity():
     assert union.POLICY_PROFILE != legacy.POLICY_PROFILE
 
 
-def test_maintained_inventory_detects_exact_two_new_authorities():
+def test_maintained_inventory_preserves_union_authorities():
     actual = template.source_inventory(ROOT)
-    original = json.loads((ROOT / template.BASELINE_PATH).read_bytes())["sources"]
-    added = {"src/kg_microbe_governance/" + name: value for name, value in RESOURCE_PINS.items()}
-    old = {name: value for name, value in original.items() if name not in added}
-    assert len(old) == 69
-    assert actual == {**old, **added}
-    assert len(actual) == 71
+    recorded = json.loads((ROOT / template.BASELINE_PATH).read_bytes())["sources"]
+    union_sources = {"src/kg_microbe_governance/" + name: value for name, value in RESOURCE_PINS.items()}
+    assert {name: actual.get(name) for name in union_sources} == union_sources
+    # Later reviewed resources can extend the authenticated canonical inventory.
+    # Equality still rejects every unrecorded addition, removal or changed hash.
+    assert actual == recorded
 
 
 def test_maintained_cli_refuses_stale_baseline_without_writing(tmp_path):
