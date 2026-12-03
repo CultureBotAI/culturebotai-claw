@@ -27,7 +27,7 @@ def runtime(tmp_path, *, name="run-one", stage=1, cycle=1):
         "schema_version": 2, "run_id": name, "repository_key": KEY,
         "cycle": cycle, "stage": stage, "created_at": "2026-10-20T01:00:00+00:00",
         "last_observed_at": SEEN, "completed_stages": [], "phase": "waiting",
-        "blocked_reason": "busy/background/queued",
+        "blocked_reason": "busy, background, or queued terminal state",
         "adopted_goal": {"conversation_id": "PRIVATE_CONVERSATION_ID"},
         "actions": {"a": {"message": "/Users/PRIVATE_PERSON/PASSWORD DO NOT PUBLISH"}},
     }
