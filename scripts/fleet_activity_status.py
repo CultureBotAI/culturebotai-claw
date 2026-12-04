@@ -44,7 +44,7 @@ number title url state createdAt mergedAt closedAt updatedAt
 timelineItems(last:1,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT]){
   nodes{ ... on AddedToMergeQueueEvent { createdAt } }
 }
-commits(last:1){ nodes{ commit{ statusCheckRollup{ state contexts(first:100){ nodes{
+commits(last:1){ nodes{ commit{ statusCheckRollup{ state contexts(first:100){ pageInfo{ hasNextPage } nodes{
   __typename ... on CheckRun { startedAt completedAt conclusion checkSuite{ databaseId } }
 } } } } } }
 """
@@ -147,24 +147,37 @@ def _rollup(pr: dict) -> dict:
     return (nodes[0]["commit"]["statusCheckRollup"] if nodes else None) or {}
 
 
-def ci_seconds(pr: dict) -> float | None:
-    """How long the slowest workflow took on the PR's last commit.
+def busy_seconds(runs: list[tuple[_dt.datetime, _dt.datetime]]) -> float:
+    """Time when at least one job ran. A re-run leaves a gap that is not counted."""
+    total, until = 0.0, None
+    for start, end in sorted(runs):
+        begin = max(start, until) if until else start
+        total += max(0.0, (end - begin).total_seconds())
+        until = max(end, until) if until else end
+    return total
 
-    Measured per workflow (check suite), first job start to last job end:
-    workflows run side by side, and one triggered again days later would
-    stretch a span taken across all of them. None while anything still runs.
+
+def ci_seconds(pr: dict) -> float | None:
+    """How long the slowest workflow ran on the PR's last commit.
+
+    Measured per workflow (check suite), because workflows run side by side and
+    one triggered again days later would stretch a span taken across all of
+    them. None while anything still runs, or when there are too many checks to
+    read in one request.
     """
-    suites: dict[int, list[dict]] = {}
-    for check in (_rollup(pr).get("contexts") or {}).get("nodes") or []:
+    contexts = _rollup(pr).get("contexts") or {}
+    if (contexts.get("pageInfo") or {}).get("hasNextPage"):
+        return None
+    suites: dict[int, list[tuple[_dt.datetime, _dt.datetime]]] = {}
+    for check in contexts.get("nodes") or []:
         if check["__typename"] != "CheckRun" or check["conclusion"] == "SKIPPED":
             continue
         if not (check["startedAt"] and check["completedAt"]):
             return None
-        suites.setdefault(check["checkSuite"]["databaseId"], []).append(check)
-    return max((
-        _seconds(min(c["startedAt"] for c in checks), max(c["completedAt"] for c in checks))
-        for checks in suites.values()
-    ), default=None)
+        suites.setdefault(check["checkSuite"]["databaseId"], []).append(
+            (_time(check["startedAt"]), _time(check["completedAt"]))
+        )
+    return max((busy_seconds(runs) for runs in suites.values()), default=None)
 
 
 def repository_activity(repository: str, start: _dt.datetime, end: _dt.datetime) -> dict:
@@ -234,7 +247,9 @@ def collect(repositories: list[str], start: _dt.datetime, end: _dt.datetime) -> 
     def read(repository: str) -> dict | str:
         try:
             return repository_activity(repository, start, end)
-        except (GhError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+        except subprocess.TimeoutExpired as exc:
+            return f"timed out after {exc.timeout:.0f}s"
+        except (GhError, ValueError, KeyError, TypeError) as exc:
             return " ".join(str(exc).split())[:200] or type(exc).__name__
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -258,6 +273,12 @@ def duration(seconds: float | None) -> str:
 
 
 def render(data: dict) -> str:
+    short = [name.split("/")[1].casefold() for name in [*data["repositories"], *data["errors"]]]
+
+    def label(name: str) -> str:
+        own = name.split("/")[1]
+        return name if short.count(own.casefold()) > 1 else own
+
     def line(name: str, row: dict) -> str:
         passed = f"{row['ci_passed']}/{row['ci_finished']}" if row["ci_finished"] else "–"
         cells = [name, *(str(row[key]) for key in TABLE.values()), passed,
@@ -275,8 +296,8 @@ def render(data: dict) -> str:
         f"Fleet activity, {window['start_utc'][:16]} to {window['end_utc'][:16]} UTC", "",
         "| " + " | ".join(HEADERS) + " |",
         "|---|" + "---:|" * (len(HEADERS) - 1),
-        *(line(name.split("/")[1], rows[name]) for name in order),
-        *("| " + " | ".join([name.split("/")[1], *["?"] * (len(HEADERS) - 1)]) + " |" for name in data["errors"]),
+        *(line(label(name), rows[name]) for name in order),
+        *("| " + " | ".join([label(name), *["?"] * (len(HEADERS) - 1)]) + " |" for name in data["errors"]),
         line("**Total**", total),
         "",
         "Times are medians. CI time is the slowest workflow on a PR's last commit. Merge time runs from"
@@ -286,7 +307,7 @@ def render(data: dict) -> str:
         f"Read {len(rows)} of {len(rows) + len(data['errors'])} repositories.",
     ]
     if quiet:
-        out.append("No activity: " + ", ".join(name.split("/")[1] for name in quiet) + ".")
+        out.append("No activity: " + ", ".join(label(name) for name in quiet) + ".")
     out += [f"NOT READ {name}: {error}" for name, error in data["errors"].items()]
     if data["errors"]:
         out.append("The totals are lower bounds.")
@@ -337,12 +358,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     end = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0)
-    data = collect(list(dict.fromkeys([*fleet, *args.also])), end - _dt.timedelta(days=args.days), end)
+    chosen: dict[str, str] = {}
+    for name in (*fleet, *args.also):  # GitHub names ignore capitalization
+        chosen.setdefault(name.casefold(), name)
+    data = collect(list(chosen.values()), end - _dt.timedelta(days=args.days), end)
     print(json.dumps(data, indent=2) if args.json else render(data))
 
-    # A subset must not replace the day's fleet snapshot, so it is saved only
-    # where the caller says.
-    tsv_dir = args.tsv_dir or (None if args.repo else DEFAULT_TSV_DIR)
+    # Anything but the plain fleet must not replace the day's fleet snapshot, so
+    # it is saved only where the caller says.
+    tsv_dir = args.tsv_dir or (None if args.repo or args.also else DEFAULT_TSV_DIR)
     if tsv_dir and not args.no_tsv:
         path = write_snapshot_tsv(
             f"fleet_activity_status_{args.days}d", TSV_COLUMNS, tsv_rows(data),

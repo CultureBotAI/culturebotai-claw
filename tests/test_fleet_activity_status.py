@@ -123,6 +123,21 @@ def test_ci_time_is_the_longest_workflow_not_the_span_between_triggers():
     assert fas.ci_seconds(pr) == 600
 
 
+def test_a_rerun_of_failed_jobs_does_not_count_the_gap():
+    pr = _pr(1, "2026-12-01T00:00:00Z", commits=_checks(
+        (1, "2026-11-30T10:00:00Z", "2026-11-30T10:05:00Z"),
+        (1, "2026-12-02T10:00:00Z", "2026-12-02T10:05:00Z"),
+    ))
+    assert fas.ci_seconds(pr) == 600
+
+
+def test_more_checks_than_one_request_returns_is_unmeasured():
+    pr = _pr(1, "2026-12-01T00:00:00Z", commits=_checks((1, "2026-12-01T00:00:00Z", "2026-12-01T00:10:00Z")))
+    contexts = pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
+    contexts["pageInfo"] = {"hasNextPage": True}
+    assert fas.ci_seconds(pr) is None
+
+
 def test_ci_still_running_or_absent_is_unmeasured_not_zero():
     running = _pr(1, "2026-12-01T00:00:00Z", commits=_checks((1, "2026-12-01T00:00:00Z", None)))
     assert fas.ci_seconds(running) is None
@@ -159,6 +174,21 @@ def test_paging_stops_past_the_window_and_rereads_the_first_page(monkeypatch):
     assert "cursor=" not in gh.calls[-1]
 
 
+def test_a_pr_updated_while_paging_is_still_found(monkeypatch):
+    prs = [_pr(n, f"2026-12-0{n}T00:00:00Z") for n in (3, 2, 1)] + [_pr(9, "2026-11-28T00:00:00Z")]
+    inner = _fake_gh(prs=prs, page_size=2)
+
+    def gh(args, timeout=60):
+        answer = inner(args, timeout)
+        if len(inner.calls) == 1:
+            prs.insert(0, prs.pop())  # PR 9 is updated after page one is read
+        return answer
+
+    monkeypatch.setattr(fas, "_gh", gh)
+    found, _ = fas.updated_since(fas.PR_FIELDS, "pullRequests", REPO, START)
+    assert 9 in {pr["number"] for pr in found}
+
+
 def test_a_renamed_repository_is_an_error_not_another_repositorys_numbers(monkeypatch):
     monkeypatch.setattr(fas, "_gh", _fake_gh(name="Org/Beta"))
     with pytest.raises(GhError, match="identity"):
@@ -189,6 +219,40 @@ def test_a_quiet_repository_is_named_rather_than_dropped(monkeypatch):
     out = fas.render(fas.collect([REPO], START, END))
     assert "No activity: Alpha." in out
     assert "Read 1 of 1 repositories." in out
+
+
+def test_a_timeout_says_so_rather_than_quoting_the_query(monkeypatch):
+    def gh(args, timeout=60):
+        raise fas.subprocess.TimeoutExpired(["gh", "query=" + "x" * 500], timeout)
+
+    monkeypatch.setattr(fas, "_gh", gh)
+    assert fas.collect([REPO], START, END)["errors"] == {REPO: "timed out after 60s"}
+
+
+def test_same_named_repositories_show_their_owner(monkeypatch):
+    monkeypatch.setattr(fas, "repository_activity", lambda *a: {
+        "prs": [], "prs_open_now": 0, "issues_open_now": 0, "issues": [],
+        "branches_created": [{}], "branches_deleted": []})
+    out = fas.render(fas.collect([REPO, "Other/Alpha", "Org/Beta"], START, END))
+    assert "| Org/Alpha |" in out and "| Other/Alpha |" in out and "| Beta |" in out
+
+
+def test_a_repository_spelled_differently_is_read_once(monkeypatch, capsys):
+    monkeypatch.setattr(fas, "_gh", _fake_gh())
+    monkeypatch.setattr(fas.shutil, "which", lambda _: "/bin/gh")
+    assert fas.main(["--repo", REPO, "--also", REPO.lower()]) == 0
+    assert "Read 1 of 1 repositories." in capsys.readouterr().out
+
+
+def test_a_run_with_extra_repositories_does_not_replace_the_fleet_snapshot(monkeypatch, tmp_path):
+    monkeypatch.setattr(fas, "_gh", _fake_gh())
+    monkeypatch.setattr(fas.shutil, "which", lambda _: "/bin/gh")
+    monkeypatch.setattr(fas, "fleet_repository_identities", lambda: (REPO,))
+    monkeypatch.setattr(fas, "DEFAULT_TSV_DIR", tmp_path)
+    fas.main(["--also", "Org/Alpha"])
+    assert not list(tmp_path.iterdir())
+    fas.main([])
+    assert list(tmp_path.glob("*.tsv"))
 
 
 def test_a_subset_run_does_not_replace_the_fleet_snapshot(monkeypatch, tmp_path):

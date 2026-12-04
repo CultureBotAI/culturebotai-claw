@@ -43,8 +43,8 @@ the table, and the totals are lower bounds; say so rather than quoting them as f
 - **Branches** leave out the temporary ones a merge queue makes.
 - **CI passed** is, of the PRs counted here whose checks finished, how many have
   every check green on their last commit.
-- **CI time** is the slowest workflow on that commit. It leaves out queue runs and
-  earlier pushes, so it is how long one push waits, not compute used.
+- **CI time** is how long jobs ran in the slowest workflow on that commit. It leaves
+  out merge-queue runs, earlier pushes, and the gap before a re-run.
 - **Merge time** runs from opening to merging, so clearing a backlog of old PRs
   raises it. That is a sign of progress, not of slow merging.
 - A dash means nothing to measure, never zero.
@@ -54,5 +54,5 @@ the table, and the totals are lower bounds; say so rather than quoting them as f
 Each fleet run writes `workspace/reports/fleet_activity_status_<days>d_<date>.tsv`
 (gitignored), one row per repository, with open counts and merge-queue time added.
 Columns are fixed, so weeks can be joined to show a trend. A run with a failed
-repository is named `.partial.tsv`. `--repo` runs are saved only with `--tsv-dir`,
-so they cannot replace the fleet's snapshot.
+repository is named `.partial.tsv`. `--repo` and `--also` runs are saved only with
+`--tsv-dir`, so they cannot replace the fleet's snapshot.
