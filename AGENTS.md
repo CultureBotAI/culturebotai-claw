@@ -64,8 +64,8 @@ references in a skill, or installing a rendered skill adapter.
 
 ## Setup and checks
 
-First checkout only: `cp .env.example .env`, edit the repository roots,
-`uv sync --extra dev`, `uv run openclaw-cli config validate`. PR gates:
+`cp .env.example .env` and edit the repository roots on the first checkout only; then
+`uv sync --extra dev` and `uv run openclaw-cli config validate`. PR gates:
 
 ```bash
 uvx ruff@0.16.3 check cli plugins pipelines src tests
