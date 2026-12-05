@@ -34,19 +34,20 @@ Mech utilities, fleet checks, and curation support. Do not edit a downstream
 repository directly from an ad hoc path. Resolve and verify it through the
 orchestration layer. `src/kg_microbe_fleet/fleet.yaml` is the canonical Mech
 list; do not re-declare it in code. Read it through
-`kg_microbe_fleet.load_fleet_manifest()`. Offline fallback: CultureMech,
-MediaIngredientMech (canonically abbreviated MIM), CommunityMech, TraitMech,
-ProteinTraitsMech (GitHub slug lowercase `proteintraitsmech`), AntibioticMech,
-CellStructureMech, HabitatMech, NaturalProductMech, TaxonMech, PathwayMech,
-DUFMech, CMMMech, AIMech, EdgeMech, and, admission pending,
+`kg_microbe_fleet.load_fleet_manifest()`. Current members (the manifest wins):
+CultureMech, MediaIngredientMech (canonically abbreviated MIM), CommunityMech,
+TraitMech, ProteinTraitsMech (GitHub slug lowercase `proteintraitsmech`),
+AntibioticMech, CellStructureMech, HabitatMech, NaturalProductMech, TaxonMech,
+PathwayMech, DUFMech, CMMMech, AIMech, EdgeMech, and, admission pending,
 [CofactorMech](docs/guides/COFACTORMECH_ADMISSION.md) and
-[AssayMech](docs/guides/ASSAYMECH_ADMISSION.md); each root variable is the
-upper-cased name plus `_ROOT`, such as `CULTUREMECH_ROOT`. Consult a Mech's
-manifest capability declaration rather than assuming a capability applies
-fleet-wide. Read [`docs/agents/fleet.md`](docs/agents/fleet.md) before moving or editing
-the manifest, configuring or validating roots, or changing fleet membership, Mech
-schemas/corpora or published Mech Pages sites (the companion site repository
-must be kept synchronized with those).
+[AssayMech](docs/guides/ASSAYMECH_ADMISSION.md). Each root variable is the
+upper-cased full name plus `_ROOT`, such as `MEDIAINGREDIENTMECH_ROOT` (not
+`MIM_ROOT`); the manifest's `environment_variable` is authoritative. Consult a
+Mech's manifest capability declaration rather than assuming a capability applies
+fleet-wide. Read [`docs/agents/fleet.md`](docs/agents/fleet.md) before moving or
+editing the manifest, configuring or validating roots, or changing fleet
+membership, Mech schemas/corpora or published Mech Pages sites (the companion
+site repository must be kept synchronized with those).
 
 ## Supported versus experimental surfaces
 
@@ -55,16 +56,16 @@ and unified ingredient-mapping apply modes, and provider command construction
 and execution inside `kg_microbe_research` are among the experimental or
 disabled surfaces. Never describe an experimental path as implemented merely
 because a YAML agent definition, configuration section, or placeholder method
-exists. Read
-[`docs/agents/surfaces-and-tools.md`](docs/agents/surfaces-and-tools.md), which
-lists every supported and experimental surface, before using, changing or
+exists. Read [`docs/agents/surfaces-and-tools.md`](docs/agents/surfaces-and-tools.md),
+which lists every supported and experimental surface, before using, changing or
 describing any surface or `kg-microbe-*` console script, running a `scripts/` or
 root-level script, adding code that locates claw or Mech roots, writing path
 references in a skill, or installing a rendered skill adapter.
 
 ## Setup and checks
 
-PR gates, after `cp .env.example .env` and `uv sync --extra dev`:
+First checkout only: `cp .env.example .env`, edit the repository roots,
+`uv sync --extra dev`, `uv run openclaw-cli config validate`. PR gates:
 
 ```bash
 uvx ruff@0.16.3 check cli plugins pipelines src tests
@@ -119,11 +120,11 @@ error recovery.
 A live research call may consume a quota or incur a charge. It must satisfy the
 three independent policy conditions (live execution, usage authorization, plan
 agreement) in [`docs/agents/research-provider-safety.md`](docs/agents/research-provider-safety.md);
-read it before running, changing or testing `kg_microbe_research`, its CLI and
-exit codes, or a Mech execution-contract runner (which must still consult the
-policy gate before any live provider call). Never call a provider to test this
-code. Never put credential values in an evidence file. Never deserialize a saved
-`ResearchPlan` into execution authority.
+read it before making any live provider call, or running, changing or testing
+`kg_microbe_research`, its CLI and exit codes, or a Mech execution-contract
+runner (which must still consult the policy gate before any live provider call).
+Never call a provider to test this code. Never put credential values in an
+evidence file. Never deserialize a saved `ResearchPlan` into execution authority.
 
 ## Durable session state and publication
 
@@ -166,6 +167,7 @@ Do not rewrite active session bindings or ledgers merely to adopt this conventio
   test goes red (#286). Run each mutation check in a fresh Python process running
   pytest; a child interpreter does not inherit `tests/conftest.py`'s import hook,
   so there use a fresh `PYTHONPYCACHEPREFIX` (`-B` alone still reads existing caches).
+  Read [`docs/agents/testing.md`](docs/agents/testing.md) before writing or changing a test.
 - Return nonzero from CLI failures; printing an error is not sufficient.
 - Do not swallow partial failures into a successful report.
 - Use timezone-aware UTC timestamps.
@@ -190,8 +192,8 @@ pull target. Use an owned isolated default base for claw tasks. Keep the private
 native identities and free-text session content out of public JSON. Read
 [`docs/agents/goals-and-reviews.md`](docs/agents/goals-and-reviews.md) before
 running boss or autonomous loops; starting, closing or handing over an agy or
-Codex goal; registering a goal PR, or reporting or changing progress counters,
-publication or the `mech-progress-data` branch; handling monitoring requests or
-live control code; reviewing PRs, issues, Mech HTML or repository clutter; or
-running or changing `/curate`, `/goal` prompts, project commands, or review
-workflows in `.claude/workflows/`.
+Codex goal; opening any PR in a goal, or reporting or changing progress
+counters, publication or the `mech-progress-data` branch; handling monitoring
+requests or live control code; reviewing PRs, issues, Mech HTML or repository
+clutter; or running or changing `/curate`, `/goal` prompts, project commands,
+or review workflows in `.claude/workflows/`.

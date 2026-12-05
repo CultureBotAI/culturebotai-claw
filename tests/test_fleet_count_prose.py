@@ -32,6 +32,7 @@ MAINTAINED = (
     "README.md",
     "docs/README.md",
     "docs/guides",
+    "docs/agents",
     ".claude/skills",
     ".claude/commands",
     # #131 item 3 says "maintained prose AND package docstrings". Leaving src/
