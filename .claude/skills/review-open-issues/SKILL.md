@@ -45,7 +45,8 @@ dependency, and acceptance-criteria ledger alongside the generated intake table.
 
 Read the relevant current versions before trusting a title or planning document:
 
-- `CLAUDE.md`: operating guarantees and supported versus experimental surfaces.
+- `CLAUDE.md`: operating guarantees, and `docs/agents/surfaces-and-tools.md`:
+  supported versus experimental surfaces.
 - `src/kg_microbe_fleet/fleet.yaml`: repository identity, capability status, and
   consumers. A capability marked `not_applicable` with a reason is a recorded
   decision to evaluate, not automatically a missing implementation.
