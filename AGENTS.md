@@ -586,6 +586,8 @@ because they carry literal data the path rules would misread.
 - [Fleet repository cleanup](.claude/skills/fleet-repo-crud-cleanup/SKILL.md)
   inventories ignored/untracked clutter across current Mechs, preserves research
   and recovery state, and separates review from authorized file/Git actions.
+- [Fleet activity status](.claude/skills/fleet-activity-status/SKILL.md) tables what
+  was opened, merged and closed in the last week, with CI and merge times.
 - [Fleet issue status](.claude/skills/fleet-issue-status/SKILL.md) inventories
   Claw and the manifest's Mechs in descending open-issue-count order, with
   Markdown, TSV, and JSON review columns. It is the common intake for issue
