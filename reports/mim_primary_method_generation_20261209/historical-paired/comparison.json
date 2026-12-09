@@ -1,0 +1,57 @@
+{
+  "byte_identical_other_rows": 3541,
+  "changed_complete_rows": {
+    "MIM:0002144": {
+      "cells": [
+        "confidence",
+        "mapping_justification"
+      ],
+      "corrected_row_sha256": "196848688d7a16bcf53dbfccbf45d39e55769891639f1628a2908096ad136a84",
+      "historical_position": 2691,
+      "original_row_sha256": "5e9f5fe4efe6b798f021fbba9e9aae502805d592888f9f13f7cd85917237368f",
+      "position": 2691
+    },
+    "MIM:0002202": {
+      "cells": [
+        "comment",
+        "confidence"
+      ],
+      "corrected_row_sha256": "cb170bb7f7d8a05961315039a968188f0cc66ffb89338dc0d5e6a5beaddf81fb",
+      "historical_position": 2769,
+      "original_row_sha256": "d744a88fcbf09463eb4bc4f7c085051cd7760e1dff5287dc6f3ce94216d6ac36",
+      "position": 2769
+    }
+  },
+  "common_diagnostic_canonical_rows": 3004,
+  "common_suppression_sha256": "b4f782af497002b300b73e544f955e63a80f2db0e8090a212eae779ac1748265",
+  "control_manifest_sha256": "c7dcbe07d54534fcaf0a4612951da116b757406e9c3375bb7680201f7b4971b3",
+  "control_sssom_sha256": "609c0d8f289903793cecd1c6138f95b924d005d952838ffa62fcc13d6e760daa",
+  "diagnostic_rows": 3543,
+  "historical_reference": {
+    "canonical_rows": 3014,
+    "header_and_ordered_data_sha256": "5fd8b636f726422568dccbe6310042d9582f7aa9d81f0dabe32118c68c21a185",
+    "native_manifest_sha256": "86754be99eaf3b0d6f2f74c4e1720c842a8a2d6bbad631fb7b5c0bde057ce0e6",
+    "original_cas_dispositions": 7,
+    "rows": 3543,
+    "sha256": "a8928a885c5dd9f0cd3620c28bd502bdf41ae2e826e5aa83b0767f27f25de670"
+  },
+  "historical_vs_diagnostic_control": {
+    "exact_rows_in_both": 3543,
+    "only_in_diagnostic_multiset": 0,
+    "only_in_historical_multiset": 0
+  },
+  "historical_vs_diagnostic_trial": {
+    "exact_rows_in_both": 3541,
+    "only_in_diagnostic_multiset": 2,
+    "only_in_historical_multiset": 2
+  },
+  "kg_revision": "f10fb3909ed32898a54176ca77e509a950d16b84",
+  "ordinary_claw_revision": "031c49c98bdf6a640530cfc24192b43ca81f79e2",
+  "original_cas_votes_applied": 0,
+  "publication_decisions_added": 0,
+  "registered_owner_preimages": 3368,
+  "scope": "Private complete historical owner generation with a common diagnostic compatibility view",
+  "source_admissions": 0,
+  "trial_manifest_sha256": "472d2dcd666014cdbc7c88b5fc5a5304cf1d191e6158da01d94fe39d22f30421",
+  "trial_sssom_sha256": "517b4797569f3bd625f34643a7b498d52075e0a6f5b20e32fee3d7714c9e8915"
+}
