@@ -219,12 +219,11 @@ def main():
         counts[result["verdict"]] = counts.get(result["verdict"], 0) + 1
         reviews.append(result)
 
+    _write_summary_tsv(args.tsv_out, reviews)
+    _write_summary_md(args.md_out, reviews, review_date, args.input)
     reviewer._write_sssom_inplace(args.input, fieldnames, rows, header_text)
     print(f"  stamped validation_method on {len(rows)} rows of {args.input.name}",
           file=sys.stderr)
-
-    _write_summary_tsv(args.tsv_out, reviews)
-    _write_summary_md(args.md_out, reviews, review_date, args.input)
 
     print(f"\nTSV: {args.tsv_out}")
     print(f"MD:  {args.md_out}")

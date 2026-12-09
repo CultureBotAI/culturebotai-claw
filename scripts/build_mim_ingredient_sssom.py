@@ -76,6 +76,8 @@ def _producer_paths() -> tuple[Path, ...]:
     paths = {
         Path(__file__).resolve(), REPO_ROOT / "scripts/kgm_unified_mappings.py",
         REPO_ROOT / "plugins/lock_manager.py",
+        REPO_ROOT / "src/kg_microbe_governance/artifacts/scripts/record_review.py",
+        REPO_ROOT / "uv.lock",
     }
     for package in ("kg_microbe_utils", "kg_microbe_write", "kg_microbe_fleet"):
         paths.update((REPO_ROOT / "src" / package).rglob("*.py"))
@@ -136,10 +138,12 @@ KGM_ROOT_PATH = Path(
 _PRODUCER_MODULE_PATHS = {
     "kgm_unified_mappings": REPO_ROOT / "scripts/kgm_unified_mappings.py",
     "claw_lock_manager": REPO_ROOT / "plugins/lock_manager.py",
+    "claw_record_review": REPO_ROOT / "src/kg_microbe_governance/artifacts/scripts/record_review.py",
     **{name: REPO_ROOT / "src" / filename for name, filename in {
         "kg_microbe_utils": "kg_microbe_utils/__init__.py",
         "kg_microbe_utils.owned_name_policy": "kg_microbe_utils/owned_name_policy.py",
         "kg_microbe_utils.stable_mim": "kg_microbe_utils/stable_mim.py",
+        "kg_microbe_utils.reviewed_primary_methods": "kg_microbe_utils/reviewed_primary_methods.py",
         "kg_microbe_utils.sssom_artifacts": "kg_microbe_utils/sssom_artifacts.py",
         "kg_microbe_fleet": "kg_microbe_fleet/__init__.py",
         "kg_microbe_fleet.roots": "kg_microbe_fleet/roots.py",
@@ -191,6 +195,7 @@ def _load_producer(name: str) -> ModuleType:
 
 _check_producer_bindings()
 _KGM_PRODUCER = _load_producer("kgm_unified_mappings")
+_PRIMARY_METHODS = _load_producer("kg_microbe_utils.reviewed_primary_methods")
 load_kgm_labels = _KGM_PRODUCER.load_kgm_labels
 load_kgm_source_index = _KGM_PRODUCER.load_kgm_source_index
 require_mech_roots = _load_producer("kg_microbe_fleet.roots").require_mech_roots
@@ -1290,21 +1295,7 @@ HEADER_YAML = f"""\
 #     type_hint: "xsd:string"
 """
 
-COLUMNS = [
-    "subject_id",
-    "subject_label",
-    "predicate_id",
-    "object_id",
-    "object_label",
-    "object_source",
-    "mapping_justification",
-    "source",
-    "mapping_date",
-    "confidence",
-    "comment",
-    "other",
-    "validation_method",
-]
+COLUMNS = list(_PRIMARY_METHODS.NATIVE_COLUMNS)
 
 
 def _parse_mapping_date(value: object) -> date | None:
@@ -1355,10 +1346,13 @@ def _write_sssom(
     mim_prefix: str | None = None,
     empty_version: str | None = None,
     cas_dispositions=None,
+    reviewed_primary_methods=None,
 ) -> None:
     version = empty_version if not rows and empty_version else _mapping_set_version(rows)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     header = HEADER_YAML.format(version=version)
+    if reviewed_primary_methods is not None:
+        header += reviewed_primary_methods.marker(COLUMNS)
     if mim_prefix is not None:
         header = header.replace("https://github.com/CultureBotAI/MediaIngredientMech/blob/main/data/ingredients/mapped/", mim_prefix)
     if cas_dispositions is not None:
@@ -1519,10 +1513,19 @@ def main():
             MIM_ROOT, args.cas_dispositions, cas_bytes, args.cas_dispositions_sha256
         )
     producers = _producer_paths()
+    primary_inputs, primary_selection, args.reviewed_primary_methods = set(), None, None
+    if stable:
+        controls = _PRIMARY_METHODS.control_paths(MIM_ROOT)
+        primary_selection = _PRIMARY_METHODS.discover(MIM_ROOT, capture_beforeimages(controls))
+        primary_inputs = controls | primary_selection.paths
     inputs = cas_inputs | retirement_inputs | set(yamls) | set(producers) | set(stamp_sources) | identity_inputs | source_inputs | {
         RESIDUAL_JSON, KGM_UNIFIED_TSV, MIM_PUBLISHED_SSSOM, additional_source,
     }
-    snapshot = capture_beforeimages(inputs)
+    snapshot = capture_beforeimages(inputs | primary_inputs)
+    if primary_selection is not None:
+        parser = (_load_producer("claw_record_review").parse_review_bundle
+                  if primary_selection.module is not None else None)
+        args.reviewed_primary_methods = primary_selection.load(snapshot, parse_review_bundle=parser)
     if args.registry_retirement_proposal:
         args.registry_retirement = _STABLE_PRODUCER.registry_retirement_evidence(
             MIM_ROOT, args.registry_retirement_proposal, retirement_bytes,
@@ -1545,7 +1548,7 @@ def main():
     protected = {checked_path(p) for p in (set(yamls) | set(producers) | identity_inputs | source_inputs | retirement_inputs | cas_inputs | {
         RESIDUAL_JSON, KGM_UNIFIED_TSV, MIM_PUBLISHED_SSSOM, additional_source,
     })}
-    if args.output in protected:
+    if args.output in protected | primary_inputs:
         raise ValueError("Candidate output overlaps a protected source input")
     if working_copy_input and snapshot[args.output] != before[args.output]:
         raise ValueError("Working-copy stamp beforeimage changed during capture")
@@ -1682,6 +1685,8 @@ def _build_candidate(args, paths, before, stamp_sources, snapshot, frozen_paths,
             stable_subject=args.stable_subjects.get(p),
             registry_objects=compatibility_objects,
             additional_contract=args.additional_contract)
+        if args.reviewed_primary_methods is not None:
+            args.reviewed_primary_methods.apply_owner(args.stable_subjects[p], p, record_rows)
         if not record_rows:
             if any(obj.startswith("cas:") for obj in compatibility_objects):
                 raise ValueError(f"Canonical CAS identity has no eligible current mapping: {p}")
@@ -1782,8 +1787,11 @@ def _build_candidate(args, paths, before, stamp_sources, snapshot, frozen_paths,
         mim_prefix=args.mim_prefix,
         empty_version=empty_version,
         cas_dispositions=cas_proof,
+        reviewed_primary_methods=args.reviewed_primary_methods,
     )
     proposed = staged.read_bytes()
+    if args.reviewed_primary_methods is not None:
+        args.reviewed_primary_methods.verify_tsv(proposed, COLUMNS)
     if not args.no_validate:
         if not final and args.identity_mode == "stable":
             _STABLE_PRODUCER.validate_empty_candidate(staged, COLUMNS, args.mim_prefix)
@@ -1815,6 +1823,8 @@ def _build_candidate(args, paths, before, stamp_sources, snapshot, frozen_paths,
             "registry_compatibility_objects": args.registry_objects,
             "registry_retirement_proposal": args.registry_retirement,
             "cas_dispositions": cas_proof,
+            **({"reviewed_primary_methods": args.reviewed_primary_methods.proof()}
+               if args.reviewed_primary_methods is not None else {}),
             "validation_replay": ("legacy triple/strength policy" if args.identity_mode == "legacy"
                                   else "disabled: fresh science requires fresh review; prior artifacts remain inputs"),
             "external_sssom_validation": "skipped_explicitly" if args.no_validate else "passed",
