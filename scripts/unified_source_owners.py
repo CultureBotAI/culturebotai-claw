@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 import yaml
@@ -31,7 +32,13 @@ def load_decisions(root, index):
         return {}
     if index.unreadable_records:
         raise ValueError("Cannot check permanent ownership with unreadable native records")
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate source decision key")
+        return result
+
+    raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
     if not isinstance(raw, dict) or set(raw) != {"version", "decisions"} or raw["version"] != 1:
         raise ValueError(f"{path}: invalid source-owner document")
     if not isinstance(raw["decisions"], list) or not raw["decisions"]:
@@ -71,6 +78,12 @@ def load_decisions(root, index):
         # The digested owner file must be the same record the native index found.
         if yaml.safe_load(owner_bytes) != owners[0]:
             raise ValueError(f"{name}: reviewed file does not contain the indexed owner")
+        label_key = unicodedata.normalize("NFC", name).strip().casefold()
+        if row["decision"] == "PERMANENT_OWNER" and (
+            owners[0].get("mapping_status") != "MAPPED"
+            or index.literal_claimants.get(label_key) != {row["permanent_owner"]}
+        ):
+            raise ValueError(f"{name}: positive source label lacks one active catalog owner")
         result[name] = row
     return result
 

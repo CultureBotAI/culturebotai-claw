@@ -217,6 +217,7 @@ class MIMNameIndex(dict):
         super().__init__()
         self.source_records: list[tuple[dict, dict]] = []
         self.unreadable_records: list[Path] = []
+        self.literal_claimants: dict[str, set[str]] = {}
 
 
 def load_mim_index(mim_root: Path) -> tuple[dict, dict, dict]:
@@ -266,6 +267,14 @@ def load_mim_index(mim_root: Path) -> tuple[dict, dict, dict]:
             if identifier and target:
                 redirects.setdefault(identifier, set()).add(target)
             continue
+
+        # Retain nonidentity source claimants as well. A RAW_TEXT synonym on
+        # an unresolved record can compete with a preferred mapped name (#1384).
+        claimed = [preferred] + [_synonym_text(value) for value in data.get('synonyms') or []
+                                 if _is_publishable_mim_synonym(value)]
+        for literal in claimed:
+            name_index.literal_claimants.setdefault(_label_key(literal), set()).add(
+                data.get('mim_id') or str(yaml_file))
 
         nonidentity = (
             data.get('mapping_status') in NON_IDENTITY_MIM_STATUSES

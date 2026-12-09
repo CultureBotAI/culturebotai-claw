@@ -82,3 +82,35 @@ def test_stale_or_ambiguous_scope_refuses_generation(tmp_path, change):
         owner.with_name("competing.yaml").write_bytes(owner.read_bytes())
     with pytest.raises(ValueError):
         build(tmp_path, decision)
+
+
+def test_unresolved_raw_claimant_permits_only_abstention(tmp_path):
+    decision, _ = inputs(tmp_path)
+    other = tmp_path / "data/ingredients/unmapped/other.yaml"
+    other.parent.mkdir(parents=True)
+    other.write_text(yaml.safe_dump({
+        "mim_id": "MIM:0009999", "identifier": "UNMAPPED_123", "mapping_status": "UNMAPPED",
+        "preferred_term": "Other spelling",
+        "synonyms": [{"synonym_text": decision["source_label"], "synonym_type": "RAW_TEXT"}],
+    }))
+    with pytest.raises(ValueError, match="one active catalog owner"):
+        build(tmp_path, decision)
+    decision["decision"] = "ABSTAIN"
+    rows, _ = build(tmp_path, decision)
+    assert rows[0]["mim_id"] == ""
+
+
+def test_unowned_literal_cannot_borrow_a_genuine_catalog_owner(tmp_path):
+    decision, _ = inputs(tmp_path)
+    decision["source_label"] = "Unreviewed spelling"
+    with pytest.raises(ValueError, match="one active catalog owner"):
+        build(tmp_path, decision)
+
+
+def test_conflicting_duplicate_key_is_refused_before_any_resolution(tmp_path):
+    decision, _ = inputs(tmp_path)
+    raw = json.dumps({"version": 1, "decisions": [decision]})
+    (tmp_path / scope.PATH).write_text(raw.replace('"decision": "PERMANENT_OWNER"',
+        '"decision": "ABSTAIN", "decision": "PERMANENT_OWNER"'))
+    with pytest.raises(ValueError, match="duplicate source decision"):
+        scope.load_decisions(tmp_path, builder.load_mim_index(tmp_path)[0])
