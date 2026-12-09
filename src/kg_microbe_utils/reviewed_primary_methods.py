@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,9 +30,36 @@ def _digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def _verify_git_controls(root, controls):
+    """Authenticate executable bytes and optional membership before compilation."""
+    def git(*args):
+        run = subprocess.run(["git", "--no-replace-objects", "-C", str(root), *args],
+                             capture_output=True)
+        if run.returncode:
+            raise ValueError("Cannot verify reviewed primary inputs against the selected MIM commit")
+        return run.stdout
+
+    if Path(git("rev-parse", "--show-toplevel").decode().strip()) != root:
+        raise ValueError("Reviewed primary source must be a physical MIM Git root")
+    head = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    tracked = {}
+    for item in git("ls-tree", "-z", head, "--", INDEX, CONTRACT).split(b"\0"):
+        if not item:
+            continue
+        identity, name = item.split(b"\t")
+        mode, kind, oid = identity.split()
+        if mode not in {b"100644", b"100755"} or kind != b"blob":
+            raise ValueError("Reviewed primary Git controls must be ordinary tracked files")
+        tracked[root / name.decode()] = git("cat-file", "blob", oid.decode())
+    for path, raw in controls.items():
+        if tracked.get(path) != raw:
+            raise ValueError(f"Reviewed primary control differs from the selected MIM commit: {path}")
+
+
 def discover(root, snapshot):
     """Compile only the fixed maintained module and discover its finite input set."""
     controls = {path: snapshot[path] for path in control_paths(root)}
+    _verify_git_controls(root, controls)
     index = controls[root / INDEX]
     module = None
     paths = set()

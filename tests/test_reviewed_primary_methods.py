@@ -3,6 +3,9 @@
 import hashlib
 import importlib.util
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -33,6 +36,12 @@ def apply_reviewed(entry, row, path):
 """
 
 
+def commit_controls(root):
+    subprocess.run(["git", "-C", str(root), "add", "-A", "--", API.INDEX, API.CONTRACT], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
+                    "user.email=fixture@example.invalid", "commit", "-qm", "Select fixture controls"], check=True)
+
+
 def setup(stable_cli):
     _, owner = install(stable_cli)
     output, _, old_manifest = stable_cli["run"]()
@@ -51,6 +60,7 @@ def setup(stable_cli):
     assert initial["reviewed_primary_methods"] == {}
     path.write_text(json.dumps(doc))
     (root / API.CONTRACT).write_bytes(FIXTURE)
+    commit_controls(root)
     return doc, path, before_raw
 
 
@@ -88,9 +98,24 @@ def test_invalid_native_input_does_not_replace_existing_artifacts(stable_cli, ch
     else:
         (stable_cli["root"] / API.CONTRACT).unlink()
     path.write_text(json.dumps(doc))
+    commit_controls(stable_cli["root"])
     with pytest.raises(ValueError, match=match):
         stable_cli["run"]()
     assert stable_cli["output"].read_bytes() == raw
+
+
+@pytest.mark.parametrize("change", ["substitute-reader", "remove-index", "replace-index"])
+def test_fixed_controls_match_selected_git_before_execution(stable_cli, change):
+    _, index, before = setup(stable_cli)
+    if change == "substitute-reader":
+        (stable_cli["root"] / API.CONTRACT).write_text("raise AssertionError('unchecked code ran')")
+    elif change == "remove-index":
+        index.unlink()
+    else:
+        index.write_text("{}")
+    with pytest.raises(ValueError, match="differs from the selected MIM commit"):
+        stable_cli["run"]()
+    assert stable_cli["output"].read_bytes() == before
 
 
 def test_guard_reopens_serialized_row_and_detects_late_mutation(stable_cli, monkeypatch):
@@ -120,4 +145,29 @@ def test_standalone_audit_cannot_overwrite_or_exempt_a_reviewed_row(stable_cli):
     with pytest.raises(ValueError, match="Reviewed primary row conflicts"):
         audit._write_sssom_inplace(output, fields, rows, header)
     assert output.read_bytes() == raw
+
+
+@pytest.mark.parametrize("script", ["review_sssom_synonyms.py", "merge_sssom_shard_reviews.py"])
+@pytest.mark.parametrize("alias", ["same", "symlink", "hardlink", "reports"])
+def test_audits_refuse_output_aliases_before_writing(tmp_path, monkeypatch, script, alias):
+    spec = importlib.util.spec_from_file_location("audit_cli", Path(builder.__file__).with_name(script))
+    audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit)
+    source = tmp_path / "candidate.tsv"
+    source.write_bytes(b"original")
+    report = tmp_path / "report.tsv"
+    markdown = tmp_path / "report.md"
+    if alias == "same":
+        report = source
+    elif alias == "symlink":
+        markdown.symlink_to(source)
+    elif alias == "hardlink":
+        os.link(source, report)
+    else:
+        markdown = report
+    monkeypatch.setattr(sys, "argv", [script, "--input", str(source), "--tsv-out", str(report),
+                                      "--md-out", str(markdown)])
+    with pytest.raises(ValueError, match="distinct"):
+        audit.main()
+    assert source.read_bytes() == b"original"
 

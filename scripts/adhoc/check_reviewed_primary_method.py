@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 CLAW = Path(__file__).resolve().parents[2]
 
@@ -43,11 +44,14 @@ def main():
     if sha(historical) != next(item["sha256"] for item in generation["artifacts"] if item["role"] == "sssom"):
         raise ValueError("Historical generated artifact differs")
     subject_id = record["mim_id"]
-    rows = native._row_from_yaml(owner, {}, native.load_kgm_source_index(args.kgm),
-                                 native.load_kgm_labels(args.kgm), generation["canonical_label_resolution"],
-                                 record=record, owners=native.build_owner_index({subject_id: record}),
-                                 stable_subject=subject_id,
-                                 registry_objects=generation["registry_compatibility_objects"].get(subject_id, ()))
+    with TemporaryDirectory(prefix="claw-primary-kg-") as directory:
+        frozen_kg = Path(directory) / "kg-source.tsv.gz"
+        frozen_kg.write_bytes(kg_raw)
+        rows = native._row_from_yaml(owner, {}, native.load_kgm_source_index(frozen_kg),
+                                     native.load_kgm_labels(frozen_kg), generation["canonical_label_resolution"],
+                                     record=record, owners=native.build_owner_index({subject_id: record}),
+                                     stable_subject=subject_id,
+                                     registry_objects=generation["registry_compatibility_objects"].get(subject_id, ()))
     before = dict(rows[0])
     if api._row_bytes(before, native.COLUMNS) not in historical.split(b"\n"):
         raise ValueError("Native primary projection differs from the archived physical row")

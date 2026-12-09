@@ -11,7 +11,9 @@ In stable mode, a MIM checkout may provide
 `src/mediaingredientmech/primary_mapping_methods.py` reader. The generator
 captures both paths, including absence, along with each declared owner,
 proposal, paired scientific review and review schema. The Claw review parser
-and its dependency lock are recorded in the generation manifest. An empty
+and its dependency lock are recorded in the generation manifest. Claw checks
+both control paths against the selected MIM commit before executing the
+reader. A local deletion of a versioned index therefore stops generation. An empty
 index selects zero assertions.
 
 For each enrolled owner, Claw first generates all ordinary primary, registry

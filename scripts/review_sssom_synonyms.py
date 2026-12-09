@@ -55,9 +55,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from contextlib import contextmanager
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -309,6 +311,30 @@ def _write_sssom_inplace(
         tmp.unlink(missing_ok=True)
 
 
+def check_report_destinations(inputs, outputs):
+    """Reject path, filesystem and portable-name aliases before writing a report."""
+    paths = [*inputs, *outputs]
+    keys = [unicodedata.normalize("NFC", str(path.resolve())).casefold() for path in paths]
+    for index in range(len(inputs), len(paths)):
+        for previous in range(index):
+            if (keys[index] == keys[previous] or (paths[index].exists()
+                    and paths[previous].exists() and paths[index].samefile(paths[previous]))):
+                raise ValueError("Review reports must be distinct from one another and from source inputs")
+
+
+@contextmanager
+def report_text(path):
+    """Replace a report name atomically without truncating an aliased source inode."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".sssom-review-", dir=path.parent) as stage:
+        temp = Path(stage) / "report"
+        with temp.open("x") as handle:
+            if path.exists():
+                os.fchmod(handle.fileno(), path.stat().st_mode & 0o777)
+            yield handle
+        temp.replace(path)
+
+
 def _validation_method_for(row: dict, oak_known: bool, ols_has: bool, verdict: str, review_date: str) -> str:
     """Stamp per-row which authorities were consulted + the verdict.
     Read by downstream consumers (and on the next review pass, this
@@ -413,6 +439,7 @@ def main():
         help="skip the `sssom validate` preflight (default: on)",
     )
     args = ap.parse_args()
+    check_report_destinations([args.input], [args.tsv_out, args.md_out])
 
     if not args.skip_validate:
         print(f"Preflight: sssom validate {args.input.name} ...", file=sys.stderr)
@@ -489,8 +516,8 @@ def main():
             }
         )
 
-    args.tsv_out.parent.mkdir(parents=True, exist_ok=True)
-    with args.tsv_out.open("w") as f:
+    check_report_destinations([args.input], [args.tsv_out, args.md_out])
+    with report_text(args.tsv_out) as f:
         w = csv.DictWriter(f, fieldnames=list(verdicts[0].keys()), delimiter="\t")
         w.writeheader()
         w.writerows(verdicts)
@@ -517,7 +544,8 @@ def main():
         if len(sub) > 30:
             md.append(f"\n_... and {len(sub) - 30} more in the TSV_\n")
         md.append("\n")
-    args.md_out.write_text("".join(md))
+    with report_text(args.md_out) as f:
+        f.write("".join(md))
     # Preserve every audit verdict even if a proposed stamp conflicts with a
     # source-reviewed whole-row assertion and the candidate must stay intact.
     if not args.limit:
