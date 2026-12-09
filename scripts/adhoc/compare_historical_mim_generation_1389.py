@@ -126,7 +126,7 @@ def dictionary_delta(before, after):
             else "changed",
         }
         for key in sorted(before.keys() | after.keys())
-        if key not in before or key not in after or before[key] != after[key]
+        if key not in before or key not in after or encoded(before[key]) != encoded(after[key])
     }
 
 
@@ -195,7 +195,7 @@ def physical_relocation(columns, original_rows, replay_rows, delta, original, re
 def cas_accounting(doc, rows):
     authority = doc["cas_dispositions"]
     require(
-        authority["sha256"] == CAS_REQUEST and not authority["scientific_approval_added"],
+        authority["sha256"] == CAS_REQUEST and authority["scientific_approval_added"] is False,
         "Different historical CAS request or scientific scope",
     )
     selected = indexed(authority["content"]["entries"], lambda row: row["entry_id"])
@@ -228,6 +228,7 @@ def cas_accounting(doc, rows):
                 and item["mandatory_disposition"] == "WITHHOLD"
                 and item["historical_row"] == entry["row"]
                 and item["invalid_tokens"] == tokens
+                and type(pos) is int
                 and 0 < pos <= len(rows)
                 and rows[pos - 1] == item["candidate_row"]
                 and rows[pos - 1]["subject_id"] == owner
@@ -300,16 +301,18 @@ def cas_comparison(original, replay, old_outcomes, new_outcomes):
     fields = sorted(
         key
         for key in original.keys() | replay.keys()
-        if key not in original or key not in replay or original[key] != replay[key]
+        if key not in original
+        or key not in replay
+        or encoded(original[key]) != encoded(replay[key])
     )
     return {
         "original": old_outcomes,
         "replay": new_outcomes,
-        "identical": not fields and old_outcomes == new_outcomes,
+        "identical": not fields and encoded(old_outcomes) == encoded(new_outcomes),
         "native_proof_differences": fields,
         "historical_request_sha256": CAS_REQUEST,
-        "historical_request_matches": original["request"] == replay["request"],
-        "complete_reviewed_claims_match": original["content"] == replay["content"],
+        "historical_request_matches": "request" not in fields,
+        "complete_reviewed_claims_match": "content" not in fields,
         "entry_differences": entry_changes,
     }
 
@@ -349,7 +352,11 @@ def compare(old, new):
     old_fields, new_fields = manifest_fields(od, oi), manifest_fields(nd, ni)
     changed_fields = {}
     for field in sorted(old_fields.keys() | new_fields.keys()):
-        if field in old_fields and field in new_fields and old_fields[field] == new_fields[field]:
+        if (
+            field in old_fields
+            and field in new_fields
+            and encoded(old_fields[field]) == encoded(new_fields[field])
+        ):
             continue
         changed_fields[field] = {
             name: digest(encoded(value[field])) if field in value else None

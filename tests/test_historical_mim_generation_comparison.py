@@ -144,3 +144,25 @@ def test_cas_identical_requires_original_scientific_authority(case, field):
         "content"
     ]
     assert set(result["entry_differences"][case]) == {field}
+
+
+def test_native_boolean_and_nested_request_types_do_not_equal_zero():
+    proof = {"sha256": replay.CAS_REQUEST, "scientific_approval_added": 0}
+    with pytest.raises(ValueError, match="Different historical CAS request or scientific scope"):
+        replay.cas_accounting({"cas_dispositions": proof}, [])
+    before = {
+        "request": {"accepted": False},
+        "content": {"entries": [{"entry_id": "held", "hold": {"accepted": False}}]},
+    }
+    after = {
+        "request": {"accepted": 0},
+        "content": {"entries": [{"entry_id": "held", "hold": {"accepted": 0}}]},
+    }
+    result = replay.cas_comparison(before, after, [], [])
+    assert (
+        not result["identical"]
+        and not result["historical_request_matches"]
+        and not result["complete_reviewed_claims_match"]
+    )
+    assert result["native_proof_differences"] == ["content", "request"]
+    assert result["entry_differences"]["held"]["hold"]["change"] == "changed"
