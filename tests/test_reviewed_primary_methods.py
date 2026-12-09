@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_mim_additional_mappings import install
@@ -72,11 +73,117 @@ def test_stable_cli_corrects_one_primary_and_preserves_independent_assertion(sta
     assert [r for r in old if r["object_id"] != "CHEBI:1"] == [r for r in new if r["object_id"] != "CHEBI:1"]
     assert doc["reviewed"] in new
     manifest = json.loads(meta.read_bytes())
-    assert manifest["reviewed_primary_methods"][doc["subject"]]["reviewed_row"] == doc["reviewed"]
+    assert manifest["reviewed_primary_methods"][doc["subject"]] == {
+        "owner_path": doc["owner"], "generated_sha256": doc["sha256"], "reviewed_row": doc["reviewed"]}
     protected = {item["path"]: item["sha256"] for item in manifest["source_inputs"]}
     assert protected[str(index)] == hashlib.sha256(index.read_bytes()).hexdigest()
     assert str(builder.REPO_ROOT / "src/kg_microbe_governance/artifacts/scripts/record_review.py") in manifest["producer_import_snapshot"]
     assert str(builder.REPO_ROOT / "uv.lock") in manifest["producer_import_snapshot"]
+
+
+SCOPED_FIXTURE = FIXTURE + b"""
+legacy_load = load_reviewed
+
+def load_reviewed(raw, captured, *, parse_review_bundle):
+    entries = legacy_load(raw, captured, parse_review_bundle=parse_review_bundle)
+    for entry in entries.values():
+        entry.correction_scope = json.loads(raw)["returned_scope"]
+    return entries
+"""
+
+
+def scoped_controls(doc, index, scope):
+    doc["schema_version"] = 2
+    doc["entries"] = [{"subject_id": doc["subject"], "correction_scope": scope,
+                       "generated_row_sha256": doc["sha256"], "owner": {"path": doc["owner"]}}]
+    doc["returned_scope"] = scope
+    if scope == API.COMMENT_SCOPE:
+        assert doc["before"]["comment"] == ""
+        doc["reviewed"] = {**doc["before"], "comment": "Only the stated chemical form was reviewed."}
+    (index.parents[1] / API.CONTRACT).write_bytes(SCOPED_FIXTURE)
+
+
+@pytest.mark.parametrize("scope", [API.COMMENT_SCOPE, API.METHOD_SCOPE])
+def test_v2_cli_persists_scoped_row_and_proof(stable_cli, scope):
+    doc, index, prior = setup(stable_cli)
+    scoped_controls(doc, index, scope)
+    index.write_text(json.dumps(doc))
+    commit_controls(stable_cli["root"])
+    output, _, manifest = stable_cli["run"]()
+    rows = read_rows(output.read_bytes())
+    assert rows == [doc["reviewed"], read_rows(prior)[1]]
+    proof = json.loads(manifest.read_bytes())["reviewed_primary_methods"][doc["subject"]]
+    assert proof == {"owner_path": doc["owner"], "generated_sha256": doc["sha256"],
+                     "correction_scope": scope, "reviewed_row": rows[0]}
+    marker = next(line for line in output.read_bytes().splitlines() if line.startswith(API.MARKER.encode()))
+    API.verify_marked_rows(output.read_bytes(), marker)
+
+
+@pytest.mark.parametrize("change,expected", [
+    ("wrong-owner", "scope roster"), ("wrong-path", "scope, owner or preimage"),
+    ("wrong-preimage", "scope, owner or preimage"), ("duplicate", "scope roster"),
+    ("empty-roster", "roster differs"), ("downgrade", "only mapping methods"),
+    ("wrong-scope", "scope, owner or preimage"), ("stamp", "newly supplied comment"),
+    ("method", "newly supplied comment"), ("no-change", "newly supplied comment"),
+    ("blank", "newly supplied comment"),
+])
+def test_v2_scope_failure_preserves_original_cli_products(stable_cli, change, expected):
+    doc, index, before = setup(stable_cli)
+    scoped_controls(doc, index, API.COMMENT_SCOPE)
+    item = doc["entries"][0]
+    if change == "wrong-owner":
+        item["subject_id"] = "MIM:0009876"
+    elif change == "wrong-path":
+        item["owner"]["path"] += ".different"
+    elif change == "wrong-preimage":
+        item["generated_row_sha256"] = "1" * 64
+    elif change == "duplicate":
+        doc["entries"].append(item)
+    elif change == "empty-roster":
+        doc["entries"].clear()
+    elif change == "downgrade":
+        doc["schema_version"] = 1
+    elif change == "wrong-scope":
+        item["correction_scope"] = API.METHOD_SCOPE
+    elif change == "stamp":
+        doc["reviewed"]["validation_method"] = "later stamp"
+    elif change == "method":
+        doc["reviewed"]["mapping_justification"] = "semapv:Other"
+    else:
+        doc["reviewed"]["comment"] = "" if change == "no-change" else "   "
+    index.write_text(json.dumps(doc))
+    commit_controls(stable_cli["root"])
+    with pytest.raises(ValueError, match=expected):
+        stable_cli["run"]()
+    assert stable_cli["output"].read_bytes() == before
+
+
+def test_comment_scope_cannot_overwrite_existing_chemical_caveat(tmp_path):
+    subject = "MIM:0000001"
+    original = dict.fromkeys(API.NATIVE_COLUMNS, "")
+    original.update(subject_id=subject, comment="Previously recorded chemical limit.")
+    proposed = {**original, "comment": "A different limit."}
+    digest = hashlib.sha256(json.dumps(original, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    module = SimpleNamespace(apply_reviewed=lambda entry, row, path: dict(entry.reviewed_row))
+    entry = SimpleNamespace(owner_path="owner.yaml", generated_sha256=digest, reviewed_row=proposed)
+    enrollment = API.Enrollment(SimpleNamespace(root=tmp_path, module=module), {subject: entry},
+                                {subject: API.COMMENT_SCOPE}, {})
+    with pytest.raises(ValueError, match="newly supplied comment"):
+        enrollment.apply_owner(subject, tmp_path / "owner.yaml", [original])
+
+
+def test_mixed_index_routes_scopes_by_subject_in_either_order():
+    entries = {}
+    items = []
+    for subject, scope, digest in (("MIM:0000001", API.COMMENT_SCOPE, "a" * 64),
+                                   ("MIM:0000002", API.METHOD_SCOPE, "b" * 64)):
+        path = subject.replace(":", "_") + ".yaml"
+        entries[subject] = SimpleNamespace(correction_scope=scope, owner_path=path, generated_sha256=digest)
+        items.append({"subject_id": subject, "correction_scope": scope, "owner": {"path": path},
+                      "generated_row_sha256": digest})
+    index = json.dumps({"schema_version": 2, "entries": list(reversed(items))}).encode()
+    assert API._index_scopes(index, entries) == {"MIM:0000001": API.COMMENT_SCOPE,
+                                                 "MIM:0000002": API.METHOD_SCOPE}
 
 
 @pytest.mark.parametrize("change,match", [
