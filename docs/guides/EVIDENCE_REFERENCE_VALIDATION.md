@@ -145,6 +145,39 @@ failures. This distinction implements the concern tracked in
 [#333](https://github.com/CultureBotAI/culturebotai-claw/issues/333) and
 [#352](https://github.com/CultureBotAI/culturebotai-claw/issues/352) as context.
 
+### Replaying the comparison through linkml-reference-validator
+
+`python -m kg_microbe_evidence.replay --mech <mech> --root <checkout> --output-dir <dir>`
+measures how linkml-reference-validator 0.10.0 would judge the comparisons this
+gate makes. It changes no verdict, cache or record. The gate still selects
+every evidence item and decides its verdict through `validate_corpus`. For
+each item the gate compared -- verdict `OK` or `SNIPPET_NOT_IN_SOURCE` -- the
+raw quote and the raw abstract body go to
+`SupportingTextValidator.find_text_in_reference`, the validator's public
+method for matching a quote against text already in hand, with the validator's
+default configuration. Its `validate()` is not used, because that method looks
+the reference up through the validator's fetcher.
+
+The validator runs in its own environment
+(`uv run --isolated --no-project --with linkml-reference-validator==0.10.0`),
+so claw's own dependency pin is neither used nor changed, and the worker
+refuses any other installed version. Pairs travel over the worker's stdin and
+stdout: no cache is converted to the validator's format and no quote or
+abstract text is written to disk. Socket connections and name lookups are
+refused inside the worker. Before anything is sent, every recovered pair is
+checked against the gate's row: the quote and the cache must hash as the gate
+recorded, and claw's comparison of the pair must give the gate's verdict.
+
+The command writes `evidence_replay_<mech>.tsv`, one row per evidence item
+with the gate verdict, the hashes, the replay result (`match`, `no_match` or
+`not_compared`) and a reason code, plus a JSON summary and a Markdown table.
+The first table splits the gate's `OK` items by validator match and no match;
+the second does the same for failing quote-bearing items, of which only
+`SNIPPET_NOT_IN_SOURCE` has source text to compare, so the other failing
+verdicts are counted as not compared. A disagreement is a finding to report,
+never something to tune away with extra normalization or special cases. The
+command exits 0 whatever the counts are and 2 when it cannot vouch for them.
+
 ## The MIM canary
 
 The 2026-10-31 committed-main audit selected MIM because its existing strict
