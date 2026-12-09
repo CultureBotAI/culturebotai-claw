@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import ModuleType
 
@@ -17,6 +18,7 @@ MARKER = "# # claw-reviewed-primary-method-rows-v1 "
 ALLOWED = {"mapping_justification", "confidence"}
 METHOD_SCOPE = "mapping_method"
 COMMENT_SCOPE = "chemical_scope_comment"
+COMMENT_WITHOUT_CONFIDENCE = "chemical_scope_comment_without_confidence"
 NATIVE_COLUMNS = (
     "subject_id", "subject_label", "predicate_id", "object_id", "object_label",
     "object_source", "mapping_justification", "source", "mapping_date", "confidence",
@@ -32,24 +34,45 @@ def _digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def _index_scopes(index, entries):
-    """Read v2 authority independently from the same Git-verified input as MIM."""
+def _unique(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"Duplicate reviewed primary JSON key: {key}")
+        obj[key] = value
+    return obj
+
+
+def _row_digest(row):
+    return _digest(json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode())
+
+
+def verify_combined_proposal(raw, expected_sha, generated_sha, row):
+    """Authenticate the signed two-field scope, generated preimage and complete proposal."""
+    if (not isinstance(row, dict) or set(row) != set(NATIVE_COLUMNS)
+            or not all(isinstance(value, str) for value in row.values())):
+        raise ValueError("Signed comment and confidence proposal requires a complete native row")
+    subject = row["subject_id"]
+    if not isinstance(raw, bytes) or _digest(raw) != expected_sha:
+        raise ValueError(f"Changed signed comment and confidence proposal for {subject}")
+    proposal = json.loads(raw, object_pairs_hook=_unique)
+    if (not isinstance(proposal, dict) or proposal.get("subject_id") != subject
+            or proposal.get("correction_scope", COMMENT_WITHOUT_CONFIDENCE) != COMMENT_WITHOUT_CONFIDENCE
+            or proposal.get("prospective_edit_fields_from_generation") != ["comment", "confidence"]
+            or proposal.get("historical_replacement_sha256") != generated_sha
+            or proposal.get("proposed_row") != row or proposal.get("proposed_row_sha256") != _row_digest(row)):
+        raise ValueError(f"Signed field list or complete comment and confidence row differs for {subject}")
+
+
+def _index_scopes(index, entries, captured=None):
+    """Read the named scopes independently from the same Git-verified index as MIM."""
     if index is None:
         return {}
-
-    def unique(pairs):
-        obj = {}
-        for key, value in pairs:
-            if key in obj:
-                raise ValueError(f"Duplicate reviewed primary index key: {key}")
-            obj[key] = value
-        return obj
-
-    document = json.loads(index, object_pairs_hook=unique)
+    document = json.loads(index, object_pairs_hook=_unique)
     if not isinstance(document, dict):
         raise ValueError("Invalid reviewed primary index")
     version = document.get("schema_version", 1)
-    if type(version) is not int or version not in (1, 2):
+    if type(version) is not int or version not in (1, 2, 3):
         raise ValueError("Unknown reviewed primary index version")
     if version == 1:
         if any(getattr(entry, "correction_scope", METHOD_SCOPE) != METHOD_SCOPE
@@ -58,6 +81,9 @@ def _index_scopes(index, entries):
         return {}
 
     scopes = {}
+    allowed_scopes = {METHOD_SCOPE, COMMENT_SCOPE}
+    if version == 3:
+        allowed_scopes.add(COMMENT_WITHOUT_CONFIDENCE)
     if not isinstance(document.get("entries"), list):
         raise ValueError("Missing reviewed primary scope roster")
     for item in document["entries"]:
@@ -67,17 +93,45 @@ def _index_scopes(index, entries):
         scope = item.get("correction_scope")
         owner = item.get("owner")
         if (not isinstance(subject, str) or subject not in entries or subject in scopes
-                or scope not in (METHOD_SCOPE, COMMENT_SCOPE) or not isinstance(owner, dict)):
+                or not isinstance(scope, str) or scope not in allowed_scopes or not isinstance(owner, dict)):
             raise ValueError("Invalid reviewed primary scope roster")
         entry = entries[subject]
         if (getattr(entry, "correction_scope", None) != scope
                 or entry.owner_path != owner.get("path")
                 or entry.generated_sha256 != item.get("generated_row_sha256")):
             raise ValueError(f"Captured reviewed primary scope, owner or preimage differs for {subject}")
+        if scope == COMMENT_WITHOUT_CONFIDENCE:
+            ref = item.get("proposal")
+            if not isinstance(ref, dict) or not isinstance(ref.get("path"), str):
+                raise ValueError(f"Missing signed comment and confidence proposal for {subject}")
+            verify_combined_proposal((captured or {}).get(ref["path"]), ref.get("sha256"),
+                                     entry.generated_sha256, entry.reviewed_row)
         scopes[subject] = scope
     if set(scopes) != set(entries):
-        raise ValueError("Native reviewed primary roster differs from the captured v2 index")
+        raise ValueError("Native reviewed primary roster differs from the captured index")
     return scopes
+
+
+def verify_field_change(scope, original, reviewed):
+    """Check the exact permitted field changes against an authenticated generated row."""
+    if scope == COMMENT_WITHOUT_CONFIDENCE and set(original) != set(reviewed):
+        raise ValueError("A scoped comment and confidence correction requires identical row fields")
+    subject = original["subject_id"]
+    changed = {key for key in original if reviewed[key] != original[key]}
+    if scope == COMMENT_WITHOUT_CONFIDENCE:
+        try:
+            score = Decimal(original["confidence"])
+        except InvalidOperation:
+            score = Decimal("NaN")
+        if (changed != {"comment", "confidence"} or original["comment"] != ""
+                or not reviewed["comment"].strip() or any(c in reviewed["comment"] for c in "\t\r\n")
+                or reviewed["confidence"] != "" or not score.is_finite() or not 0 <= score <= 1):
+            raise ValueError(f"Reviewed primary requires a new comment and removal of a numeric confidence for {subject}")
+    elif scope == COMMENT_SCOPE:
+        if changed != {"comment"} or original["comment"] != "" or not reviewed["comment"].strip():
+            raise ValueError(f"Reviewed primary scope requires only a newly supplied comment for {subject}")
+    elif scope != METHOD_SCOPE or changed - ALLOWED:
+        raise ValueError(f"Reviewed primary correction exceeds its approved two fields for {subject}")
 
 
 def _verify_git_controls(root, controls):
@@ -168,7 +222,7 @@ class Selection:
             for subject in entries
         ):
             raise ValueError("Invalid native reviewed primary owner roster")
-        scopes = _index_scopes(self.controls[self.root / INDEX], entries)
+        scopes = _index_scopes(self.controls[self.root / INDEX], entries, captured)
         return Enrollment(self, entries, scopes, {})
 
 
@@ -191,20 +245,14 @@ class Enrollment:
         original = record_rows[0]
         if original["subject_id"] != subject:
             raise ValueError(f"Generated primary subject differs for {subject}")
-        encoded = json.dumps(original, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-        if _digest(encoded) != entry.generated_sha256:
+        if _row_digest(original) != entry.generated_sha256:
             raise ValueError(f"Reviewed primary preimage differs for {subject}")
         reviewed = self.selection.module.apply_reviewed(entry, dict(original), relative)
         if (not isinstance(reviewed, dict) or set(reviewed) != set(original)
                 or reviewed != entry.reviewed_row
                 or not all(isinstance(value, str) for value in reviewed.values())):
             raise ValueError(f"Reviewed primary output differs from its complete approved row for {subject}")
-        changed = {key for key in original if reviewed[key] != original[key]}
-        if self.scopes.get(subject) == COMMENT_SCOPE:
-            if changed != {"comment"} or original["comment"] != "" or not reviewed["comment"].strip():
-                raise ValueError(f"Reviewed primary scope requires only a newly supplied comment for {subject}")
-        elif changed - ALLOWED:
-            raise ValueError(f"Reviewed primary correction exceeds its approved two fields for {subject}")
+        verify_field_change(self.scopes.get(subject, METHOD_SCOPE), original, reviewed)
         self.applied[subject] = dict(reviewed)
         record_rows[0] = dict(reviewed)
 
