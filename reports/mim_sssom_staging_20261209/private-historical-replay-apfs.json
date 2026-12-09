@@ -1,0 +1,35 @@
+{
+  "scope": "Private reconstructed M1 historical diagnostic inputs, 2026-12-09",
+  "original_generation_manifest_sha256": "98039a72d330009ce2de60b2562720d0f4d70b06c28dcf99426e15f4c5f05963",
+  "logical_original_mim_inputs": 29109,
+  "logical_original_mim_input_bytes": 4326789488,
+  "eligible_evidence_files_before_canary": 1269,
+  "eligible_allocated_bytes_before_canary": 3977609216,
+  "canary": {
+    "sha256": "28d2f06eb6cf878812aacab2c6e21b3a36484418d12aef38968970016efafd85",
+    "logical_bytes": 524356,
+    "ordinary_allocated_bytes": 528384,
+    "native_compressed_allocated_bytes": 86016,
+    "native_decompressed_copy_allocated_bytes": 528384,
+    "mode": "0600",
+    "mtime_unix_seconds": 1795737897,
+    "installed_links": 1,
+    "roundtrip_byte_equality": true
+  },
+  "batch": {
+    "additional_files_compressed": 87,
+    "additional_allocated_bytes_saved": 1929453568,
+    "observed_volume_free_bytes_before": 220114944,
+    "observed_volume_free_bytes_after": 2153385984
+  },
+  "all_compressed_files": {
+    "count": 88,
+    "logical_bytes": 2317951308,
+    "compressed_allocated_bytes": 388218880,
+    "allocated_bytes_saved": 1929895936,
+    "files_with_other_than_one_link": 0
+  },
+  "full_original_hash_readback": "passed",
+  "maintained_repository_writes": 0,
+  "scientific_or_release_authority_added": false
+}
