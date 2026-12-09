@@ -1,0 +1,18 @@
+{
+  "archived_disposition": "WITHHOLD",
+  "candidate_row_sha256": "cb170bb7f7d8a05961315039a968188f0cc66ffb89338dc0d5e6a5beaddf81fb",
+  "candidate_tsv_sha256": "7766aa427c09a5d1d25cb5992ac3924dabb844a7b91e3e14ed9201f75837e785",
+  "changed_fields": [
+    "comment",
+    "confidence"
+  ],
+  "enrollments_added": 0,
+  "historical_generation_position": 2769,
+  "historical_rows": 3543,
+  "historical_sssom_sha256": "a8928a885c5dd9f0cd3620c28bd502bdf41ae2e826e5aa83b0767f27f25de670",
+  "mim_proposal_revision": "661541cea3a7ffe5cb9cd409be1683a20fdc0a8b",
+  "proposal_sha256": "b6069404e39d8003856e501c7fff7f52a89311475b535ab41d994d016f77bb23",
+  "scope": "one frozen primary-row field check before selector enrollment",
+  "source_row_sha256": "d744a88fcbf09463eb4bc4f7c085051cd7760e1dff5287dc6f3ce94216d6ac36",
+  "subject_id": "MIM:0002202"
+}
