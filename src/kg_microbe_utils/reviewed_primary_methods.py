@@ -57,6 +57,7 @@ def verify_combined_proposal(raw, expected_sha, generated_sha, row):
         raise ValueError(f"Changed signed comment and confidence proposal for {subject}")
     proposal = json.loads(raw, object_pairs_hook=_unique)
     if (not isinstance(proposal, dict) or proposal.get("subject_id") != subject
+            or proposal.get("correction_scope", COMMENT_WITHOUT_CONFIDENCE) != COMMENT_WITHOUT_CONFIDENCE
             or proposal.get("prospective_edit_fields_from_generation") != ["comment", "confidence"]
             or proposal.get("historical_replacement_sha256") != generated_sha
             or proposal.get("proposed_row") != row or proposal.get("proposed_row_sha256") != _row_digest(row)):

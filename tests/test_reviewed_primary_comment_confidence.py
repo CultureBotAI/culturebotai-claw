@@ -30,6 +30,10 @@ def stage(stable_cli, *, change=None):
         doc["schema_version"] = 2
     elif change == "scope":
         doc["entries"][0]["correction_scope"] = API.COMMENT_SCOPE
+    elif change == "proposal-scope":
+        proposal["correction_scope"] = "mapping_method"
+    elif change == "explicit-scope":
+        proposal["correction_scope"] = scope
     elif change == "order":
         proposal["prospective_edit_fields_from_generation"].reverse()
     elif change == "missing-field":
@@ -63,8 +67,9 @@ def required_inputs(raw):
     return doc, original
 
 
-def test_stable_cli_emits_only_two_selected_fields_and_preserves_the_sibling(stable_cli):
-    doc, original = stage(stable_cli)
+@pytest.mark.parametrize("explicit_scope", [None, "explicit-scope"])
+def test_stable_cli_emits_only_two_selected_fields_and_preserves_the_sibling(stable_cli, explicit_scope):
+    doc, original = stage(stable_cli, change=explicit_scope)
     output, _, manifest = stable_cli["run"]()
     physical = read_rows(output.read_bytes())
     assert physical == [doc["reviewed"], read_rows(original)[1]]
@@ -77,6 +82,7 @@ def test_stable_cli_emits_only_two_selected_fields_and_preserves_the_sibling(sta
 
 @pytest.mark.parametrize("change,message", [
     ("v2", "scope roster"), ("scope", "scope, owner or preimage"),
+    ("proposal-scope", "Signed field list"),
     ("order", "Signed field list"), ("missing-field", "Signed field list"),
     ("different-before", "Signed field list"), ("signed-subject", "Signed field list"),
     ("different-after", "Signed field list"),
