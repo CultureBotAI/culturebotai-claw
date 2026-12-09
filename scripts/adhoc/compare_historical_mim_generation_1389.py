@@ -281,6 +281,39 @@ def manifest_fields(doc, inventory):
     return result
 
 
+def cas_comparison(original, replay, old_outcomes, new_outcomes):
+    """A matching physical outcome also requires the complete original reviewed request and evidence."""
+    first, second = (
+        indexed(proof["content"]["entries"], lambda item: item["entry_id"])
+        for proof in (original, replay)
+    )
+    entry_changes = {}
+    for identifier in sorted(first.keys() | second.keys()):
+        changes = dictionary_delta(first.get(identifier, {}), second.get(identifier, {}))
+        if changes:
+            if "evidence" in changes:
+                difference = changes["evidence"]
+                changes["evidence"] = {
+                    key + "_sha256": digest(encoded(difference[key])) for key in ("before", "after")
+                }
+            entry_changes[identifier] = changes
+    fields = sorted(
+        key
+        for key in original.keys() | replay.keys()
+        if key not in original or key not in replay or original[key] != replay[key]
+    )
+    return {
+        "original": old_outcomes,
+        "replay": new_outcomes,
+        "identical": not fields and old_outcomes == new_outcomes,
+        "native_proof_differences": fields,
+        "historical_request_sha256": CAS_REQUEST,
+        "historical_request_matches": original["request"] == replay["request"],
+        "complete_reviewed_claims_match": original["content"] == replay["content"],
+        "entry_differences": entry_changes,
+    }
+
+
 def compare(old, new):
     od, oi, of = old
     nd, ni, nf = new
@@ -353,12 +386,12 @@ def compare(old, new):
             }
             for repo in oi.by_repo
         },
-        "cas": {
-            "original": historic_cas,
-            "replay": current_cas,
-            "identical": historic_cas == current_cas,
-            "historical_request_sha256": CAS_REQUEST,
-        },
+        "cas": cas_comparison(
+            old_fields["cas_dispositions"],
+            new_fields["cas_dispositions"],
+            historic_cas,
+            current_cas,
+        ),
         "registry_retirement_sha256": REGISTRY_REQUEST,
         "other_manifest_field_differences": changed_fields,
     }

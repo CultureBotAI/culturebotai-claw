@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -110,3 +111,36 @@ def test_authenticate_the_replayed_physical_files(tmp_path):
     (tmp_path / "suppressed_aliases.tsv").write_text("substituted")
     with pytest.raises(ValueError, match="Physical native product"):
         replay.physical(manifest, fingerprint)
+
+
+@pytest.mark.parametrize(("case", "field"), [("retired", "invalid_tokens"), ("held", "hold")])
+def test_cas_identical_requires_original_scientific_authority(case, field):
+    original = {
+        "request": {"reviews": ["primary", "skeptic"]},
+        "content": {
+            "entries": [
+                {
+                    "entry_id": "retired",
+                    "action": "RETIRE_INVALID_CAS",
+                    "invalid_tokens": [{"field": "other", "token": "CAS:111-11-1"}],
+                },
+                {
+                    "entry_id": "held",
+                    "action": "RETAIN_INVALID_CAS_WITHHOLD",
+                    "hold": {"reason": "original volume-limited evidence"},
+                },
+            ]
+        },
+    }
+    altered = deepcopy(original)
+    if case == "retired":
+        altered["content"]["entries"][0]["invalid_tokens"][0]["token"] = "CAS:222-22-2"
+    else:
+        altered["content"]["entries"][1]["hold"]["reason"] = "a different scientific reason"
+    outcomes = [{"case": "held"}, {"case": "retired"}]
+    result = replay.cas_comparison(original, altered, outcomes, outcomes)
+    assert not result["identical"] and not result["complete_reviewed_claims_match"]
+    assert result["historical_request_matches"] and result["native_proof_differences"] == [
+        "content"
+    ]
+    assert set(result["entry_differences"][case]) == {field}
