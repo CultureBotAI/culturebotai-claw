@@ -22,6 +22,27 @@ CHANGES = {
     "MIM:0002144": ["confidence", "mapping_justification"],
     "MIM:0002202": ["comment", "confidence"],
 }
+OPERATOR = "031c49c98bdf6a640530cfc24192b43ca81f79e2"
+REVIEW_SOURCE = "1d20fd4448fc61f10b62c106cd1b0337804605d2"
+MIXED_INDEX_SHA = "ddb622b8166f164a54cc4eea02c777d6ef82befd322571e05be6ff6f6ae08591"
+APPROVED_ROW_SHA = {
+    "MIM:0002144": "196848688d7a16bcf53dbfccbf45d39e55769891639f1628a2908096ad136a84",
+    "MIM:0002202": "cb170bb7f7d8a05961315039a968188f0cc66ffb89338dc0d5e6a5beaddf81fb",
+}
+
+
+def verify_approval_scope(control_claw, trial_claw, review_source, index_sha, output_digests):
+    """Select this operator and the two complete rows signed in its MIM source."""
+    if (
+        control_claw != OPERATOR
+        or trial_claw != OPERATOR
+        or review_source != REVIEW_SOURCE
+        or index_sha != MIXED_INDEX_SHA
+        or output_digests != APPROVED_ROW_SHA
+    ):
+        raise ValueError(
+            "Operator, historical review source, mixed index or approved result differs"
+        )
 
 
 def semantic(row):
@@ -158,6 +179,13 @@ def main():
         }
     if set(changes) != set(CHANGES):
         raise ValueError("Both distinct complete changes are required")
+    verify_approval_scope(
+        control["source_revisions"]["claw"],
+        selected["source_revisions"]["claw"],
+        selection["upstream_mim_revision"],
+        right[str(root / INDEX)],
+        {mid: item["corrected_row_sha256"] for mid, item in changes.items()},
+    )
     report = {
         "scope": "Private complete historical owner generation with a common diagnostic compatibility view",
         "historical_reference": {
