@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from test_mim_owned_name_export import builder, read_rows
 from test_mim_owned_name_export import cli as cli
 from test_mim_stable_identity import stable_cli as stable_cli
@@ -44,8 +43,14 @@ def test_only_path_consumers_are_staged(request, mode, kg_present, tmp_path, mon
 
     monkeypatch.setattr(builder, "_build_candidate", inspect_physical_copies)
     output, _, manifest_path = fixture["run"](
-        "--prior-stamps-from", str(canonical), "--prior-stamps-from", str(missing),
-        "--prior-stamps-from", str(prior), "--prior-stamps-from", str(empty),
+        "--prior-stamps-from",
+        str(canonical),
+        "--prior-stamps-from",
+        str(missing),
+        "--prior-stamps-from",
+        str(prior),
+        "--prior-stamps-from",
+        str(empty),
     )
     manifest = json.loads(manifest_path.read_bytes())
     sources = {Path(item["path"]): item["sha256"] for item in manifest["source_inputs"]}

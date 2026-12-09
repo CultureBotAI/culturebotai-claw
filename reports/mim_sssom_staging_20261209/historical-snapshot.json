@@ -1,0 +1,16 @@
+{
+  "footprint": {
+    "canonical_beforeimage_from_recorded_git_revision": {
+      "git_revision": "7bcc5a5b156b4117970b76ed6cb617e7b3c89a6e",
+      "live_sha256": "f7437aed0a7be888aa985581b215b5cb6c3909472bfb9c23da2a253ba2c7c1dd",
+      "recorded_git_blob_sha256": "3d9f1ac412209266034319542f225918b78b4e6a8e0658b53ee0689b4fb4dafe",
+      "source": "mappings/ingredient_mappings.sssom.tsv"
+    },
+    "captured_bytes": 4340454384,
+    "captured_paths": 29126,
+    "kg_source_sha256": "f1314a41ede9b143c595399ada5178e52306364e69b467810cf71e7cdc4be23d",
+    "present_files": 29125,
+    "stable_path_input_bytes": 13377975
+  },
+  "manifest_sha256": "98039a72d330009ce2de60b2562720d0f4d70b06c28dcf99426e15f4c5f05963"
+}
