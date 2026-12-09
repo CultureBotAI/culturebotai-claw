@@ -107,12 +107,13 @@ def main():
             "Native source, heading, control roster, suppressions or enrollment differs"
         )
     root = args.mim.resolve()
-    allowed = {str(root / name) for name in selection["selected_evidence_files"]}
+    evidence = {str(root / name): pin for name, pin in selection["selected_evidence_files"].items()}
     inputs = [{i["path"]: i["sha256"] for i in m["source_inputs"]} for m in (control, selected)]
     left, right = inputs
     diffs = {path for path in set(left) | set(right) if left.get(path) != right.get(path)}
     if (
-        diffs != allowed
+        diffs != evidence.keys()
+        or any(right.get(path) != pin for path, pin in evidence.items())
         or right[str(root / INDEX)] != selection["rehearsal_v3_index_sha256"]
         or right[str(root / READER)] != selection["native_consumer_sha256"]
         or left[str(root / CANONICAL)]
