@@ -5,11 +5,14 @@ fetches anything; the worker tests run the validator the dev extra installs.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import platform
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -377,11 +380,130 @@ def test_an_interrupted_run_stops_the_worker_and_what_it_started(tmp_path, monke
         pytest.fail("a process the worker started outlived the interrupt")
 
 
-def test_worker_timeout_must_be_positive(tmp_path, capsys):
+@pytest.mark.parametrize("seconds", ["0", "-1", "nan", "inf", "1e300", "86401"])
+def test_worker_timeout_must_be_within_bounds(tmp_path, capsys, seconds):
+    # inf or 1e300 would otherwise reach the wait for the worker and overflow there.
     code = replay.main(["--mech", "habitatmech", "--root", str(tmp_path), "--output-dir", str(tmp_path / "o"),
-                        "--worker-timeout", "0"], matcher=FakeMatcher({}))
+                        "--worker-timeout", seconds], matcher=FakeMatcher({}))
     assert code == 2
-    assert "positive number of seconds" in capsys.readouterr().err
+    assert "--worker-timeout must be more than 0 and at most 86400 seconds" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_a_terminated_run_stops_the_worker_and_what_it_started(tmp_path, number):
+    pids, errors = tmp_path / "pids", tmp_path / "caller.err"
+    worker = ("import os, subprocess, sys, time\n"
+              "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
+              "time.sleep(60)\n")
+    # A runner may start the caller with either signal ignored, and an ignored
+    # signal is left ignored, so the caller restores both defaults first.
+    caller = ("import os, signal, sys\n"
+              "from kg_microbe_evidence import replay\n"
+              "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
+              "signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
+              f"replay.run_worker([sys.executable, '-c', {worker!r}], '', cwd={str(tmp_path)!r},\n"
+              "                  env=dict(os.environ), timeout=60)\n")
+    # The caller leads a session of its own, so the signal can go to its whole
+    # group, as a cancelled job or a closed terminal sends it, without reaching pytest.
+    with errors.open("w") as stderr:
+        parent = subprocess.Popen([sys.executable, "-c", caller], start_new_session=True,
+                                  stdout=subprocess.DEVNULL, stderr=stderr)
+    started: list[int] = []
+    try:
+        for _ in range(300):
+            if pids.exists() and len(pids.read_text().split()) == 2:
+                started = [int(pid) for pid in pids.read_text().split()]
+                break
+            if parent.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert started, f"the worker did not start: {errors.read_text()}"
+        os.killpg(parent.pid, number)
+        status = parent.wait(timeout=30)
+        for _ in range(50):  # once its parent is killed, init reaps it
+            try:
+                os.kill(started[1], 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("a process the worker started outlived the signal to its caller")
+        assert status == 128 + number, errors.read_text()
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait()
+        if started:  # a failed run leaves them behind
+            try:
+                os.killpg(started[0], signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def test_the_handlers_are_in_place_only_while_the_worker_runs(tmp_path, monkeypatch):
+    numbers = (signal.SIGTERM, signal.SIGHUP)
+    during = {}
+    communicate = subprocess.Popen.communicate
+
+    def watched(self, *args, **kwargs):
+        during.update({number: signal.getsignal(number) for number in numbers})
+        return communicate(self, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", watched)
+    previous = {number: signal.getsignal(number) for number in numbers}
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
+    try:
+        stdout = replay.run_worker([sys.executable, "-c", "print('answered')"], "", cwd=str(tmp_path),
+                                   env=dict(os.environ), timeout=60)
+        after = {number: signal.getsignal(number) for number in numbers}
+    finally:
+        for number, handler in previous.items():
+            if handler is not None:
+                signal.signal(number, handler)
+    assert stdout == "answered\n"
+    assert callable(during[signal.SIGTERM])
+    assert during[signal.SIGHUP] is signal.SIG_IGN  # an ignored signal stays ignored
+    assert after == {signal.SIGTERM: signal.SIG_DFL, signal.SIGHUP: signal.SIG_IGN}
+
+
+def test_from_another_thread_the_worker_runs_without_handlers(tmp_path):
+    outcome: list[object] = []
+
+    def call():
+        try:
+            outcome.append(replay.run_worker([sys.executable, "-c", "print('answered')"], "",
+                                             cwd=str(tmp_path), env=dict(os.environ), timeout=60))
+        except BaseException as exc:  # reported below, not lost in the thread
+            outcome.append(exc)
+
+    thread = threading.Thread(target=call)
+    thread.start()
+    thread.join(60)
+    assert outcome == ["answered\n"]
+
+
+def test_a_group_left_only_by_its_exited_leader_still_reports_the_timeout(tmp_path, monkeypatch):
+    pid_file = tmp_path / "escaped.pid"
+    # The leader exits at once, while a process it started in a session of its
+    # own keeps the pipes open, so the timeout expires after the leader is gone.
+    command = [sys.executable, "-c", (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], "
+        "start_new_session=True)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n")]
+
+    def refused(pgid, number):  # what macOS's killpg raises for that group
+        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+
+    monkeypatch.setattr(replay.os, "killpg", refused)
+    try:
+        with pytest.raises(EvidenceError, match="did not finish within 1 s"):
+            replay.run_worker(command, "", cwd=str(tmp_path), env=dict(os.environ), timeout=1)
+    finally:
+        if pid_file.exists() and pid_file.read_text():
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
 def run_cli(tmp_path: Path, root: Path) -> tuple[int, dict[str, str]]:

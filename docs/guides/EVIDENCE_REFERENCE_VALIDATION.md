@@ -168,16 +168,29 @@ rather than assumed: the worker's header names the Python version and every
 distribution on its import path with its version, and the JSON summary keeps
 that header. If the worker, environment build included, has not finished
 within `--worker-timeout` seconds (default 1800), the command kills the
-worker's process group, uv and the processes uv started, and exits 2.
+worker's process group and exits 2. The value must be more than 0 and at most
+86400; anything else, `inf` and `nan` included, is refused with exit 2.
+Killing the group stops uv and the processes uv started that are still in it;
+a process that moved to a session or group of its own is out of reach. Ctrl-C
+kills the group too. So do SIGTERM and SIGHUP, which by default would end the
+command at once and leave the group running: while the worker runs they raise
+`SystemExit`, the group is killed, and the command exits with 128 plus the
+signal number (143 or 129); the previous handlers are put back when the worker
+is done. A signal that is ignored, such as SIGHUP under `nohup`, stays
+ignored. Python lets only the main thread set signal handlers, so when
+`run_worker` is called from another thread nothing is installed, and by
+default either signal ends the process and leaves the group running.
 
-Inside the worker, `block_network()` makes Python's socket layer refuse
-network access: creating a socket with `socket.socket` or `_socket.socket`;
-`connect`, `connect_ex`, `sendto` and `sendmsg` on an existing socket; and
-`getaddrinfo`, `gethostbyname`, `gethostbyname_ex`, `gethostbyaddr` and
-`getnameinfo` in both `socket` and `_socket` all raise. The worker calls it
-before importing the validator. This covers libraries that reach the network
-through that layer, such as `urllib`, `http.client` and `requests`; it does
-not cover native code or a child process that opens a connection itself.
+Inside the worker, `block_network()` makes the listed calls raise: creating
+a socket with `socket.socket` or `_socket.socket`; `connect`, `connect_ex`,
+`sendto` and `sendmsg` on a `socket.socket`, including one made before the
+block; and `getaddrinfo`, `gethostbyname`, `gethostbyname_ex`,
+`gethostbyaddr` and `getnameinfo` in both `socket` and `_socket`. The worker
+calls it before importing the validator. This covers libraries that reach the
+network through those calls, such as `urllib`, `http.client` and `requests`.
+It does not cover the raw socket class `socket.SocketType` (the same class as
+`_socket.SocketType`), from which a socket can still be made and connected,
+nor native code or a child process that opens a connection itself.
 
 Pairs travel over the worker's stdin and stdout; no cache is converted to the
 validator's format. Before anything is sent, every recovered pair is checked

@@ -14,13 +14,15 @@ the validator's default configuration, the public method that compares a quote
 with text already in hand. `validate()` is never called, because it looks the
 reference up through the validator's fetcher.
 
-`block_network()` makes Python's socket layer refuse network access: creating a
-socket with `socket.socket` or `_socket.socket`; `connect`, `connect_ex`,
-`sendto` and `sendmsg` on an existing socket; and the name lookups in
-`LOOKUPS` in both `socket` and `_socket`. `run()` calls it before importing
-the validator. It covers libraries that reach the network through that layer,
-such as urllib, http.client and requests; it does not cover native code or a
-child process that opens a connection itself.
+`block_network()` makes the listed calls raise: creating a socket with
+`socket.socket` or `_socket.socket`; `connect`, `connect_ex`, `sendto` and
+`sendmsg` on a `socket.socket`, including one made before the block; and the
+name lookups in `LOOKUPS` in both `socket` and `_socket`. `run()` calls it
+before importing the validator. It covers libraries that reach the network
+through those calls, such as urllib, http.client and requests. It does not
+cover the raw socket class, `socket.SocketType` (the same class as
+`_socket.SocketType`), from which a socket can still be made and connected; nor
+native code or a child process that opens a connection itself.
 
 The file imports nothing from claw: under `-I` its own directory is not on the
 import path, so it cannot pick up the claw package it ships in.
@@ -76,7 +78,7 @@ def _refuse(*args: object, **kwargs: object) -> Any:
 
 
 def block_network() -> None:
-    """Make the socket layer refuse to create sockets, address peers or look names up."""
+    """Make the listed calls that create sockets, address peers or look names up raise."""
     for module in (socket, _socket):
         for name in LOOKUPS:
             setattr(module, name, _refuse)
