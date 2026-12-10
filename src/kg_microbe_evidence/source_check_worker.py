@@ -35,10 +35,12 @@ or raising (`extraction_failed`), and bytes that are not UTF-8 (`not_utf8`).
 None of these counts as a match or as a wrong quote.
 
 Matching is `SupportingTextValidator.find_text_in_reference` under a default
-`ReferenceValidationConfig()`. Reason codes and the network block come from
-`replay_worker.py`, loaded by path from this directory (under `-I` the
-directory is not importable), so the two workers cannot diverge. Sockets and
-name lookups fail once the validator has been imported.
+`ReferenceValidationConfig()`. Reason codes, the network block and the record
+of installed distributions come from `replay_worker.py`, loaded by path from
+this directory (under `-I` the directory is not importable), so the two
+workers cannot diverge. The network is blocked before the validator is
+imported, and the header names the Python version and every distribution on
+the import path.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import platform
 import sys
 from importlib.metadata import version
 from pathlib import Path
@@ -131,11 +134,13 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
     installed = version(shared.DISTRIBUTION)
     if installed != expected_version:
         raise WorkerError(f"{shared.DISTRIBUTION} {installed} is installed; expected {expected_version}")
-    api = Validator()
     shared.block_network()
+    api = Validator()
     settings = {name: getattr(api.config, name, None) for name in (*shared.MATCH_SETTINGS, "pdf_backend")}
     output: list[dict[str, Any]] = [
-        {"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": CALLS}]
+        {"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": CALLS,
+         "python": platform.python_version(), "python_implementation": platform.python_implementation(),
+         "distributions": shared.installed_distributions()}]
     seen: set[int] = set()
     texts: dict[tuple[str, str, str], tuple[str | None, str, str]] = {}
     for number, line in enumerate(lines, start=1):

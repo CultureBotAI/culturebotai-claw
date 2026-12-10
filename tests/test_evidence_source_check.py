@@ -313,11 +313,13 @@ def test_an_unanswered_job_is_refused_not_dropped(setup):
         source_check.check(*source_check.collect(root, ["data/*.yaml"], CONFIG, loaded), loaded, partial)
 
 
-HEADER = '{"validator": "linkml-reference-validator", "version": "0.10.0"}\n'
+HEADER = ('{"validator": "linkml-reference-validator", "version": "0.10.0", "python": "3.13.0", '
+          '"distributions": {"linkml-reference-validator": "0.10.0"}}\n')
 
 
 @pytest.mark.parametrize(("text", "message"), [
     ('{"validator": "linkml-reference-validator", "version": "0.2.1"}\n', "did not report"),
+    ('{"validator": "linkml-reference-validator", "version": "0.10.0"}\n', "Python version and distributions"),
     (HEADER + '{"id": 0, "status": "verified", "reason": "match", "sha256": "a", "characters": 1}\n',
      "malformed or repeated"),
     (HEADER + '{"id": 0, "status": "match", "reason": "match", "sha256": "b", "characters": 1}\n',
@@ -383,6 +385,7 @@ def test_worker_reads_each_format_with_the_validators_own_code(tmp_path, install
     }
     assert run.results[8][1] in {"no_text_extracted", "extraction_failed"}
     assert run.validator["calls"]["xml"] == "XMLExtractor.extract"
+    assert run.validator["distributions"]["linkml-reference-validator"] == installed
     for word in ("Gamma", "Zeta", "epsilon", "Synthetic"):
         assert word not in completed.stdout
 
@@ -495,6 +498,26 @@ def test_cli_refuses_a_map_with_a_changed_file_and_compares_nothing(habitat, tmp
     out = tmp_path / "out"
     assert source_check.main(command(root, path, out), matcher=never) == 2
     assert "does not hash to the entry's sha256" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_cli_lists_an_unreadable_record_by_path_only(habitat, tmp_path, capsys):
+    root, _, path = habitat
+    broken = root / "data/habitats/broken.yaml"
+    broken.write_text("id: R2\nevidence: [{reference: PMID:1, snippet: Omicron binds sigma\n")
+    out = tmp_path / "out"
+    assert source_check.main(command(root, path, out), matcher=FakeMatcher()) == 2
+    summary = json.loads((out / "evidence_source_check_habitatmech.json").read_text())
+    assert [entry["record"] for entry in summary["unreadable_records"]] == ["data/habitats/broken.yaml"]
+    written = "".join(file.read_text() for file in out.iterdir()) + "".join(capsys.readouterr())
+    assert "Omicron" not in written
+
+
+def test_cli_refuses_a_worker_timeout_that_is_not_positive(habitat, tmp_path, capsys):
+    root, _, path = habitat
+    out = tmp_path / "out"
+    assert source_check.main([*command(root, path, out), "--worker-timeout", "0"], matcher=never) == 2
+    assert "--worker-timeout must be a positive" in capsys.readouterr().err
     assert not out.exists()
 
 

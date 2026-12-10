@@ -246,8 +246,12 @@ and leaves every gate verdict and the gate's exit status untouched. The gate's
 supplies their current verdicts; a Mech whose profile is disabled is rejected,
 since the gate picks nothing there. Every quoted item that cites a reference
 the map lists is matched against the mapped file by
-linkml-reference-validator 0.10.0 in the replay harness's isolated
-environment, under a default `ReferenceValidationConfig()`, reporting the
+linkml-reference-validator 0.10.0 in the replay harness's separate uv
+environment, with the same network block, the same record of the Python
+version and installed distributions in the worker's header, and the same
+`--worker-timeout` (default 1800 seconds, after which the worker's process
+group is killed and the command exits 2). Matching runs under a default
+`ReferenceValidationConfig()`, reporting the
 validator's own reason codes; bracketed text is therefore dropped and whole
 words are required exactly as in the replay. The worker hashes the bytes it
 reads, stops the run if they have changed since the map was checked, and hands
@@ -276,7 +280,9 @@ version. The JSON and Markdown summaries give a separate count for each class,
 so an unchecked item cannot pass for a checked one: items with no quote, quoted
 items, quoted items citing a reference the map lacks (skipped, unverified), and
 attempted items by outcome, also broken down by current gate verdict, plus the
-map's references that no quoted item cites. The worker is sent paths,
+map's references that no quoted item cites. A record the gate could not read
+is listed in the JSON summary by path, never by its error message, as in the
+replay, and makes the command exit 2. The worker is sent paths,
 hashes and quotes and sends back verdicts, reason codes, hashes and character
 counts only, so no article text is written or printed. The command exits 0
 for any counts and 2 when it cannot stand behind them.

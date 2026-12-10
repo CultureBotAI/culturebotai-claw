@@ -17,8 +17,10 @@ of the article text. Reports go to `--output-dir`, which may lie in neither
 the Mech checkout nor the claw checkout.
 
 Exit status is 0 for any counts, and 2 when the counts cannot be trusted: a
-map or output directory that is refused, records that cannot be read, a quote
-whose hash no longer equals the gate's, or a worker failure.
+map or output directory that is refused, records that cannot be read (listed
+by path, never by message, as in the replay), a quote whose hash no longer
+equals the gate's, a worker failure, or a worker still running after
+`--worker-timeout` seconds.
 
     uv run python -m kg_microbe_evidence.source_check --mech habitatmech \\
         --root /path/to/HabitatMech --source-map /elsewhere/source-map.json \\
@@ -33,7 +35,6 @@ import hashlib
 import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 from collections import Counter
@@ -53,7 +54,15 @@ from kg_microbe_evidence import (
     iter_evidence,
     validate_corpus,
 )
-from kg_microbe_evidence.replay import VALIDATOR, VALIDATOR_VERSION, first_quote, worker_command
+from kg_microbe_evidence.replay import (
+    VALIDATOR,
+    VALIDATOR_VERSION,
+    WORKER_TIMEOUT,
+    first_quote,
+    run_worker,
+    unreadable_records,
+    worker_command,
+)
 from kg_microbe_evidence.source_map import SourceMap, load_source_map, refuse_inside
 from kg_microbe_fleet import FleetManifestError, UniqueKeySafeLoader, load_fleet_manifest
 from kg_microbe_fleet.roots import claw_root
@@ -133,6 +142,10 @@ def parse_worker_output(text: str, jobs: Sequence[Job], version: str) -> SourceR
     lines = [json.loads(line) for line in text.splitlines() if line.strip()]
     if not lines or lines[0].get("validator") != VALIDATOR or lines[0].get("version") != version:
         raise EvidenceError(f"source check worker did not report {VALIDATOR} {version}")
+    distributions = lines[0].get("distributions")
+    if (not isinstance(lines[0].get("python"), str) or not isinstance(distributions, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in distributions.items())):
+        raise EvidenceError("source check worker did not report its Python version and distributions")
     expected = {job.id: job.sha256 for job in jobs}
     results: dict[int, tuple[str, str]] = {}
     characters: dict[str, int] = {}
@@ -149,21 +162,21 @@ def parse_worker_output(text: str, jobs: Sequence[Job], version: str) -> SourceR
     return SourceRun(lines[0], results, characters)
 
 
-def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None) -> Matcher:
-    """Compare through the worker in an isolated uv environment."""
+def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None,
+               timeout: float = WORKER_TIMEOUT) -> Matcher:
+    """Compare through the worker in the replay harness's separate uv environment.
+
+    `run_worker` gives the worker a process group of its own and kills the
+    group after `timeout` seconds or on an interrupt.
+    """
     def match(jobs: Sequence[Job]) -> SourceRun:
         payload = "".join(json.dumps(job.__dict__) + "\n" for job in jobs)
         environment = {key: value for key, value in os.environ.items()
                        if key not in {"VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "UV_PROJECT_ENVIRONMENT"}}
         with tempfile.TemporaryDirectory(prefix="evidence-source-check-") as directory:
-            completed = subprocess.run(worker_command(version, python, WORKER), input=payload, text=True,
-                                       capture_output=True, check=False, cwd=directory, env=environment)
-        if completed.returncode:
-            # Only the worker's own diagnostic is repeated: a traceback could quote the file.
-            last = (completed.stderr.strip().splitlines() or [""])[-1]
-            detail = last if last.startswith("source check worker: ") else "no diagnostic of its own"
-            raise EvidenceError(f"source check worker exited {completed.returncode}: {detail}")
-        return parse_worker_output(completed.stdout, jobs, version)
+            stdout = run_worker(worker_command(version, python, WORKER), payload, cwd=directory,
+                                env=environment, timeout=timeout)
+        return parse_worker_output(stdout, jobs, version)
     return match
 
 
@@ -222,7 +235,7 @@ def check(report: Mapping[str, Any], jobs: Sequence[Job], scope: Sequence[str], 
         "not_compared_reasons": dict(sorted(reasons["not_compared"].items())),
         "by_gate_verdict": {verdict: {status: by_verdict[verdict][status] for status in STATUSES}
                             for verdict in VERDICTS},
-        "errors": list(report["errors"]),
+        "unreadable_records": unreadable_records(report["errors"]),
         "rows": rows,
     }
 
@@ -266,9 +279,9 @@ def render(summary: Mapping[str, Any]) -> dict[str, str]:
                       "abstract, so no match against XML means not in the body or tables."])
     if mapped["unread_keys"]:
         lines.extend(["", "Source map keys not read: " + ", ".join(mapped["unread_keys"]) + "."])
-    if summary["errors"]:
-        lines.extend(["", f"Input errors: {len(summary['errors'])} records could not be read; "
-                      "their items are not counted."])
+    if summary["unreadable_records"]:
+        lines.extend(["", f"Input errors: {len(summary['unreadable_records'])} records could not be "
+                      "read; their items are not counted. The JSON summary lists them by path."])
     public = {key: value for key, value in summary.items() if key != "rows"}
     return {"tsv": buffer.getvalue(), "json": json.dumps(public, indent=2, sort_keys=True) + "\n",
             "md": "\n".join(lines) + "\n"}
@@ -302,8 +315,13 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
                         help="report directory outside the Mech and claw checkouts")
     parser.add_argument("--validator-version", default=VALIDATOR_VERSION)
     parser.add_argument("--python", help="interpreter request passed to uv for the worker environment")
+    parser.add_argument("--worker-timeout", type=float, default=WORKER_TIMEOUT, metavar="SECONDS",
+                        help="stop the worker, environment build included, after this many seconds "
+                             f"(default {WORKER_TIMEOUT:g})")
     args = parser.parse_args(argv)
     try:
+        if not args.worker_timeout > 0:
+            raise EvidenceError("--worker-timeout must be a positive number of seconds")
         mech = load_fleet_manifest().mechs.get(args.mech)
         if mech is None:
             raise EvidenceError(f"unknown Mech: {args.mech}")
@@ -321,7 +339,7 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
         source_map = load_source_map(map_path, roots)
         report, jobs, scope = collect(target.path, mech.record_globs, config, source_map)
         summary = check(report, jobs, scope, source_map,
-                        matcher or uv_matcher(args.validator_version, args.python))
+                        matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
                    "input_state": "checkout working tree", **summary}
         write_outputs(render(summary), output, mech.key)
@@ -332,8 +350,8 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
     print(f"{mech.key} at {revision}: {items['quote_bearing']} quote-bearing items; "
           f"{items['reference_not_in_source_map']} not in the source map; compared: match {compared['match']}, "
           f"no match {compared['no_match']}, not compared {compared['not_compared']}")
-    if summary["errors"]:
-        print(f"  {len(summary['errors'])} records could not be read", file=sys.stderr)
+    if summary["unreadable_records"]:
+        print(f"  {len(summary['unreadable_records'])} records could not be read", file=sys.stderr)
         return 2
     return 0
 
