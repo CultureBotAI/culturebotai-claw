@@ -159,12 +159,13 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig) -> tuple[d
     return report, pairs, quote_bearing
 
 
-def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None) -> list[str]:
+def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None,
+                   script: Path = WORKER) -> list[str]:
     """An ephemeral environment with the validator alone, outside any project."""
     command = ["uv", "run", "--isolated", "--no-project", "--with", f"{VALIDATOR}=={version}"]
     if python:
         command += ["--python", python]
-    return [*command, "python", "-I", str(WORKER), version]
+    return [*command, "python", "-I", str(script), version]
 
 
 def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> MatchRun:
@@ -196,14 +197,22 @@ def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> Match
 _DECORATION = re.compile(r"^[^\w`'\"(\[<]+")
 
 
-def worker_diagnostic(stderr: str) -> str:
+def worker_diagnostic(stderr: str, prefix: str | None = None) -> str:
     """The line of the worker's stderr that says what went wrong.
 
     uv states its error first and adds hints after it, and the worker's own
     refusal is one line, so this is the first line with a letter or digit in it,
     skipping uv's `warning:` lines and uv's box-drawing decoration. A Python
     traceback states its error last, so after a traceback it is the last line.
+
+    With `prefix`, only a line that starts with it is the worker's own, and the
+    first such line is returned; every other line, uv's and any library's
+    included, is withheld, because a library's line can quote what the worker
+    read. With no such line a fixed message says so.
     """
+    if prefix is not None:
+        own = [line.strip() for line in stderr.splitlines() if line.startswith(prefix)]
+        return own[0] if own else "no message of its own on stderr; any other output there is withheld"
     lines = [_DECORATION.sub("", line.strip()) for line in stderr.splitlines()]
     lines = [line for line in lines if line and not line.startswith("warning:")]
     if not lines:
@@ -251,7 +260,7 @@ def _exit_on_termination() -> dict[int, Any]:
 
 
 def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[str, str],
-               timeout: float) -> str:
+               timeout: float, label: str = "replay worker", prefix: str | None = None) -> str:
     """Run the worker in a process group of its own and return its stdout.
 
     If it has not finished within `timeout` seconds, the group is killed and the
@@ -263,6 +272,9 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
     foreground group. While the worker runs, SIGTERM and SIGHUP lead to the same
     cleanup (`_exit_on_termination` says when they do not), and the previous
     handlers are restored when it returns.
+
+    A failure is reported with one line of the worker's stderr, chosen by
+    `worker_diagnostic`; with `prefix`, only a line the worker wrote itself.
     """
     replaced = _exit_on_termination()
     try:
@@ -273,7 +285,7 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
                 stdout, stderr = process.communicate(payload, timeout=timeout)
             except subprocess.TimeoutExpired:
                 _kill_group(process)
-                raise EvidenceError(f"replay worker did not finish within {timeout:g} s and was stopped; "
+                raise EvidenceError(f"{label} did not finish within {timeout:g} s and was stopped; "
                                     "building its environment may have been waiting on a uv lock or "
                                     "the package index (see --worker-timeout)") from None
             except BaseException:
@@ -283,7 +295,7 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
         for number, handler in replaced.items():
             signal.signal(number, handler)
     if process.returncode:
-        raise EvidenceError(f"replay worker exited {process.returncode}: {worker_diagnostic(stderr)}")
+        raise EvidenceError(f"{label} exited {process.returncode}: {worker_diagnostic(stderr, prefix)}")
     return stdout
 
 

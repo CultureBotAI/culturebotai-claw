@@ -1,0 +1,222 @@
+"""Read a source map: the JSON file that says where privately held article text is.
+
+The quote gate can compare a quote only with an abstract the Mech caches.
+Privately held article text stays out of every repository; claw
+reaches it solely through this map, kept outside the repositories by whoever
+holds the text. Claw is told nothing about where that text lives except each
+file's absolute path. Version 1:
+
+    {"schema_version": 1,
+     "entries": [{"reference": "PMID:123", "path": "/absolute/path/to/file",
+                  "sha256": "<64 lowercase hex digits>", "kind": "fulltext",
+                  "media_type": "application/xml", "rights": "<label>"}]}
+
+`reference` is parsed the way the gate parses a citation and kept in the
+gate's spelling (`PMID:<n>` for a PMID, a lower-case `DOI:<doi>` for a DOI), so `doi:10.1/AB`
+and `DOI:10.1/ab` are one key. `kind` is `fulltext` or `pdf`; `rights` is a
+free label that claw keeps but never acts on. If several entries share a
+reference, exactly one must carry `"selected": true`. Keys outside this format
+are ignored; the summary lists their names, never their values.
+
+Loading fails as a whole, and then no quote is compared, when an entry's path
+is relative or not in normal form, sits within a checkout under examination or
+within any other git checkout (`refuse_inside`), names no file, or names a file
+whose bytes do not hash to the entry's sha256; when several entries share a
+reference and not exactly one is selected; or when any field is malformed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from kg_microbe_evidence import _PMID, EvidenceError, normalize_doi
+
+SCHEMA_VERSION = 1
+KINDS = ("fulltext", "pdf")
+REQUIRED = ("reference", "path", "sha256", "kind", "media_type", "rights")
+OPTIONAL = ("selected",)
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+# type/subtype, without parameters (RFC 6838 restricted names).
+_MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*\Z", re.IGNORECASE)
+# Links followed one by one when looking for where a path's name and file live.
+MAX_LINKS = 40
+
+
+class SourceMapError(EvidenceError):
+    """The source map cannot be used as it stands, so nothing is compared."""
+
+
+@dataclass(frozen=True)
+class SourceEntry:
+    """The one file used for one reference."""
+
+    reference: str
+    path: Path
+    sha256: str
+    kind: str
+    media_type: str
+    rights: str
+
+
+@dataclass(frozen=True)
+class SourceMap:
+    entries: Mapping[str, SourceEntry]
+    entry_count: int
+    unread_keys: tuple[str, ...]
+
+
+def normalize_reference(value: str) -> str | None:
+    """A citation in the gate's spelling (`PMID:<n>` for a PMID, `DOI:<doi>` for a DOI), or None.
+
+    A PMID must carry its prefix: outside a native `pmid` slot the gate never
+    reads a bare number as one. A DOI may be written in any form the gate
+    accepts, and is lowercased as the gate lowercases it.
+    """
+    text = value.strip()
+    if text.upper().startswith("PMID:"):
+        match = _PMID.fullmatch(text)
+        return f"PMID:{match.group(1)}" if match else None
+    doi = normalize_doi(text)
+    return f"DOI:{doi}" if doi else None
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The device and inode of what `path` names after links, or None if nothing is there."""
+    try:
+        status = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return status.st_dev, status.st_ino
+
+
+def _places(path: Path, what: str) -> Iterator[Path]:
+    """Every directory `path` could be said to lie in, the path itself included.
+
+    That is each ancestor of the path as written, of every link it passes
+    through on the way to its file (a link's target counts as written in the
+    link's directory), and of the fully resolved path.
+    """
+    hop = path
+    for _ in range(MAX_LINKS):
+        yield hop
+        yield from hop.parents
+        if not hop.is_symlink():
+            break
+        hop = hop.parent / os.readlink(hop)
+    else:
+        raise SourceMapError(f"{what} passes through more than {MAX_LINKS} links")
+    resolved = path.resolve()
+    yield resolved
+    yield from resolved.parents
+
+
+def refuse_inside(path: Path, roots: Mapping[str, Path], what: str) -> None:
+    """Raise if `path` lies inside any named root or inside any git checkout.
+
+    Containment is decided by identity, not by spelling: the device and inode
+    of every existing directory on the way to `path` (as written, through
+    each link, and resolved) are compared with each root's, so a different
+    letter case on a case-insensitive volume, another name for the same
+    volume, or a link from elsewhere cannot hide a root. A root that does not
+    exist contains nothing. Any of those directories holding git metadata (a
+    `.git` directory, or the `.git` file of a worktree or submodule) is a
+    checkout too, whatever repository it belongs to, and is refused as well.
+    """
+    places = list(dict.fromkeys(_places(path, what)))
+    identities = {_identity(place) for place in places} - {None}
+    for name, root in roots.items():
+        if _identity(root) in identities:
+            raise SourceMapError(f"{what} is within the {name}")
+    if any(os.path.lexists(place / ".git") for place in places):
+        raise SourceMapError(f"{what} is within a git checkout")
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _entry(raw: object, number: int, roots: Mapping[str, Path]) -> tuple[SourceEntry, bool]:
+    where = f"source map entry {number}"
+    if not isinstance(raw, dict):
+        raise SourceMapError(f"{where} must be an object")
+    for field in REQUIRED:
+        value = raw.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise SourceMapError(f"{where}: {field} must be nonempty text")
+    selected = raw.get("selected", False)
+    if not isinstance(selected, bool):
+        raise SourceMapError(f"{where}: selected must be true or false")
+    reference = normalize_reference(raw["reference"])
+    if reference is None:
+        raise SourceMapError(f"{where}: reference must be PMID:<number> or a DOI")
+    where = f"{where} ({reference})"
+    if raw["kind"] not in KINDS:
+        raise SourceMapError(f"{where}: kind must be one of {', '.join(KINDS)}")
+    if not _MEDIA_TYPE.fullmatch(raw["media_type"]):
+        raise SourceMapError(f"{where}: media_type must be a type/subtype media type")
+    if not _SHA256.fullmatch(raw["sha256"]):
+        raise SourceMapError(f"{where}: sha256 must be 64 lowercase hexadecimal digits")
+    path = Path(raw["path"])
+    if not path.is_absolute():
+        raise SourceMapError(f"{where}: path must be absolute")
+    if str(path) != raw["path"] or ".." in path.parts:
+        raise SourceMapError(f"{where}: path must be normalized")
+    refuse_inside(path, roots, f"{where}: path")
+    if not path.is_file():
+        raise SourceMapError(f"{where}: no file at the mapped path")
+    try:
+        actual = file_sha256(path)
+    except OSError as exc:
+        raise SourceMapError(f"{where}: the mapped file cannot be read ({exc.strerror})") from exc
+    if actual != raw["sha256"]:
+        raise SourceMapError(f"{where}: the mapped file does not hash to the entry's sha256")
+    entry = SourceEntry(reference, path, raw["sha256"], raw["kind"], raw["media_type"].lower(), raw["rights"])
+    return entry, selected
+
+
+def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
+    """Read and check a whole map; any problem raises `SourceMapError`.
+
+    `roots` names the checkouts no mapped file may lie in, for example
+    `{"Mech checkout": ..., "claw checkout": ...}`.
+    """
+    try:
+        document: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise SourceMapError(f"source map cannot be read as JSON: {exc}") from exc
+    if not isinstance(document, dict):
+        raise SourceMapError("source map must be a JSON object")
+    version = document.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise SourceMapError(f"source map schema_version must be {SCHEMA_VERSION}")
+    raw_entries = document.get("entries")
+    if not isinstance(raw_entries, list) or not raw_entries:
+        raise SourceMapError("source map must list at least one entry")
+    unread = {key for key in document if key not in ("schema_version", "entries")}
+    candidates: dict[str, list[tuple[SourceEntry, bool]]] = {}
+    for number, raw in enumerate(raw_entries, start=1):
+        entry, selected = _entry(raw, number, roots)
+        unread |= {f"entries[].{key}" for key in raw if key not in (*REQUIRED, *OPTIONAL)}
+        candidates.setdefault(entry.reference, []).append((entry, selected))
+    chosen: dict[str, SourceEntry] = {}
+    for reference, found in sorted(candidates.items()):
+        if len(found) == 1:
+            chosen[reference] = found[0][0]
+            continue
+        picked = [entry for entry, selected in found if selected]
+        if len(picked) != 1:
+            raise SourceMapError(f"{reference}: {len(found)} entries, {len(picked)} of them selected; "
+                                 "select exactly one")
+        chosen[reference] = picked[0]
+    return SourceMap(chosen, len(raw_entries), tuple(sorted(unread)))
