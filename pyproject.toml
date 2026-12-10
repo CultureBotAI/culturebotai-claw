@@ -134,6 +134,7 @@ kg_microbe_governance = [
     "releases/*.json",
     "private_audit/*.json",
     "artifacts/**/*.py",
+    "artifacts/schema/current_ledger_prestart.json",
     "artifacts/**/*.sh",
     "artifacts/**/*.yaml",
     "artifacts/**/*.yml",

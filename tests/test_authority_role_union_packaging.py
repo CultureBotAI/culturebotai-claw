@@ -27,6 +27,12 @@ RESOURCE_PINS = {
     "artifacts/schema/authority_role_union_witness_qualification.yaml":
         "edcb3bbd616ef9e8d8af4a730c3e940b39c41312c164b9e2bcf18ea33dfdfca5",
 }
+PRESTART_PINS = {
+    "artifacts/scripts/current_ledger_prestart.py":
+        "ca51f43775317677d9346487447b705aaf4b9c969fd5ae994ef8ac9a32e5a299",
+    "artifacts/schema/current_ledger_prestart.json":
+        "343db8b93a3cc5ae21915c2c4e7c76327fe2f0252068b309fd52e622bcc52fe9",
+}
 LEGACY_PINS = {
     "artifacts/scripts/authority_role_witness_qualification.py":
         "7c926714e78da645e5bfd303c9f744369f678e430a0f1975a8abec0bd9cc3110",
@@ -51,14 +57,15 @@ def test_real_shared_imports_and_resource_identity():
     assert union.POLICY_PROFILE != legacy.POLICY_PROFILE
 
 
-def test_maintained_inventory_detects_exact_two_new_authorities():
+def test_maintained_inventory_detects_exact_four_added_authorities():
     actual = template.source_inventory(ROOT)
     original = json.loads((ROOT / template.BASELINE_PATH).read_bytes())["sources"]
-    added = {"src/kg_microbe_governance/" + name: value for name, value in RESOURCE_PINS.items()}
+    added = {"src/kg_microbe_governance/" + name: value
+             for name, value in {**RESOURCE_PINS, **PRESTART_PINS}.items()}
     old = {name: value for name, value in original.items() if name not in added}
     assert len(old) == 69
     assert actual == {**old, **added}
-    assert len(actual) == 71
+    assert len(actual) == 73
 
 
 def test_maintained_cli_refuses_stale_baseline_without_writing(tmp_path):
