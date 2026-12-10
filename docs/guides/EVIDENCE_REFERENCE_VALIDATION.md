@@ -178,6 +178,83 @@ verdicts are counted as not compared. A disagreement is a finding to report,
 never something to tune away with extra normalization or special cases. The
 command exits 0 whatever the counts are and 2 when it cannot vouch for them.
 
+### Comparing quotes with privately held article text
+
+When a Mech caches only abstracts, a quote copied from the main text of an
+article comes out as `MISSING_CACHE` or `SNIPPET_NOT_IN_SOURCE`, and the gate
+cannot say whether the quote is wrong or the passage is simply not in front of
+it. Such text may be held in a private full-text store, outside every
+repository. Claw reaches it only through a **source map**, a JSON file that
+whoever holds the text writes outside the repositories; the map's absolute file
+paths are all claw learns about the store.
+
+```json
+{"schema_version": 1,
+ "entries": [{"reference": "PMID:123", "path": "/absolute/path/to/file",
+              "sha256": "<64 lowercase hex digits>", "kind": "fulltext",
+              "media_type": "application/xml", "rights": "<label>"}]}
+```
+
+- `reference` is parsed as the gate parses a citation and stored in the gate's
+  spelling, `PMID:<n>` or a lower-case `DOI:<doi>`.
+- `path` must be absolute and in normal form. A store usually names its files
+  by hash, without a suffix, which is why `media_type` is mandatory.
+- `kind` is `fulltext` or `pdf`. `rights` is a free label; claw keeps it and
+  never acts on it.
+- When several entries share a reference, exactly one carries
+  `"selected": true`.
+- Keys outside the format are ignored, and the summary names them.
+
+`kg_microbe_evidence.source_map` rejects the map as a whole, so that no quote
+is compared and the command exits 2, if any entry has a relative or
+non-normal path, points into the Mech checkout under examination or into the
+claw checkout (as written or after resolving links), names no file, or names
+a file whose bytes do not hash to its `sha256`; if several entries share a
+reference and not exactly one is selected; or if any field is malformed. The
+map file itself must also live outside both checkouts.
+
+The comparison runs outside the gate, as
+`python -m kg_microbe_evidence.source_check --mech <mech> --root <checkout> --source-map <map> --output-dir <dir>`,
+and leaves every gate verdict and the gate's exit status untouched. The gate's
+`validate_corpus` picks the evidence items from the manifest profile and
+supplies their current verdicts; a Mech whose profile is disabled is rejected,
+since the gate picks nothing there. Every quoted item that cites a reference
+the map lists is matched against the mapped file by
+linkml-reference-validator 0.10.0 in the replay harness's isolated
+environment, under a default `ReferenceValidationConfig()`, reporting the
+validator's own reason codes; bracketed text is therefore dropped and whole
+words are required exactly as in the replay. The worker hashes the bytes it
+reads, stops the run if they have changed since the map was checked, and hands
+those bytes to the validator's own reader for the declared `media_type`, which
+the validator's `resolve_format` maps to a format:
+
+| Media type | Reader |
+|---|---|
+| `application/xml`, `text/xml` | `XMLExtractor.extract`, as the validator's PMC and Europe PMC full-text providers call it on JATS. Its text is the article body and tables, without title or abstract, so an abstract-only quote finds no match here; the gate already compares the abstract. |
+| `text/html` | `HTMLExtractor.extract` |
+| `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF |
+| `text/plain`, `text/markdown` | the bytes decoded as UTF-8 and used unchanged, as `FileSource` treats a local text or Markdown file; the validator registers no text extractor |
+
+An item is recorded as `not_compared`, never as a match and never as a wrong
+quote, when its media type has no reader (`unsupported_format`), when the
+validator's `sniff_format` recognises the bytes as some other format
+(`media_type_mismatch`), when the reader returns nothing
+(`no_text_extracted`) or raises (`extraction_failed`), or when text bytes are
+not UTF-8 (`not_utf8`). The validator's matching is used as it is.
+
+`--output-dir` may lie in neither checkout. `evidence_source_check_<mech>.tsv`
+has a row per attempted item with the record, location, reference, quote hash,
+current gate verdict, the outcome column `private_verdict` holding `match`,
+`no_match` or `not_compared`, reason, the file's sha256 and the validator
+version. The JSON and Markdown summaries give a separate count for each class,
+so an unchecked item cannot pass for a checked one: items with no quote, quoted
+items, quoted items citing a reference the map lacks (skipped, unverified), and
+attempted items by outcome, also broken down by current gate verdict, plus the
+map's references that no quoted item cites. The worker is sent paths,
+hashes and quotes and sends back verdicts, reason codes, hashes and character
+counts only, so no article text is written or printed. The command exits 0
+for any counts and 2 when it cannot stand behind them.
+
 ## The MIM canary
 
 The 2026-10-31 committed-main audit selected MIM because its existing strict

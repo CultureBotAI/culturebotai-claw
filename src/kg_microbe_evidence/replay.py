@@ -138,12 +138,13 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig) -> tuple[d
     return report, pairs, quote_bearing
 
 
-def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None) -> list[str]:
+def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None,
+                   script: Path = WORKER) -> list[str]:
     """An ephemeral environment with the validator alone, outside any project."""
     command = ["uv", "run", "--isolated", "--no-project", "--with", f"{VALIDATOR}=={version}"]
     if python:
         command += ["--python", python]
-    return [*command, "python", "-I", str(WORKER), version]
+    return [*command, "python", "-I", str(script), version]
 
 
 def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> MatchRun:
