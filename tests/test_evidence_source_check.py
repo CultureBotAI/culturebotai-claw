@@ -36,10 +36,11 @@ JATS = (b'<?xml version="1.0"?><article><front><article-meta><abstract><p>Front 
         + b"</p></sec></body></article>")
 NOTES = f"# Synthetic notes\n\n{BODY}\n".encode()
 EPUB = b"PK\x03\x04synthetic archive bytes"
-# A research article: the validator's full-text reader keeps its Results and
-# drops its navigation and abstract.
+# A research article: the validator's full-text reader keeps the article
+# region, cited-by box included, and drops its navigation and abstract.
 HTML = ("<!DOCTYPE html><html><body><nav>Menu</nav><article><section class=\"abstract\"><p>Front matter "
-        f"epsilon appears here.</p></section><h2>Results</h2><p>{BODY}</p></article></body></html>").encode()
+        f"epsilon appears here.</p></section><h2>Results</h2><p>{BODY}</p><div class=\"cited-by\"><p>Cited by: "
+        "Chi binds omega in another synthetic study.</p></div></article></body></html>").encode()
 # A page with no article body: navigation, a list of other papers, a footer.
 FURNITURE = (b"<!DOCTYPE html><html><body><nav>Menu</nav><div class=\"similar\"><p>Similar articles: "
              b"Omega binds psi in a synthetic study.</p><p>Cited by: a synthetic review.</p></div>"
@@ -363,6 +364,19 @@ def test_references_are_read_as_the_gate_reads_them(tmp_path, item):
         assert result.verdict == "MISSING_CACHE" and cited[0] == result.reference
 
 
+def test_an_unsupported_gate_reference_is_not_read_as_a_citation(tmp_path, setup):
+    """`PMID:1` in a `doi` slot is a value the gate could not read, even though the map lists PMID:1."""
+    _, _, roots, path = setup
+    root = tmp_path / "odd"
+    (root / "data").mkdir(parents=True)
+    (root / "data/r.yaml").write_text(yaml.safe_dump({"id": "R1", "evidence": [
+        {"doi": "PMID:1", "snippet": "Alpha binds beta"}]}))
+    selection = source_check.collect(root, ["data/*.yaml"], CONFIG, load_source_map(path, roots))
+    (row,) = selection.report["results"]
+    assert (row["verdict"], row["reference"]) == ("UNSUPPORTED_REFERENCE", "PMID:1")
+    assert selection.scope == ["not_in_source_map"] and selection.jobs == []
+
+
 def test_a_quote_that_drifted_from_the_gate_row_is_refused(setup, monkeypatch):
     root, _, roots, path = setup
     real = source_check.validate_corpus
@@ -603,6 +617,8 @@ def test_validator_0_10_0_reads_each_format_as_the_summary_says(tmp_path, offlin
         Job(5, "PMID:4", "synthetic reader", str(files["stamp"]), sha(pdf(STAMP)), "application/pdf"),
         Job(6, "PMID:5", "[editorial note]", str(files["jats"]), sha(JATS), "application/xml"),
         Job(7, "PMID:6", "Gamma [strongly] reduces delta", str(files["jats"]), sha(JATS), "application/xml"),
+        Job(8, "PMID:2", "Chi binds omega", str(files["html"]), sha(HTML), "text/html"),
+        Job(9, "PMID:2", "Menu", str(files["html"]), sha(HTML), "text/html"),
     ]
     run = offline_matcher(jobs)
     assert run.validator["version"] == "0.10.0"
@@ -615,6 +631,8 @@ def test_validator_0_10_0_reads_each_format_as_the_summary_says(tmp_path, offlin
         5: ("not_compared", "too_little_text"),
         6: ("not_compared", "no_quoted_text"),
         7: ("match", "match"),
+        8: ("match", "match"),
+        9: ("no_match", "part_not_found"),
     }
 
 
@@ -721,12 +739,17 @@ def spell(root: Path, tmp_path: Path, how: str) -> Path:
         if not other.exists():
             pytest.skip("this file system is case-sensitive, so a differently cased name is another directory")
         return other / "data"
+    if how == "data_volume":
+        other = Path("/System/Volumes/Data" + str(root))
+        if not other.exists():
+            pytest.skip("no /System/Volumes/Data name for this path (macOS only)")
+        return other / "data"
     link = tmp_path / "elsewhere"
     link.symlink_to(root / "data")
     return link
 
 
-@pytest.mark.parametrize("how", ["letter_case", "link_from_outside"])
+@pytest.mark.parametrize("how", ["letter_case", "data_volume", "link_from_outside"])
 @pytest.mark.parametrize("what", ["map entry", "source map", "output directory"])
 def test_cli_refuses_a_checkout_path_however_it_is_spelled(habitat, tmp_path, capsys, what, how):
     root, files, path = habitat

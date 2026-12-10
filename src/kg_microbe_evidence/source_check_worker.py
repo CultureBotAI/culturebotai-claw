@@ -30,10 +30,13 @@ hash names without a suffix, so the name cannot decide):
   providers call on JATS. It yields the article body and tables and leaves out
   the front matter, so title and abstract wording is absent from its text.
 - `html` (`text/html`): `HTMLExtractor().extract_full_text`, the call the
-  validator's full-text fetcher makes on a downloaded page. It returns an
-  identifiable research body only, without navigation, header, footer, aside,
-  abstract or bibliography, and nothing for a page it cannot recognise as an
-  article. A validator without that method (0.2.1, say) gives
+  validator's full-text fetcher makes on a downloaded page. It returns the
+  publisher's article-body container if the page has one, else the whole
+  `article` or `main` element, and only when that region has a research
+  section or is a body container of two or more paragraphs. Navigation,
+  header, footer, aside, abstract and bibliography are removed; other blocks
+  inside the region, a cited-by box for instance, stay. A page with no such
+  region gives nothing. A validator without that method (0.2.1, say) gives
   `no_full_text_reader`.
 - `pdf` (`application/pdf`): `PDFExtractor(backend=config.pdf_backend).extract`,
   the call `FileSource.fetch` makes for a local PDF: all text drawn on every

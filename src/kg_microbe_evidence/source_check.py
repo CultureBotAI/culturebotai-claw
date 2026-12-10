@@ -88,8 +88,11 @@ TSV_COLUMNS = ("record", "location", "gate_reference", "source_reference", "quot
 # What the text of each format holds when read with linkml-reference-validator 0.10.0.
 TEXT_COVERAGE = {
     "xml": "the JATS body and tables, not the title, abstract or other front matter",
-    "html": "an identifiable research body only, without navigation, header, footer, aside, abstract or "
-            "bibliography; a page with no such body gives no text and is not compared",
+    "html": "the publisher's article-body container if the page has one, else the whole article or main "
+            "element, kept only when it has a research section (introduction, methods, results, discussion "
+            "and the like) or is a body container of two or more paragraphs; navigation, header, footer, aside, "
+            "abstract and bibliography are removed, but other blocks inside that region, such as a cited-by "
+            "box, stay; a page with no such region gives no text and is not compared",
     "pdf": "all text drawn on every page, running heads, footers and stamps included",
     "text": "the whole file decoded as UTF-8, markup included (text/plain and text/markdown)",
 }
@@ -199,7 +202,10 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig, source_map
             continue
         mapped = [reference for reference in references if reference in entries]
         candidates = [reference for reference in mapped if reference.startswith("PMID:")] or mapped
-        if row["reference"] in entries and candidates != [row["reference"]]:
+        # An unsupported reference is the raw value the gate could not read as
+        # a PMID or a DOI (`PMID:12` in a `doi` slot, say), not a citation.
+        if (row["verdict"] != "UNSUPPORTED_REFERENCE" and row["reference"] in entries
+                and candidates != [row["reference"]]):
             raise EvidenceError(f"{where}: the references read here do not give the gate's reference")
         if not candidates:
             scope.append("not_in_source_map")

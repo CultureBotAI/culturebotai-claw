@@ -7,8 +7,8 @@ through the command's isolated environment skip where that environment cannot
 be built offline, as on a fresh CI runner. This script runs the same worker,
 through the same isolated `uv run --with linkml-reference-validator==0.10.0`
 environment the command uses, on synthetic files made in a temporary
-directory: JATS XML, Markdown, plain text, an HTML research article, an HTML
-page with no article body, a one-page PDF, a PDF holding only a download
+directory: JATS XML, Markdown, plain text, an HTML research article with a
+cited-by box inside it, an HTML page with no article body, a one-page PDF, a PDF holding only a download
 stamp, a truncated PDF, an archive with an unsupported media type, and XML
 declared as PDF; and a quote made only of bracketed text.
 
@@ -40,7 +40,8 @@ JATS = (b'<?xml version="1.0"?><article><front><article-meta><abstract><p>Front 
         + b"</p></sec></body></article>")
 NOTES = f"# Synthetic notes\n\n{BODY}\n".encode()
 HTML = ("<!DOCTYPE html><html><body><nav>Menu</nav><article><section class=\"abstract\"><p>Front matter "
-        f"epsilon appears here.</p></section><h2>Results</h2><p>{BODY}</p></article></body></html>").encode()
+        f"epsilon appears here.</p></section><h2>Results</h2><p>{BODY}</p><div class=\"cited-by\"><p>Cited by: "
+        "Chi binds omega in another synthetic study.</p></div></article></body></html>").encode()
 FURNITURE = (b"<!DOCTYPE html><html><body><nav>Menu</nav><div class=\"similar\"><p>Similar articles: "
              b"Omega binds psi in a synthetic study.</p><p>Cited by: a synthetic review.</p></div>"
              b"<footer>Synthetic publisher</footer></body></html>")
@@ -83,6 +84,7 @@ CASES = [
     ("html_navigation", HTML, "text/html", "Menu Gamma"),
     ("html_abstract", HTML, "text/html", "Front matter epsilon appears here"),
     ("html_no_article_body", FURNITURE, "text/html", "Similar articles"),
+    ("html_cited_by_inside_article", HTML, "text/html", "Chi binds omega"),
     ("pdf", pdf(BODY), "application/pdf", "Gamma reduces delta"),
     ("pdf_download_stamp_only", pdf(STAMP), "application/pdf", "synthetic reader"),
     ("pdf_truncated", b"%PDF-1.7 truncated", "application/pdf", "Gamma reduces delta"),

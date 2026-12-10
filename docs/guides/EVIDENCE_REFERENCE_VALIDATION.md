@@ -307,7 +307,7 @@ holds decides what a match or a no match means:
 | Media type | Reader | What its text holds |
 |---|---|---|
 | `application/xml`, `text/xml` | `XMLExtractor.extract`, as the validator's PMC and Europe PMC full-text providers call it on JATS | the article body and tables, without title or abstract, so an abstract-only quote finds no match here; the gate already compares the abstract |
-| `text/html` | `HTMLExtractor().extract_full_text`, as the validator's full-text fetcher calls it on a downloaded page | an identifiable research body only, without navigation, header, footer, aside, abstract or bibliography; a page with no such body, a landing page or a list of other papers, gives no text and is not compared |
+| `text/html` | `HTMLExtractor().extract_full_text`, as the validator's full-text fetcher calls it on a downloaded page | the publisher's article-body container if the page has one, else the whole `article` or `main` element, kept only when it has a research section (introduction, methods, results, discussion and the like) or is a body container of two or more paragraphs; navigation, header, footer, aside, abstract and bibliography are removed, but other blocks inside that region, such as a cited-by box, stay; a page with no such region, a landing page or a list of other papers, gives no text and is not compared |
 | `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF | all text drawn on every page, running heads, footers and download stamps included |
 | `text/plain`, `text/markdown` | the bytes decoded as UTF-8, as `FileSource` reads a local text or Markdown file; the validator registers no text extractor | the whole file, markup included |
 
