@@ -218,7 +218,7 @@ def _kill_group(process: subprocess.Popen[str]) -> None:
 
 
 def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[str, str],
-               timeout: float) -> str:
+               timeout: float, label: str = "replay worker") -> str:
     """Run the worker in a process group of its own and return its stdout.
 
     If it has not finished within `timeout` seconds, the whole group (uv and
@@ -234,14 +234,14 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
             stdout, stderr = process.communicate(payload, timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill_group(process)
-            raise EvidenceError(f"replay worker did not finish within {timeout:g} s and was stopped; "
+            raise EvidenceError(f"{label} did not finish within {timeout:g} s and was stopped; "
                                 "building its environment may have been waiting on a uv lock or "
                                 "the package index (see --worker-timeout)") from None
         except BaseException:
             _kill_group(process)
             raise
     if process.returncode:
-        raise EvidenceError(f"replay worker exited {process.returncode}: {worker_diagnostic(stderr)}")
+        raise EvidenceError(f"{label} exited {process.returncode}: {worker_diagnostic(stderr)}")
     return stdout
 
 

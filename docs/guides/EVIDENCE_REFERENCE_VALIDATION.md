@@ -284,7 +284,9 @@ map's references that no quoted item cites. A record the gate could not read
 is listed in the JSON summary by path, never by its error message, as in the
 replay, and makes the command exit 2. The worker is sent paths,
 hashes and quotes and sends back verdicts, reason codes, hashes and character
-counts only, so no article text is written or printed. The command exits 0
+counts only, so no article text is written or printed. An error the worker
+does not expect is reported by its class name alone, because its message or
+traceback could quote the file or the quote. The command exits 0
 for any counts and 2 when it cannot stand behind them.
 
 ## The MIM canary

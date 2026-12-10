@@ -175,7 +175,7 @@ def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None,
                        if key not in {"VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "UV_PROJECT_ENVIRONMENT"}}
         with tempfile.TemporaryDirectory(prefix="evidence-source-check-") as directory:
             stdout = run_worker(worker_command(version, python, WORKER), payload, cwd=directory,
-                                env=environment, timeout=timeout)
+                                env=environment, timeout=timeout, label="source check worker")
         return parse_worker_output(stdout, jobs, version)
     return match
 

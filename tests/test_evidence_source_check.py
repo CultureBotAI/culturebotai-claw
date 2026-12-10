@@ -7,6 +7,7 @@ installs, through the worker the command uses.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import shutil
 import subprocess
@@ -406,6 +407,29 @@ def test_worker_stops_when_a_file_changed_after_the_map_was_read(tmp_path, insta
                                            "application/xml")])
     assert completed.returncode == 2 and completed.stdout == ""
     assert "no longer has the sha256" in completed.stderr
+
+
+def test_worker_names_an_unexpected_error_by_its_class_only(monkeypatch, capsys):
+    from kg_microbe_evidence import source_check_worker
+
+    def explode(expected_version, lines):
+        raise RuntimeError("Omicron binds sigma")
+
+    monkeypatch.setattr(source_check_worker, "run", explode)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert source_check_worker.main(["0.10.0"]) == 2
+    out, err = capsys.readouterr()
+    assert err == "source check worker: unexpected RuntimeError; its message is withheld\n"
+    assert "Omicron" not in out + err
+
+
+def test_a_worker_failure_is_reported_under_the_source_checks_name(monkeypatch):
+    refusal = "source check worker: unexpected RuntimeError; its message is withheld"
+    script = f"import sys; print({refusal!r}, file=sys.stderr); sys.exit(2)"
+    monkeypatch.setattr(source_check, "worker_command", lambda *args: [sys.executable, "-I", "-c", script])
+    with pytest.raises(EvidenceError) as raised:
+        source_check.uv_matcher("0.10.0")([Job(0, "PMID:1", "q", "/x", "0" * 64, "text/plain")])
+    assert str(raised.value) == f"source check worker exited 2: {refusal}"
 
 
 def test_worker_refuses_a_different_validator_version(tmp_path, installed):

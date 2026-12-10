@@ -187,6 +187,12 @@ def main(argv: list[str] | None = None) -> int:
     except WorkerError as exc:
         print(f"source check worker: {exc}", file=sys.stderr)
         return 2
+    except Exception as exc:
+        # The message or traceback of an error from the validator or a reader
+        # could quote the article or the quote, so only the class is named.
+        print(f"source check worker: unexpected {type(exc).__name__}; its message is withheld",
+              file=sys.stderr)
+        return 2
     sys.stdout.write("".join(json.dumps(row, sort_keys=True) + "\n" for row in output))
     return 0
 
