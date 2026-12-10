@@ -6,8 +6,11 @@ fetches anything; the worker tests run the validator the dev extra installs.
 from __future__ import annotations
 
 import json
+import os
+import platform
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -20,16 +23,27 @@ ABSTRACT = "Alpha binds beta in synthetic cells. The reactivation of gamma was r
 CACHE = (f"# PMID:1\n\n**Title:** A synthetic title.\n\n## Abstract\n\n{ABSTRACT}\n\n"
          "## Curator notes\nAn invented note that is not source text.\n")
 # Gate verdict, then what the injected matcher answers for the raw quote.
+# Rows the gate did not compare sit between compared ones, so a compared row's
+# position among the pairs never equals its row number; neighbouring compared
+# rows get different answers; and OK and SNIPPET_NOT_IN_SOURCE have different
+# item, match and no-match counts (3/2/1 against 4/1/3).
 ITEMS = [
-    ({"reference": "PMID:1", "snippet": "Alpha  binds\nbeta"}, "OK", (True, "match")),
-    ({"reference": "PMID:1", "snippet": "activation of gamma"}, "OK", (False, "inside_longer_word")),
-    ({"reference": "PMID:1", "snippet": "Alpha binds [the] beta"}, "SNIPPET_NOT_IN_SOURCE", (True, "match")),
-    ({"reference": "PMID:1", "snippet": "Delta was absent"}, "SNIPPET_NOT_IN_SOURCE", (False, "part_not_found")),
     ({"reference": "PMID:2", "snippet": "Alpha binds beta"}, "MISSING_CACHE", None),
+    ({"reference": "PMID:1", "snippet": "Alpha  binds\nbeta"}, "OK", (True, "match")),
+    ({"reference": "PMID:1", "snippet": "Delta was absent"}, "SNIPPET_NOT_IN_SOURCE", (False, "part_not_found")),
+    ({"snippet": "Gamma was rapid"}, "MISSING_REFERENCE", None),
+    ({"reference": "PMID:1", "snippet": "Alpha binds [the] beta"}, "SNIPPET_NOT_IN_SOURCE", (True, "match")),
     ({"reference": "PMID:1"}, "NO_QUOTE", None),
+    ({"reference": "PMID:1", "snippet": "activation of gamma"}, "OK", (False, "inside_longer_word")),
+    ({"reference": "PMID:1", "snippet": "binds beta in synthetic"}, "OK", (True, "match")),
+    ({"reference": "PMID:1", "snippet": "Epsilon was present"}, "SNIPPET_NOT_IN_SOURCE", (False, "part_not_found")),
+    ({"reference": "PMID:1", "snippet": "Zeta"}, "SNIPPET_NOT_IN_SOURCE", (False, "too_short")),
 ]
+COMPARED_ROWS = [1, 2, 4, 6, 7, 8, 9]
 CONFIG = EvidenceConfig("references_cache", reference_fields=("reference",), snippet_fields=("snippet",))
 LEDGER = "record\treference\tverdict\tquote_sha256\tissue\n"
+HEADER = {"validator": replay.VALIDATOR, "version": "fake", "python": "3.0.0-fake",
+          "distributions": {"linkml-reference-validator": "fake"}}
 
 
 def mech(root: Path, items: list[dict], record: str = "data/r.yaml") -> Path:
@@ -48,8 +62,7 @@ class FakeMatcher:
 
     def __call__(self, pairs):
         self.calls.append(list(pairs))
-        return MatchRun({"validator": replay.VALIDATOR, "version": "fake"},
-                        {pair.id: self.answers[pair.quote] for pair in pairs})
+        return MatchRun(HEADER, {pair.id: self.answers[pair.quote] for pair in pairs})
 
 
 @pytest.fixture
@@ -68,34 +81,37 @@ def test_gate_verdicts_are_the_gates_own(fixture):
 def test_tables_count_each_direction_of_disagreement(fixture):
     root, matcher = fixture
     summary = replay.replay(*replay.collect(root, ["data/*.yaml"], CONFIG), matcher)
-    assert summary["gate_ok"] == {"items": 2, "match": 1, "no_match": 1,
+    assert summary["gate_ok"] == {"items": 3, "match": 2, "no_match": 1,
                                   "no_match_reasons": {"inside_longer_word": 1}}
     assert summary["gate_failing"] == {
-        "SNIPPET_NOT_IN_SOURCE": {"items": 2, "match": 1, "no_match": 1,
-                                  "no_match_reasons": {"part_not_found": 1}},
-        "not_compared_no_source_text": {"MISSING_CACHE": 1},
+        "SNIPPET_NOT_IN_SOURCE": {"items": 4, "match": 1, "no_match": 3,
+                                  "no_match_reasons": {"part_not_found": 2, "too_short": 1}},
+        "not_compared": {"MISSING_REFERENCE": 1, "MISSING_CACHE": 1},
     }
-    assert [row["replay"] for row in summary["rows"]] == [
-        "match", "no_match", "match", "no_match", "not_compared", "not_compared"]
-    assert [row["quote_bearing"] for row in summary["rows"]] == ["yes"] * 5 + ["no"]
+    # Each answer lands on the row it was given for, not on the row at its position.
+    assert [(row["replay"], row["reason"]) for row in summary["rows"]] == [
+        ("not_compared", ""), ("match", "match"), ("no_match", "part_not_found"), ("not_compared", ""),
+        ("match", "match"), ("not_compared", ""), ("no_match", "inside_longer_word"), ("match", "match"),
+        ("no_match", "part_not_found"), ("no_match", "too_short")]
+    assert [row["quote_bearing"] for row in summary["rows"]] == ["yes"] * 5 + ["no"] + ["yes"] * 4
 
 
 def test_matcher_gets_the_raw_quote_and_only_the_abstract_body(fixture):
     root, matcher = fixture
     replay.replay(*replay.collect(root, ["data/*.yaml"], CONFIG), matcher)
     (pairs,) = matcher.calls
-    assert [pair.id for pair in pairs] == [0, 1, 2, 3]
+    assert [pair.id for pair in pairs] == COMPARED_ROWS  # row numbers, not positions
     assert pairs[0].quote == "Alpha  binds\nbeta"  # not normalized on claw's side
     assert {pair.source for pair in pairs} == {ABSTRACT}
     assert {pair.reference for pair in pairs} == {"PMID:1"}
 
 
 @pytest.mark.parametrize(("row", "field", "value", "message"), [
-    (0, "quote_sha256", "0" * 64, "quote does not hash"),
-    (0, "cache_sha256", "0" * 64, "cache does not hash"),
-    (0, "verdict", "SNIPPET_NOT_IN_SOURCE", "does not reproduce the gate verdict"),
+    (1, "quote_sha256", "0" * 64, "quote does not hash"),
+    (1, "cache_sha256", "0" * 64, "cache does not hash"),
+    (1, "verdict", "SNIPPET_NOT_IN_SOURCE", "does not reproduce the gate verdict"),
     (2, "verdict", "OK", "does not reproduce the gate verdict"),
-    (0, "location", "$.evidence[9]", "changed after the gate read it"),
+    (1, "location", "$.evidence[99]", "changed after the gate read it"),
 ])
 def test_a_pair_that_differs_from_the_gate_row_is_refused(fixture, monkeypatch, row, field, value, message):
     root, _ = fixture
@@ -129,10 +145,11 @@ def test_nothing_comparable_reports_zero_without_calling_the_matcher(tmp_path):
 
     summary = replay.replay(*replay.collect(root, ["data/*.yaml"], CONFIG), never)
     assert summary["gate_ok"]["items"] == summary["gate_ok"]["match"] == summary["gate_ok"]["no_match"] == 0
-    assert summary["gate_failing"]["not_compared_no_source_text"] == {"MISSING_CACHE": 1}
-    rendered = replay.render({"mech": "m", "repository": "o/r", "revision": "0" * 40, **summary})
+    assert summary["gate_failing"]["not_compared"] == {"MISSING_CACHE": 1}
+    rendered = replay.render({"mech": "m", "repository": "o/r", "revision": "0" * 40,
+                              "input_state": "checkout working tree", **summary})
     assert rendered["tsv"].splitlines()[0].split("\t") == list(replay.TSV_COLUMNS)
-    assert "not run" in rendered["md"]
+    assert "Matcher: linkml-reference-validator not run." in rendered["md"].splitlines()
 
 
 def test_worker_runs_isolated_with_the_requested_validator():
@@ -144,18 +161,32 @@ def test_worker_runs_isolated_with_the_requested_validator():
     assert replay.worker_command("0.10.0", "3.13")[6:8] == ["--python", "3.13"]
 
 
+GOOD_HEADER = ('{"validator": "linkml-reference-validator", "version": "0.10.0", "python": "3.13.0", '
+               '"distributions": {"linkml-reference-validator": "0.10.0"}}\n')
+
+
 @pytest.mark.parametrize(("text", "message"), [
     ('{"validator": "linkml-reference-validator", "version": "0.2.1"}\n', "did not report"),
-    ('{"validator": "linkml-reference-validator", "version": "0.10.0"}\n'
-     '{"id": 0, "found": true, "reason": "match"}\n{"id": 0, "found": true, "reason": "match"}\n',
+    ('{"validator": "linkml-reference-validator", "version": "0.10.0", "python": "3.13.0"}\n'
+     '{"id": 0, "found": true, "reason": "match"}\n', "Python version and distributions"),
+    ('{"validator": "linkml-reference-validator", "version": "0.10.0", '
+     '"distributions": {"linkml-reference-validator": "0.10.0"}}\n'
+     '{"id": 0, "found": true, "reason": "match"}\n', "Python version and distributions"),
+    (GOOD_HEADER + '{"id": 0, "found": true, "reason": "match"}\n{"id": 0, "found": true, "reason": "match"}\n',
      "malformed or repeated"),
-    ('{"validator": "linkml-reference-validator", "version": "0.10.0"}\n'
-     '{"id": 0, "found": "yes", "reason": "match"}\n', "malformed or repeated"),
-    ('{"validator": "linkml-reference-validator", "version": "0.10.0"}\n', "every pair"),
+    (GOOD_HEADER + '{"id": 0, "found": "yes", "reason": "match"}\n', "malformed or repeated"),
+    (GOOD_HEADER, "every pair"),
 ])
 def test_worker_output_must_answer_each_pair_once(text, message):
     with pytest.raises(EvidenceError, match=message):
         replay.parse_worker_output(text, [Pair(0, "PMID:1", "q", "s")], "0.10.0")
+
+
+def test_worker_output_keeps_the_header_it_was_given():
+    run = replay.parse_worker_output(GOOD_HEADER + '{"id": 0, "found": true, "reason": "match"}\n',
+                                     [Pair(0, "PMID:1", "q", "s")], "0.10.0")
+    assert run.validator["python"] == "3.13.0"
+    assert run.validator["distributions"] == {"linkml-reference-validator": "0.10.0"}
 
 
 def run_worker(expected: str, pairs: list[Pair]) -> subprocess.CompletedProcess:
@@ -176,6 +207,11 @@ def test_worker_protocol_against_the_installed_validator():
     assert run.results == {0: (True, "match"), 1: (False, run.results[1][1])}
     assert run.results[1][1] != "match"
     assert "Alpha" not in completed.stdout and "Delta" not in completed.stdout
+    # The header records the interpreter and what was importable, as run.
+    assert run.validator["python"] == platform.python_version()
+    assert run.validator["python_implementation"] == platform.python_implementation()
+    assert run.validator["distributions"]["linkml-reference-validator"] == installed
+    assert run.validator["distributions"]["pyyaml"] == version("PyYAML")
 
 
 def test_worker_refuses_a_different_validator_version():
@@ -185,23 +221,85 @@ def test_worker_refuses_a_different_validator_version():
     assert "expected 0.0.0" in completed.stderr
 
 
-def test_worker_refuses_network_once_blocked():
+def test_block_network_refuses_each_named_call():
+    # Every call the worker's docstring names, in a fresh interpreter. The
+    # datagram socket exists before the block, as one made earlier would.
     code = (
-        "import importlib.util, socket, sys\n"
+        "import _socket, importlib.util, socket, sys, urllib.error, urllib.request\n"
         "spec = importlib.util.spec_from_file_location('w', sys.argv[1])\n"
         "worker = importlib.util.module_from_spec(spec); spec.loader.exec_module(worker)\n"
+        "existing = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
         "worker.block_network()\n"
-        "for attempt in (lambda: socket.create_connection(('127.0.0.1', 9)),\n"
-        "                lambda: socket.getaddrinfo('localhost', 80),\n"
-        "                lambda: socket.socket().connect(('127.0.0.1', 9))):\n"
+        "local = ('127.0.0.1', 9)\n"
+        "attempts = {\n"
+        "    'socket.socket': lambda: socket.socket(),\n"
+        "    '_socket.socket': lambda: _socket.socket(),\n"
+        "    'create_connection': lambda: socket.create_connection(local),\n"
+        "    'connect': lambda: existing.connect(local),\n"
+        "    'connect_ex': lambda: existing.connect_ex(local),\n"
+        "    'sendto': lambda: existing.sendto(b'x', local),\n"
+        "    'sendmsg': lambda: existing.sendmsg([b'x'], [], 0, local),\n"
+        "    'urlopen': lambda: urllib.request.urlopen('http://127.0.0.1:9/', timeout=1),\n"
+        "}\n"
+        "for module in (socket, _socket):\n"
+        "    for call, arguments in (('getaddrinfo', ('localhost', 80)), ('gethostbyname', ('localhost',)),\n"
+        "                            ('gethostbyname_ex', ('localhost',)), ('gethostbyaddr', ('127.0.0.1',)),\n"
+        "                            ('getnameinfo', (local, 0))):\n"
+        "        attempts[f'{module.__name__}.{call}'] = (\n"
+        "            lambda m=module, c=call, a=arguments: getattr(m, c)(*a))\n"
+        "for name, attempt in attempts.items():\n"
         "    try:\n"
         "        attempt()\n"
+        "        print(name, 'allowed')\n"
+        "    except urllib.error.URLError as exc:\n"
+        "        print(name, exc.reason)\n"
         "    except OSError as exc:\n"
-        "        print(exc)\n"
+        "        print(name, exc)\n"
     )
     completed = subprocess.run([sys.executable, "-I", "-c", code, str(replay.WORKER)],
                                text=True, capture_output=True, check=True)
-    assert completed.stdout.splitlines() == ["network access is disabled in the replay worker"] * 3
+    names = ["socket.socket", "_socket.socket", "create_connection", "connect", "connect_ex", "sendto",
+             "sendmsg", "urlopen"] + [f"{module}.{call}" for module in ("socket", "_socket")
+                                      for call in ("getaddrinfo", "gethostbyname", "gethostbyname_ex",
+                                                   "gethostbyaddr", "getnameinfo")]
+    assert completed.stdout.splitlines() == [f"{name} network access is disabled in the replay worker"
+                                             for name in names]
+
+
+UV_UNSATISFIABLE = (
+    "  \N{MULTIPLICATION SIGN} No solution found when resolving `--with` dependencies:\n"
+    "  \N{BOX DRAWINGS LIGHT ARC UP AND RIGHT}\N{BOX DRAWINGS LIGHT HORIZONTAL}"
+    "\N{BLACK RIGHT-POINTING TRIANGLE} Because linkml-reference-validator==9.9.9 needs to be\n"
+    "      downloaded from a registry, we can conclude that your requirements are unsatisfiable.\n\n"
+    "      hint: Packages were unavailable because the network was disabled. When\n"
+    "      the network is disabled, registry packages may only be read from the\n      cache.\n")
+
+
+@pytest.mark.parametrize(("stderr", "line"), [
+    (UV_UNSATISFIABLE, "No solution found when resolving `--with` dependencies:"),
+    ("warning: Failed to hardlink files; falling back to full copy.\n"
+     "replay worker: linkml-reference-validator 0.2.1 is installed; expected 0.10.0\n",
+     "replay worker: linkml-reference-validator 0.2.1 is installed; expected 0.10.0"),
+    ("Traceback (most recent call last):\n  File \"replay_worker.py\", line 1, in <module>\n"
+     "ModuleNotFoundError: No module named 'linkml_reference_validator'\n",
+     "ModuleNotFoundError: No module named 'linkml_reference_validator'"),
+    ("\n\n", "no diagnostic on stderr"),
+])
+def test_worker_failure_names_the_line_that_says_what_failed(stderr, line):
+    assert replay.worker_diagnostic(stderr) == line
+
+
+def fake_worker(monkeypatch, code: str) -> None:
+    """Stand a plain interpreter in for `uv run ... replay_worker.py`; nothing is installed."""
+    monkeypatch.setattr(replay, "worker_command",
+                        lambda version, python=None: [sys.executable, "-I", "-c", code])
+
+
+def test_a_failed_worker_reports_the_first_line_of_its_error(monkeypatch):
+    fake_worker(monkeypatch, f"import sys; sys.stderr.write({UV_UNSATISFIABLE!r}); sys.exit(1)")
+    with pytest.raises(EvidenceError) as raised:
+        replay.uv_matcher("0.10.0")([Pair(0, "PMID:1", "q", "s")])
+    assert str(raised.value) == "replay worker exited 1: No solution found when resolving `--with` dependencies:"
 
 
 def git(root: Path, *args: str) -> str:
@@ -209,8 +307,10 @@ def git(root: Path, *args: str) -> str:
                            "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def test_cli_writes_tables_for_a_manifest_mech(tmp_path, capsys):
+def habitat_checkout(tmp_path: Path, extra: dict[str, str] | None = None) -> Path:
     root = mech(tmp_path / "HabitatMech", [item for item, _, _ in ITEMS], "data/habitats/r.yaml")
+    for relative, text in (extra or {}).items():
+        (root / relative).write_text(text)
     (root / "curation").mkdir()
     (root / "curation/evidence_known_findings.tsv").write_text(LEDGER)
     git(root, "init", "-b", "main")
@@ -219,19 +319,98 @@ def test_cli_writes_tables_for_a_manifest_mech(tmp_path, capsys):
     git(root, "remote", "add", "origin", "https://github.com/CultureBotAI/HabitatMech.git")
     git(root, "add", ".")
     git(root, "commit", "-m", "Synthetic records")
+    return root
+
+
+def test_a_worker_that_does_not_finish_is_stopped_with_what_it_started(tmp_path, monkeypatch, capsys):
+    root = habitat_checkout(tmp_path)
+    pid_file = tmp_path / "grandchild.pid"
+    # Like uv waiting on a lock while a process of its own runs on.
+    fake_worker(monkeypatch, (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n"))
+    started = time.monotonic()
+    code = replay.main(["--mech", "habitatmech", "--root", str(root), "--output-dir", str(tmp_path / "out"),
+                        "--worker-timeout", "5"])
+    assert code == 2
+    assert time.monotonic() - started < 30
+    assert "replay worker did not finish within 5 s and was stopped" in capsys.readouterr().err
+    grandchild = int(pid_file.read_text())
+    for _ in range(50):  # once its parent is killed, init reaps it
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("a process the worker started outlived the timeout")
+
+
+def test_worker_timeout_must_be_positive(tmp_path, capsys):
+    code = replay.main(["--mech", "habitatmech", "--root", str(tmp_path), "--output-dir", str(tmp_path / "o"),
+                        "--worker-timeout", "0"], matcher=FakeMatcher({}))
+    assert code == 2
+    assert "positive number of seconds" in capsys.readouterr().err
+
+
+def run_cli(tmp_path: Path, root: Path) -> tuple[int, dict[str, str]]:
     matcher = FakeMatcher({item["snippet"]: answer for item, _, answer in ITEMS if answer})
     out = tmp_path / "out"
     code = replay.main(["--mech", "habitatmech", "--root", str(root), "--output-dir", str(out)],
                        matcher=matcher)
+    return code, {suffix: (out / f"evidence_replay_habitatmech.{suffix}").read_text()
+                  for suffix in ("tsv", "json", "md")}
+
+
+def test_cli_writes_tables_for_a_manifest_mech(tmp_path, capsys):
+    root = habitat_checkout(tmp_path)
+    code, files = run_cli(tmp_path, root)
     assert code == 0
-    summary = json.loads((out / "evidence_replay_habitatmech.json").read_text())
+    summary = json.loads(files["json"])
     assert summary["revision"] == git(root, "rev-parse", "HEAD")
-    assert (summary["gate_ok"]["match"], summary["gate_ok"]["no_match"]) == (1, 1)
-    rows = (out / "evidence_replay_habitatmech.tsv").read_text().splitlines()
+    assert summary["input_state"] == "checkout working tree"
+    assert (summary["gate_ok"]["items"], summary["gate_ok"]["match"], summary["gate_ok"]["no_match"]) == (3, 2, 1)
+    assert summary["validator"] == HEADER  # the worker's header, interpreter and distributions included
+    assert summary["unreadable_records"] == []
+    rows = files["tsv"].splitlines()
     assert len(rows) == 1 + len(ITEMS)
     assert "Alpha" not in "\n".join(rows)
-    assert "| 2 | 1 | 1 |" in (out / "evidence_replay_habitatmech.md").read_text()
-    assert "gate OK 2 -> validator match 1, no match 1" in capsys.readouterr().out
+    md = files["md"].splitlines()
+    assert md[md.index("| Gate OK | Validator match | Validator no match |") + 2] == "| 3 | 2 | 1 |"
+    failing = md.index("| Gate verdict | Items | Validator match | Validator no match |")
+    assert md[failing + 2:failing + 5] == ["| SNIPPET_NOT_IN_SOURCE | 4 | 1 | 3 |",
+                                           "| MISSING_REFERENCE | 1 | not compared | |",
+                                           "| MISSING_CACHE | 1 | not compared | |"]
+    assert "no source text" not in files["md"]
+    assert f"Repository CultureBotAI/HabitatMech at {summary['revision']}; input: checkout working tree." in md
+    assert "Matcher: linkml-reference-validator fake on Python 3.0.0-fake." in md
+    assert ("gate OK 3 -> validator match 2, no match 1; SNIPPET_NOT_IN_SOURCE 4 -> validator match 1, no match 3"
+            in capsys.readouterr().out)
+
+
+def test_unreadable_records_are_reported_by_path_and_position_only(tmp_path, capsys):
+    root = habitat_checkout(tmp_path, {
+        "data/habitats/duplicate.yaml": ("id: R2\nevidence:\n  - reference: PMID:1\n"
+                                         "    snippet: MARKER-one\n    snippet: MARKER-two\n"),
+        "data/habitats/unterminated.yaml": 'id: R3\nevidence:\n  - reference: PMID:1\n    snippet: "MARKER-open\n',
+    })
+    code, files = run_cli(tmp_path, root)
+    assert code == 2
+    assert "2 records could not be read" in capsys.readouterr().err
+    assert json.loads(files["json"])["unreadable_records"] == [
+        {"record": "data/habitats/duplicate.yaml", "line": 5, "column": 5},
+        {"record": "data/habitats/unterminated.yaml", "line": 5, "column": 1},
+    ]
+    for text in files.values():
+        assert "MARKER" not in text
+        assert "duplicate key" not in text
+
+
+def test_a_failure_without_a_yaml_position_keeps_the_path_only():
+    assert replay.unreadable_records([{"record": "data/x.yaml", "error": "record must be a regular file"}]) == [
+        {"record": "data/x.yaml", "line": None, "column": None}]
 
 
 def test_cli_refuses_a_mech_without_the_gate(tmp_path, capsys):

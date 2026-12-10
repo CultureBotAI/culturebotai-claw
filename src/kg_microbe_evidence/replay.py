@@ -4,18 +4,29 @@ A read-only measurement for moving the comparison to the validator later. The
 gate still selects every evidence item and decides every verdict, exactly as
 `validate_corpus` does. For each item where the gate compared a quote with a
 cached abstract (verdict OK or SNIPPET_NOT_IN_SOURCE), the raw quote and the
-raw abstract body go to the validator's matcher, which runs in its own
-isolated uv environment (`replay_worker.py`), so claw's own dependency pin is
-neither used nor changed. Nothing is normalized here first: what the
-validator would decide is what gets counted.
+raw abstract body go to the validator's matcher, which runs in a separate uv
+environment (`replay_worker.py`), so claw's own dependency pin is neither used
+nor changed. Building that environment may need the package index. Nothing is
+normalized here first: what the validator would decide is what gets counted.
 
-Pairs travel over the worker's stdin and stdout, so no quote or abstract text
-is written to disk, and the validator never reads a cache of its own. The
-outputs carry hashes, verdicts and reason codes only.
+Pairs travel over the worker's stdin and stdout, and the validator never reads
+a cache of its own. None of the three output files holds quote or abstract
+text. The TSV has one row per selected evidence item: the record path, the
+item's location, the reference as the gate recorded it, the known-finding
+issue, the hashes, the verdicts and a reason code. The JSON summary holds
+counts and reason codes, the repository, revision and input state, and the
+worker's header (validator version, matching settings, Python version and the
+distributions it could import). A record the gate could not read appears there
+by its path only, with the line and column when the failure is a YAML error
+that gives them; the error message itself is never copied, because a YAML
+message quotes the offending line of the record. The Markdown table holds the
+same counts, the repository, revision and input state, the validator and
+Python versions, and the number of unreadable records.
 
 A disagreement is a finding, not a failure: the command exits 0 whatever the
 counts are, and 2 when it cannot vouch for them (unreadable records, a quote or
-cache that no longer matches the gate's hash, a worker failure).
+cache that no longer matches the gate's hash, a worker failure, or a worker that
+has not finished within `--worker-timeout` seconds).
 
     uv run python -m kg_microbe_evidence.replay --mech habitatmech \\
         --root /path/to/HabitatMech --output-dir /path/to/out
@@ -29,6 +40,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -57,6 +70,9 @@ from plugins.repository_settings import RepositoryConfigurationError, Repository
 VALIDATOR = "linkml-reference-validator"
 VALIDATOR_VERSION = "0.10.0"
 WORKER = Path(__file__).with_name("replay_worker.py")
+# Seconds the worker may take, building its environment included. A cold uv
+# cache means downloading the validator and its dependencies first.
+WORKER_TIMEOUT = 1800.0
 # The two verdicts for which the gate compared a quote with source text.
 COMPARED = ("OK", "SNIPPET_NOT_IN_SOURCE")
 TSV_COLUMNS = ("record", "location", "gate_verdict", "reference", "quote_sha256",
@@ -147,10 +163,20 @@ def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None) 
 
 
 def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> MatchRun:
-    """Read the worker's answer; every pair must be answered exactly once."""
+    """Read the worker's answer; every pair must be answered exactly once.
+
+    The header must name the validator version asked for, the worker's Python
+    version and the distributions it could import, so that every summary
+    records what actually answered.
+    """
     lines = [json.loads(line) for line in text.splitlines() if line.strip()]
     if not lines or lines[0].get("validator") != VALIDATOR or lines[0].get("version") != version:
         raise EvidenceError(f"replay worker did not report {VALIDATOR} {version}")
+    header = lines[0]
+    distributions = header.get("distributions")
+    if (not isinstance(header.get("python"), str) or not isinstance(distributions, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in distributions.items())):
+        raise EvidenceError("replay worker did not report its Python version and distributions")
     results: dict[int, tuple[bool, str]] = {}
     for row in lines[1:]:
         found, reason = row.get("found"), row.get("reason")
@@ -162,8 +188,56 @@ def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> Match
     return MatchRun(lines[0], results)
 
 
-def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None) -> Matcher:
-    """Match through the worker in an isolated uv environment."""
+_DECORATION = re.compile(r"^[^\w`'\"(\[<]+")
+
+
+def worker_diagnostic(stderr: str) -> str:
+    """The line of the worker's stderr that says what went wrong.
+
+    uv states its error first and adds hints after it, and the worker's own
+    refusal is one line, so this is the first line with a letter or digit in it,
+    skipping uv's `warning:` lines and uv's box-drawing decoration. A Python
+    traceback states its error last, so after a traceback it is the last line.
+    """
+    lines = [_DECORATION.sub("", line.strip()) for line in stderr.splitlines()]
+    lines = [line for line in lines if line and not line.startswith("warning:")]
+    if not lines:
+        return "no diagnostic on stderr"
+    if any(line.startswith("Traceback (most recent call last)") for line in lines):
+        return lines[-1]
+    return lines[0]
+
+
+def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[str, str],
+               timeout: float) -> str:
+    """Run the worker in a process group of its own and return its stdout.
+
+    If it has not finished within `timeout` seconds, the whole group (uv and
+    whatever uv started) is killed and the run fails rather than hanging on a uv
+    lock or a stalled connection to the package index.
+    """
+    with subprocess.Popen(list(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, cwd=cwd, env=dict(env),
+                          start_new_session=True) as process:
+        try:
+            stdout, stderr = process.communicate(payload, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise EvidenceError(f"replay worker did not finish within {timeout:g} s and was stopped; "
+                                "building its environment may have been waiting on a uv lock or "
+                                "the package index (see --worker-timeout)") from None
+    if process.returncode:
+        raise EvidenceError(f"replay worker exited {process.returncode}: {worker_diagnostic(stderr)}")
+    return stdout
+
+
+def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None,
+               timeout: float = WORKER_TIMEOUT) -> Matcher:
+    """Match through the worker in a separate uv environment."""
     def match(pairs: Sequence[Pair]) -> MatchRun:
         payload = "".join(json.dumps({"id": p.id, "reference": p.reference, "quote": p.quote,
                                       "source": p.source}) + "\n" for p in pairs)
@@ -172,13 +246,31 @@ def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None) -> M
         # An empty working directory: nothing the validator might look for
         # in the current directory can come from a checkout.
         with tempfile.TemporaryDirectory(prefix="evidence-replay-") as directory:
-            completed = subprocess.run(worker_command(version, python), input=payload, text=True,
-                                       capture_output=True, check=False, cwd=directory, env=environment)
-        if completed.returncode:
-            tail = completed.stderr.strip().splitlines()[-1:] or ["no diagnostic"]
-            raise EvidenceError(f"replay worker exited {completed.returncode}: {tail[0]}")
-        return parse_worker_output(completed.stdout, pairs, version)
+            stdout = run_worker(worker_command(version, python), payload, cwd=directory,
+                                env=environment, timeout=timeout)
+        return parse_worker_output(stdout, pairs, version)
     return match
+
+
+# A YAML error names its position as "  in "<unicode string>", line N, column M"
+# on a line of its own; the offending record line follows, indented further.
+_YAML_MARK = re.compile(r'^  in "<unicode string>", line (\d+), column (\d+)', re.MULTILINE)
+
+
+def unreadable_records(errors: Sequence[Mapping[str, str]]) -> list[dict[str, Any]]:
+    """Each record the gate could not read, by path and YAML position only.
+
+    The gate keeps every failure's message, and a YAML message quotes the
+    offending line of the record, which can be quote text. Only the path and,
+    for a YAML error that names a position, the line and column of its last
+    position (where the problem was found) are kept, as integers.
+    """
+    entries: list[dict[str, Any]] = []
+    for error in errors:
+        marks = _YAML_MARK.findall(error["error"])
+        line, column = (int(marks[-1][0]), int(marks[-1][1])) if marks else (None, None)
+        entries.append({"record": error["record"], "line": line, "column": column})
+    return entries
 
 
 def replay(report: Mapping[str, Any], pairs: Sequence[Pair], quote_bearing: Sequence[bool],
@@ -223,9 +315,10 @@ def replay(report: Mapping[str, Any], pairs: Sequence[Pair], quote_bearing: Sequ
                 "no_match": agreement["SNIPPET_NOT_IN_SOURCE"]["no_match"],
                 "no_match_reasons": dict(sorted((k, v) for k, v in reasons["SNIPPET_NOT_IN_SOURCE"].items()
                                                if k != "match"))},
-            "not_compared_no_source_text": {v: not_compared[v] for v in VERDICTS if not_compared[v]},
+            # Quote-bearing items the gate made no comparison for, by verdict.
+            "not_compared": {v: not_compared[v] for v in VERDICTS if not_compared[v]},
         },
-        "errors": list(report["errors"]),
+        "unreadable_records": unreadable_records(report["errors"]),
         "rows": rows,
     }
 
@@ -239,10 +332,11 @@ def render(summary: Mapping[str, Any]) -> dict[str, str]:
     ok, failing = summary["gate_ok"], summary["gate_failing"]
     snippet = failing["SNIPPET_NOT_IN_SOURCE"]
     validator = summary["validator"]
+    python = f" on Python {validator['python']}" if validator.get("python") else ""
     lines = [
         f"# Quote gate replay: {summary['mech']}", "",
-        f"Repository {summary['repository']} at {summary['revision']}; "
-        f"matcher {validator.get('validator', VALIDATOR)} {validator.get('version', 'not run')}.",
+        f"Repository {summary['repository']} at {summary['revision']}; input: {summary['input_state']}.",
+        f"Matcher: {validator.get('validator', VALIDATOR)} {validator.get('version', 'not run')}{python}.",
         f"Evidence items: {summary['evidence_items']}; quote-bearing: {summary['quote_bearing_items']}.",
         "", "## Gate OK items", "",
         "| Gate OK | Validator match | Validator no match |", "|---:|---:|---:|",
@@ -251,15 +345,18 @@ def render(summary: Mapping[str, Any]) -> dict[str, str]:
         "| Gate verdict | Items | Validator match | Validator no match |", "|---|---:|---:|---:|",
         f"| SNIPPET_NOT_IN_SOURCE | {snippet['items']} | {snippet['match']} | {snippet['no_match']} |",
     ]
-    lines.extend(f"| {verdict} | {count} | not compared: no source text | |"
-                 for verdict, count in failing["not_compared_no_source_text"].items())
+    lines.extend(f"| {verdict} | {count} | not compared | |"
+                 for verdict, count in failing["not_compared"].items())
+    if failing["not_compared"]:
+        lines.extend(["", "Not compared: the gate made no comparison for these items, so there is "
+                      "nothing to replay."])
     for title, counts in (("OK items the validator does not match", ok["no_match_reasons"]),
                           ("SNIPPET_NOT_IN_SOURCE items it does not match", snippet["no_match_reasons"])):
         if counts:
             lines.extend(["", f"Reasons, {title}: " + ", ".join(f"{k} {v}" for k, v in counts.items()) + "."])
-    if summary["errors"]:
-        lines.extend(["", f"Input errors: {len(summary['errors'])} records could not be read; "
-                      "their items are not counted."])
+    if summary["unreadable_records"]:
+        lines.extend(["", f"Input errors: {len(summary['unreadable_records'])} records could not be "
+                      "read; their items are not counted. The JSON summary lists them by path."])
     public = {key: value for key, value in summary.items() if key != "rows"}
     return {"tsv": buffer.getvalue(), "json": json.dumps(public, indent=2, sort_keys=True) + "\n",
             "md": "\n".join(lines) + "\n"}
@@ -273,8 +370,13 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--validator-version", default=VALIDATOR_VERSION)
     parser.add_argument("--python", help="interpreter request passed to uv for the worker environment")
+    parser.add_argument("--worker-timeout", type=float, default=WORKER_TIMEOUT, metavar="SECONDS",
+                        help="stop the worker, environment build included, after this many seconds "
+                             f"(default {WORKER_TIMEOUT:g})")
     args = parser.parse_args(argv)
     try:
+        if not args.worker_timeout > 0:
+            raise EvidenceError("--worker-timeout must be a positive number of seconds")
         mech = load_fleet_manifest().mechs.get(args.mech)
         if mech is None:
             raise EvidenceError(f"unknown Mech: {args.mech}")
@@ -286,7 +388,7 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
         revision = target.open().head.commit.hexsha
         report, pairs, quote_bearing = collect(target.path, mech.record_globs, config)
         summary = replay(report, pairs, quote_bearing,
-                         matcher or uv_matcher(args.validator_version, args.python))
+                         matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
                    "input_state": "checkout working tree", **summary}
         output = args.output_dir.expanduser().resolve()
@@ -300,8 +402,8 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
     print(f"{mech.key} at {revision}: gate OK {ok['items']} -> validator match {ok['match']}, "
           f"no match {ok['no_match']}; SNIPPET_NOT_IN_SOURCE {snippet['items']} -> validator match "
           f"{snippet['match']}, no match {snippet['no_match']}")
-    if summary["errors"]:
-        print(f"  {len(summary['errors'])} records could not be read", file=sys.stderr)
+    if summary["unreadable_records"]:
+        print(f"  {len(summary['unreadable_records'])} records could not be read", file=sys.stderr)
         return 2
     return 0
 

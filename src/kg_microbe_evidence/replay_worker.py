@@ -1,19 +1,26 @@
 """Match quotes with linkml-reference-validator inside its own environment.
 
-Run by `kg_microbe_evidence.replay` as `python -I replay_worker.py VERSION` in
-an isolated environment that holds only the validator and its dependencies,
-never claw. It reads one JSON object per line on stdin, `{"id", "reference",
-"quote", "source"}`, and writes one per line on stdout: first a header naming
-the installed validator version and the matching settings it ran with, then
-`{"id", "found", "reason"}` for each input line. No quote or source text is
-written back.
+Run by `kg_microbe_evidence.replay` as `python -I replay_worker.py VERSION` in a
+separate uv environment whose only requested package is the validator. What
+that environment can import is recorded, not assumed. The worker reads one JSON
+object per line on stdin, `{"id", "reference", "quote", "source"}`, and writes
+one per line on stdout: first a header naming the installed validator version,
+the matching settings it ran with, the Python version, and every distribution
+on its import path with its version; then `{"id", "found", "reason"}` for each
+input line. No quote or source text is written back.
 
 Matching goes through `SupportingTextValidator.find_text_in_reference` with
 the validator's default configuration, the public method that compares a quote
 with text already in hand. `validate()` is never called, because it looks the
-reference up through the validator's fetcher. Socket connections and name
-lookups are refused once the validator is imported, so a code path that tried
-to reach the network would fail rather than fetch.
+reference up through the validator's fetcher.
+
+`block_network()` makes Python's socket layer refuse network access: creating a
+socket with `socket.socket` or `_socket.socket`; `connect`, `connect_ex`,
+`sendto` and `sendmsg` on an existing socket; and the name lookups in
+`LOOKUPS` in both `socket` and `_socket`. `run()` calls it before importing
+the validator. It covers libraries that reach the network through that layer,
+such as urllib, http.client and requests; it does not cover native code or a
+child process that opens a connection itself.
 
 The file imports nothing from claw: under `-I` its own directory is not on the
 import path, so it cannot pick up the claw package it ships in.
@@ -21,10 +28,13 @@ import path, so it cannot pick up the claw package it ships in.
 
 from __future__ import annotations
 
+import _socket
 import json
+import platform
+import re
 import socket
 import sys
-from importlib.metadata import version
+from importlib.metadata import distributions, version
 from typing import Any
 
 DISTRIBUTION = "linkml-reference-validator"
@@ -51,6 +61,12 @@ REASONS = (
 )
 
 
+# Name lookups refused in both `socket` and `_socket`.
+LOOKUPS = ("getaddrinfo", "gethostbyname", "gethostbyname_ex", "gethostbyaddr", "getnameinfo")
+# Calls that address a peer from a socket that already exists.
+PEER_CALLS = ("connect", "connect_ex", "sendto", "sendmsg")
+
+
 class WorkerError(RuntimeError):
     """The worker cannot produce a trustworthy answer for every input."""
 
@@ -60,11 +76,27 @@ def _refuse(*args: object, **kwargs: object) -> Any:
 
 
 def block_network() -> None:
-    """Make socket connections and name lookups raise from here on."""
-    socket.socket.connect = _refuse  # type: ignore[method-assign]
-    socket.socket.connect_ex = _refuse  # type: ignore[method-assign]
-    socket.create_connection = _refuse
-    socket.getaddrinfo = _refuse
+    """Make the socket layer refuse to create sockets, address peers or look names up."""
+    for module in (socket, _socket):
+        for name in LOOKUPS:
+            setattr(module, name, _refuse)
+    setattr(_socket, "socket", _refuse)
+    socket.socket.__init__ = _refuse  # type: ignore[assignment, method-assign]
+    for name in PEER_CALLS:
+        setattr(socket.socket, name, _refuse)
+
+
+def installed_distributions() -> dict[str, str]:
+    """Every distribution on the import path, by normalized name, with its version.
+
+    Where a name occurs twice, the first on the path wins, as it does for imports.
+    """
+    found: dict[str, str] = {}
+    for distribution in distributions():
+        name = re.sub(r"[-_.]+", "-", distribution.metadata["Name"] or "").lower()
+        if name and name not in found:
+            found[name] = distribution.version
+    return dict(sorted(found.items()))
 
 
 def reason(found: bool, message: str | None) -> str:
@@ -80,17 +112,19 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
     installed = version(DISTRIBUTION)
     if installed != expected_version:
         raise WorkerError(f"{DISTRIBUTION} {installed} is installed; expected {expected_version}")
+    block_network()
     from linkml_reference_validator.models import ReferenceContent, ReferenceValidationConfig
     from linkml_reference_validator.validation.supporting_text_validator import (
         SupportingTextValidator,
     )
 
-    block_network()
     config = ReferenceValidationConfig()
     validator = SupportingTextValidator(config)
     settings = {name: getattr(config, name, None) for name in MATCH_SETTINGS}
     output: list[dict[str, Any]] = [
-        {"validator": DISTRIBUTION, "version": installed, "settings": settings}]
+        {"validator": DISTRIBUTION, "version": installed, "settings": settings,
+         "python": platform.python_version(), "python_implementation": platform.python_implementation(),
+         "distributions": installed_distributions()}]
     seen: set[int] = set()
     for number, line in enumerate(lines, start=1):
         if not line.strip():
