@@ -208,13 +208,23 @@ def worker_diagnostic(stderr: str) -> str:
     return lines[0]
 
 
+def _kill_group(process: subprocess.Popen[str]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+
+
 def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[str, str],
                timeout: float) -> str:
     """Run the worker in a process group of its own and return its stdout.
 
     If it has not finished within `timeout` seconds, the whole group (uv and
     whatever uv started) is killed and the run fails rather than hanging on a uv
-    lock or a stalled connection to the package index.
+    lock or a stalled connection to the package index. The group is killed on
+    an interrupt too: a terminal's Ctrl-C reaches only this process, because
+    the worker's group is not the terminal's foreground group.
     """
     with subprocess.Popen(list(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, cwd=cwd, env=dict(env),
@@ -222,14 +232,13 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
         try:
             stdout, stderr = process.communicate(payload, timeout=timeout)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+            _kill_group(process)
             raise EvidenceError(f"replay worker did not finish within {timeout:g} s and was stopped; "
                                 "building its environment may have been waiting on a uv lock or "
                                 "the package index (see --worker-timeout)") from None
+        except BaseException:
+            _kill_group(process)
+            raise
     if process.returncode:
         raise EvidenceError(f"replay worker exited {process.returncode}: {worker_diagnostic(stderr)}")
     return stdout

@@ -348,6 +348,35 @@ def test_a_worker_that_does_not_finish_is_stopped_with_what_it_started(tmp_path,
         pytest.fail("a process the worker started outlived the timeout")
 
 
+def test_an_interrupted_run_stops_the_worker_and_what_it_started(tmp_path, monkeypatch):
+    pid_file = tmp_path / "grandchild.pid"
+    command = [sys.executable, "-I", "-c", (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n")]
+
+    def interrupted(self, *args, **kwargs):  # Ctrl-C while waiting for the worker
+        for _ in range(300):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            time.sleep(0.1)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        replay.run_worker(command, "", cwd=str(tmp_path), env=dict(os.environ), timeout=60)
+    grandchild = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("a process the worker started outlived the interrupt")
+
+
 def test_worker_timeout_must_be_positive(tmp_path, capsys):
     code = replay.main(["--mech", "habitatmech", "--root", str(tmp_path), "--output-dir", str(tmp_path / "o"),
                         "--worker-timeout", "0"], matcher=FakeMatcher({}))
