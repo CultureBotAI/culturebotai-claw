@@ -2,19 +2,23 @@
 """Show how linkml-reference-validator 0.10.0 reads each media type in the source-map check, 2026-12-10.
 
 Written for `python -m kg_microbe_evidence.source_check` (stacked on #1402).
-CI's dev extra installs an older validator, so the worker tests there cannot
-show what the pinned 0.10.0 does with each format. This script runs the same
-worker, through the same isolated `uv run --with linkml-reference-validator==0.10.0`
+CI's dev extra installs an older validator, and the tests that run 0.10.0
+through the command's isolated environment skip where that environment cannot
+be built offline, as on a fresh CI runner. This script runs the same worker,
+through the same isolated `uv run --with linkml-reference-validator==0.10.0`
 environment the command uses, on synthetic files made in a temporary
-directory: JATS XML, Markdown, plain text, HTML, a one-page PDF, a truncated
-PDF, an archive with an unsupported media type, and XML declared as PDF.
+directory: JATS XML, Markdown, plain text, an HTML research article, an HTML
+page with no article body, a one-page PDF, a PDF holding only a download
+stamp, a truncated PDF, an archive with an unsupported media type, and XML
+declared as PDF; and a quote made only of bracketed text.
 
     uv run python scripts/adhoc/check_source_check_formats_20261210.py
 
 Inputs: none; every file is synthetic. Needs uv, and a uv cache or network
 access that can supply the validator. Output: one JSON object on stdout with
-the worker's header (validator, version, settings, the call per format) and,
-for each case, the status and reason it returned.
+the worker's header (validator, version, settings, the call per format, the
+least text compared with) and, for each case, the status, the reason and the
+number of characters the reader returned.
 """
 
 from __future__ import annotations
@@ -28,12 +32,19 @@ from pathlib import Path
 from kg_microbe_evidence import source_check
 from kg_microbe_evidence.source_check import Job
 
-BODY = "Gamma reduces delta in every synthetic culture."
+BODY = ("Gamma reduces delta in every synthetic culture. The synthetic cultures were grown in triplicate "
+        "and sampled at fixed intervals, and every sample was measured twice by the same synthetic assay. "
+        "Lambda rose while mu fell across the whole series of synthetic samples.")
 JATS = (b'<?xml version="1.0"?><article><front><article-meta><abstract><p>Front matter epsilon '
         b"appears here.</p></abstract></article-meta></front><body><sec><p>" + BODY.encode()
         + b"</p></sec></body></article>")
 NOTES = f"# Synthetic notes\n\n{BODY}\n".encode()
-HTML = f"<!DOCTYPE html><html><body><nav>Menu</nav><article><p>{BODY}</p></article></body></html>".encode()
+HTML = ("<!DOCTYPE html><html><body><nav>Menu</nav><article><section class=\"abstract\"><p>Front matter "
+        f"epsilon appears here.</p></section><h2>Results</h2><p>{BODY}</p></article></body></html>").encode()
+FURNITURE = (b"<!DOCTYPE html><html><body><nav>Menu</nav><div class=\"similar\"><p>Similar articles: "
+             b"Omega binds psi in a synthetic study.</p><p>Cited by: a synthetic review.</p></div>"
+             b"<footer>Synthetic publisher</footer></body></html>")
+STAMP = "Downloaded from synthetic.invalid by a synthetic reader on 1 January 2026"
 
 
 def pdf(text: str) -> bytes:
@@ -65,11 +76,15 @@ CASES = [
     ("jats_absent_quote", JATS, "application/xml", "Zeta was absent"),
     ("jats_abstract_quote", JATS, "application/xml", "Front matter epsilon"),
     ("jats_bracketed_quote", JATS, "application/xml", "Gamma [strongly] reduces delta"),
+    ("bracketed_text_only", JATS, "application/xml", "[editorial note]"),
     ("markdown", NOTES, "text/markdown", "Gamma reduces delta"),
     ("plain_text", NOTES, "text/plain", "Gamma reduces delta"),
     ("html_article", HTML, "text/html", "Gamma reduces delta"),
     ("html_navigation", HTML, "text/html", "Menu Gamma"),
+    ("html_abstract", HTML, "text/html", "Front matter epsilon appears here"),
+    ("html_no_article_body", FURNITURE, "text/html", "Similar articles"),
     ("pdf", pdf(BODY), "application/pdf", "Gamma reduces delta"),
+    ("pdf_download_stamp_only", pdf(STAMP), "application/pdf", "synthetic reader"),
     ("pdf_truncated", b"%PDF-1.7 truncated", "application/pdf", "Gamma reduces delta"),
     ("unsupported_type", b"PK\x03\x04synthetic archive bytes", "application/epub+zip", "Gamma reduces delta"),
     ("xml_declared_as_pdf", JATS, "application/pdf", "Gamma reduces delta"),
@@ -85,7 +100,7 @@ def main() -> int:
             path.write_bytes(data)
             jobs.append(Job(number, f"PMID:{number + 1}", quote, str(path), digest, media_type))
         run = source_check.uv_matcher("0.10.0")(jobs)
-    results = {name: list(run.results[number]) for number, (name, *_) in enumerate(CASES)}
+    results = {name: [*run.results[number], run.characters[number]] for number, (name, *_) in enumerate(CASES)}
     json.dump({"worker": dict(run.validator), "results": results}, sys.stdout, indent=2, sort_keys=True)
     print()
     return 0

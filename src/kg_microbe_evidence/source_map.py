@@ -19,18 +19,19 @@ reference, exactly one must carry `"selected": true`. Keys outside this format
 are ignored; the summary lists their names, never their values.
 
 Loading fails as a whole, and then no quote is compared, when an entry's path
-is relative or not in normal form, sits within a checkout under examination,
-names no file, or names a file whose bytes do not hash to the entry's sha256;
-when several entries share a reference and not exactly one is selected; or
-when any field is malformed.
+is relative or not in normal form, sits within a checkout under examination or
+within any other git checkout (`refuse_inside`), names no file, or names a file
+whose bytes do not hash to the entry's sha256; when several entries share a
+reference and not exactly one is selected; or when any field is malformed.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,8 @@ OPTIONAL = ("selected",)
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 # type/subtype, without parameters (RFC 6838 restricted names).
 _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*\Z", re.IGNORECASE)
+# Links followed one by one when looking for where a path's name and file live.
+MAX_LINKS = 40
 
 
 class SourceMapError(EvidenceError):
@@ -84,12 +87,55 @@ def normalize_reference(value: str) -> str | None:
     return f"DOI:{doi}" if doi else None
 
 
+def _identity(path: Path) -> tuple[int, int] | None:
+    """The device and inode of what `path` names after links, or None if nothing is there."""
+    try:
+        status = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return status.st_dev, status.st_ino
+
+
+def _places(path: Path, what: str) -> Iterator[Path]:
+    """Every directory `path` could be said to lie in, the path itself included.
+
+    That is each ancestor of the path as written, of every link it passes
+    through on the way to its file (a link's target counts as written in the
+    link's directory), and of the fully resolved path.
+    """
+    hop = path
+    for _ in range(MAX_LINKS):
+        yield hop
+        yield from hop.parents
+        if not hop.is_symlink():
+            break
+        hop = hop.parent / os.readlink(hop)
+    else:
+        raise SourceMapError(f"{what} passes through more than {MAX_LINKS} links")
+    resolved = path.resolve()
+    yield resolved
+    yield from resolved.parents
+
+
 def refuse_inside(path: Path, roots: Mapping[str, Path], what: str) -> None:
-    """Raise if `path`, as written or resolved, lies inside any named root."""
-    candidates = (path, path.resolve())
+    """Raise if `path` lies inside any named root or inside any git checkout.
+
+    Containment is decided by identity, not by spelling: the device and inode
+    of every existing directory on the way to `path` (as written, through
+    each link, and resolved) are compared with each root's, so a different
+    letter case on a case-insensitive volume, another name for the same
+    volume, or a link from elsewhere cannot hide a root. A root that does not
+    exist contains nothing. Any of those directories holding git metadata (a
+    `.git` directory, or the `.git` file of a worktree or submodule) is a
+    checkout too, whatever repository it belongs to, and is refused as well.
+    """
+    places = list(dict.fromkeys(_places(path, what)))
+    identities = {_identity(place) for place in places} - {None}
     for name, root in roots.items():
-        if any(candidate.is_relative_to(base) for candidate in candidates for base in (root, root.resolve())):
+        if _identity(root) in identities:
             raise SourceMapError(f"{what} is within the {name}")
+    if any(os.path.lexists(place / ".git") for place in places):
+        raise SourceMapError(f"{what} is within a git checkout")
 
 
 def file_sha256(path: Path) -> str:

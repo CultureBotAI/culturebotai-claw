@@ -233,19 +233,50 @@ paths are all claw learns about the store.
 
 `kg_microbe_evidence.source_map` rejects the map as a whole, so that no quote
 is compared and the command exits 2, if any entry has a relative or
-non-normal path, points into the Mech checkout under examination or into the
-claw checkout (as written or after resolving links), names no file, or names
-a file whose bytes do not hash to its `sha256`; if several entries share a
+non-normal path, lies in a refused place (below), names no file, or names a
+file whose bytes do not hash to its `sha256`; if several entries share a
 reference and not exactly one is selected; or if any field is malformed. The
-map file itself must also live outside both checkouts.
+same places are refused for the map file itself and for `--output-dir`.
+
+A path lies in a refused place when it is inside the Mech checkout under
+examination or the claw checkout, or inside any other git checkout. Checkouts
+are recognised by identity, not by spelling. Every existing directory on the
+way to the path is looked at: the path as written and its ancestors, each link
+it passes through and that link's target with its ancestors, and the fully
+resolved path and its ancestors. If any of those directories has the device
+and inode of either checkout's root, the path is refused, so a different
+letter case on a case-insensitive volume, another name for the same volume or
+a link from elsewhere cannot hide a checkout. If any of them holds git metadata
+(a `.git` directory, or the `.git` file of a worktree or submodule), the path
+is refused as well, whatever repository that is: another worktree or clone of
+the same Mech, a clone of claw, or an unrelated repository. A hard link kept
+outside every checkout is a separate name for the same bytes and is accepted,
+as a copy would be.
 
 The comparison runs outside the gate, as
 `python -m kg_microbe_evidence.source_check --mech <mech> --root <checkout> --source-map <map> --output-dir <dir>`,
 and leaves every gate verdict and the gate's exit status untouched. The gate's
 `validate_corpus` picks the evidence items from the manifest profile and
-supplies their current verdicts; a Mech whose profile is disabled is rejected,
-since the gate picks nothing there. Every quoted item that cites a reference
-the map lists is matched against the mapped file by
+supplies their current verdicts and references; a Mech whose profile is
+disabled is rejected, since the gate picks nothing there. Each item falls in
+exactly one class:
+
+- **without a quote**: nothing to compare;
+- **no reference the gate could use**: the item carries a quote, but the gate
+  recorded no reference for it (`MISSING_REFERENCE`, or `INVALID_EVIDENCE`
+  such as two different PMIDs); left out, unverified;
+- **reference not in the source map**: none of the PMIDs and DOIs the item
+  cites in the manifest's `reference_fields` is in the map; left out,
+  unverified;
+- **attempted**: at least one of them is. Among the cited references the map
+  lists, the gate's own precedence picks the one compared with: a PMID before
+  any DOI. An item citing an unmapped PMID and a mapped DOI is therefore
+  compared with the DOI's file; an item citing a mapped PMID is compared with
+  the PMID's file whatever DOIs it also cites. Two mapped DOIs with no mapped
+  PMID conflict, as two DOIs do for the gate, and the item is not compared
+  (`conflicting_references`).
+
+An attempted item is matched against the mapped file by
 linkml-reference-validator 0.10.0 in the replay harness's separate uv
 environment, with the same network block, the same record of the Python
 version and installed distributions in the worker's header, and the same
@@ -256,38 +287,73 @@ validator's own reason codes; bracketed text is therefore dropped and whole
 words are required exactly as in the replay. The worker hashes the bytes it
 reads, stops the run if they have changed since the map was checked, and hands
 those bytes to the validator's own reader for the declared `media_type`, which
-the validator's `resolve_format` maps to a format:
+the validator's `resolve_format` maps to a format. What each reader's text
+holds decides what a match or a no match means:
 
-| Media type | Reader |
-|---|---|
-| `application/xml`, `text/xml` | `XMLExtractor.extract`, as the validator's PMC and Europe PMC full-text providers call it on JATS. Its text is the article body and tables, without title or abstract, so an abstract-only quote finds no match here; the gate already compares the abstract. |
-| `text/html` | `HTMLExtractor.extract` |
-| `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF |
-| `text/plain`, `text/markdown` | the bytes decoded as UTF-8 and used unchanged, as `FileSource` treats a local text or Markdown file; the validator registers no text extractor |
+| Media type | Reader | What its text holds |
+|---|---|---|
+| `application/xml`, `text/xml` | `XMLExtractor.extract`, as the validator's PMC and Europe PMC full-text providers call it on JATS | the article body and tables, without title or abstract, so an abstract-only quote finds no match here; the gate already compares the abstract |
+| `text/html` | `HTMLExtractor().extract_full_text`, as the validator's full-text fetcher calls it on a downloaded page | an identifiable research body only, without navigation, header, footer, aside, abstract or bibliography; a page with no such body, a landing page or a list of other papers, gives no text and is not compared |
+| `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF | all text drawn on every page, running heads, footers and download stamps included |
+| `text/plain`, `text/markdown` | the bytes decoded as UTF-8, as `FileSource` reads a local text or Markdown file; the validator registers no text extractor | the whole file, markup included |
 
-An item is recorded as `not_compared`, never as a match and never as a wrong
-quote, when its media type has no reader (`unsupported_format`), when the
-validator's `sniff_format` recognises the bytes as some other format
+The same statements are in the JSON summary (`text_coverage`) and the
+Markdown summary of every run.
+
+An attempted item is recorded as `not_compared`, never as a match and never
+as a wrong quote, when its media type has no reader (`unsupported_format`),
+when the validator's `sniff_format` recognises the bytes as some other format
 (`media_type_mismatch`), when the reader returns nothing
-(`no_text_extracted`) or raises (`extraction_failed`), or when text bytes are
-not UTF-8 (`not_utf8`). The validator's matching is used as it is.
+(`no_text_extracted`) or raises (`extraction_failed`), when text bytes are
+not UTF-8 (`not_utf8`), or when the reader returns fewer than 200 characters
+(`too_little_text`, the worker's `MIN_TEXT_CHARACTERS`): that is a download
+stamp, a cover page or an error page rather than an article. A media type the
+sniffer cannot recognise is taken as declared. It is also `not_compared`,
+with the validator's own reason, when the validator rejects the quote before
+comparing it with any text: nothing left once brackets are removed
+(`no_quoted_text`), or too short or too long under its settings
+(`too_short`, `too_long`, `part_too_long`; the default configuration sets
+no length limit). The validator's matching is used as it is.
 
-`--output-dir` may lie in neither checkout. `evidence_source_check_<mech>.tsv`
-has a row per attempted item with the record, location, reference, quote hash,
-current gate verdict, the outcome column `private_verdict` holding `match`,
-`no_match` or `not_compared`, reason, the file's sha256 and the validator
-version. The JSON and Markdown summaries give a separate count for each class,
-so an unchecked item cannot pass for a checked one: items with no quote, quoted
-items, quoted items citing a reference the map lacks (skipped, unverified), and
-attempted items by outcome, also broken down by current gate verdict, plus the
-map's references that no quoted item cites. A record the gate could not read
+`evidence_source_check_<mech>.tsv` has a row per attempted item with the
+record, location, the reference the gate recorded (`gate_reference`), the
+mapped reference compared with (`source_reference`), quote hash, current gate
+verdict, the outcome column `private_verdict` holding `match`, `no_match` or
+`not_compared`, reason, the file's sha256, the number of characters its reader
+returned (`source_characters`) and the validator version. The JSON and
+Markdown summaries count each class on its own line, so an unchecked item
+cannot pass for a checked one: items in the gate's scope, without a quote,
+quote-bearing, with no reference the gate could use, citing nothing the map
+lists, attempted, and the attempted items split into compared (match, no match)
+and not compared; the outcomes are also broken down by current gate verdict.
+"Compared" never includes "not compared". The summaries also list, per
+reference compared with, its media type, how many items used it and how many
+characters its reader returned, and they give the map's references that no
+quote-bearing item cites. A record the gate could not read
 is listed in the JSON summary by path, never by its error message, as in the
-replay, and makes the command exit 2. The worker is sent paths,
-hashes and quotes and sends back verdicts, reason codes, hashes and character
-counts only, so no article text is written or printed. An error the worker
+replay, and makes the command exit 2.
+
+The worker is sent paths, hashes and quotes and sends back verdicts, reason
+codes, hashes and character counts only, so no article text is written or
+printed. Libraries can write text from the file they read to the console: the
+validator's PDF reader logs raw bytes of the page it could not parse. So the
+worker disables logging, ignores warnings and points its standard output and
+error descriptors at the null device before importing the validator, and
+writes its own lines through duplicates of the original descriptors. Every
+line the worker writes to stderr starts with `source check worker: `, and when
+the worker fails the command prints only such a line; anything else on the
+worker's stderr, uv's output included, is withheld. An error the worker
 does not expect is reported by its class name alone, because its message or
 traceback could quote the file or the quote. The command exits 0
 for any counts and 2 when it cannot stand behind them.
+
+`tests/test_evidence_source_check.py` runs the worker under the validator the
+dev extra installs, and runs the 0.10.0-specific behaviour above (XML front
+matter, HTML full text, the short-text threshold, a quote rejected before
+comparing, and the PDF reader's log line) through the command's own isolated
+uv environment with `UV_OFFLINE=1`. Those tests are skipped only when uv is
+missing or the 0.10.0 environment cannot be built from uv's cache without the
+network, as on a fresh CI runner.
 
 ## The MIM canary
 

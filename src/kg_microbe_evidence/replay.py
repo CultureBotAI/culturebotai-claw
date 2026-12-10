@@ -192,14 +192,22 @@ def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> Match
 _DECORATION = re.compile(r"^[^\w`'\"(\[<]+")
 
 
-def worker_diagnostic(stderr: str) -> str:
+def worker_diagnostic(stderr: str, prefix: str | None = None) -> str:
     """The line of the worker's stderr that says what went wrong.
 
     uv states its error first and adds hints after it, and the worker's own
     refusal is one line, so this is the first line with a letter or digit in it,
     skipping uv's `warning:` lines and uv's box-drawing decoration. A Python
     traceback states its error last, so after a traceback it is the last line.
+
+    With `prefix`, only a line that starts with it is the worker's own, and the
+    first such line is returned; every other line, uv's and any library's
+    included, is withheld, because a library's line can quote what the worker
+    read. With no such line a fixed message says so.
     """
+    if prefix is not None:
+        own = [line.strip() for line in stderr.splitlines() if line.startswith(prefix)]
+        return own[0] if own else "no message of its own on stderr; any other output there is withheld"
     lines = [_DECORATION.sub("", line.strip()) for line in stderr.splitlines()]
     lines = [line for line in lines if line and not line.startswith("warning:")]
     if not lines:
@@ -218,7 +226,7 @@ def _kill_group(process: subprocess.Popen[str]) -> None:
 
 
 def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[str, str],
-               timeout: float, label: str = "replay worker") -> str:
+               timeout: float, label: str = "replay worker", prefix: str | None = None) -> str:
     """Run the worker in a process group of its own and return its stdout.
 
     If it has not finished within `timeout` seconds, the whole group (uv and
@@ -226,6 +234,9 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
     lock or a stalled connection to the package index. The group is killed on
     an interrupt too: a terminal's Ctrl-C reaches only this process, because
     the worker's group is not the terminal's foreground group.
+
+    A failure is reported with one line of the worker's stderr, chosen by
+    `worker_diagnostic`; with `prefix`, only a line the worker wrote itself.
     """
     with subprocess.Popen(list(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, cwd=cwd, env=dict(env),
@@ -241,7 +252,7 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
             _kill_group(process)
             raise
     if process.returncode:
-        raise EvidenceError(f"{label} exited {process.returncode}: {worker_diagnostic(stderr)}")
+        raise EvidenceError(f"{label} exited {process.returncode}: {worker_diagnostic(stderr, prefix)}")
     return stdout
 
 

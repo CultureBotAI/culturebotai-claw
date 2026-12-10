@@ -4,10 +4,20 @@
 VERSION` inside the same isolated environment as the replay worker: only the
 validator is installed there, never claw. Each stdin line is one JSON job,
 `{"id", "reference", "quote", "path", "sha256", "media_type"}`. Stdout carries
-a header naming the installed validator, its matching settings and the call
-used per format, then one `{"id", "status", "reason", "sha256", "characters"}`
-line per job, with `status` one of `match`, `no_match` and `not_compared`.
-Neither quotes nor article text are echoed.
+a header naming the installed validator, its matching settings, the call used
+per format and the least text worth comparing with, then one
+`{"id", "status", "reason", "sha256", "characters"}` line per job, with
+`status` one of `match`, `no_match` and `not_compared` and `characters` the
+length of the text the reader returned. Neither quotes nor article text are
+echoed.
+
+Nothing a library writes reaches the caller. Run as a script, the worker first
+disables logging, ignores warnings and points descriptors 1 and 2 at the null
+device; its JSON lines and its one-line refusal go to duplicates of the
+original two descriptors, and the refusal always starts with `PREFIX`. A
+reader's log line can quote the file it read (the validator's PDF reader logs
+raw content-stream bytes), and the caller shows only lines carrying that
+prefix.
 
 A file is read once per run. Its bytes are hashed first, and if the hash is no
 longer the one in the map the run stops. The same bytes then go to the
@@ -19,20 +29,30 @@ hash names without a suffix, so the name cannot decide):
   `XMLExtractor.extract`, which the validator's PMC and Europe PMC full-text
   providers call on JATS. It yields the article body and tables and leaves out
   the front matter, so title and abstract wording is absent from its text.
-- `html` (`text/html`): the registered HTML extractor, `HTMLExtractor.extract`.
+- `html` (`text/html`): `HTMLExtractor().extract_full_text`, the call the
+  validator's full-text fetcher makes on a downloaded page. It returns an
+  identifiable research body only, without navigation, header, footer, aside,
+  abstract or bibliography, and nothing for a page it cannot recognise as an
+  article. A validator without that method (0.2.1, say) gives
+  `no_full_text_reader`.
 - `pdf` (`application/pdf`): `PDFExtractor(backend=config.pdf_backend).extract`,
-  the call `FileSource.fetch` makes for a local PDF.
+  the call `FileSource.fetch` makes for a local PDF: all text drawn on every
+  page, running heads, footers and stamps included.
 - `text` (`text/plain`), and `text/markdown`, absent from the validator's
-  media-type table: the bytes decoded as UTF-8 and used unchanged, which is
-  what `FileSource.fetch` does with a local text or Markdown file. The
-  validator registers no extractor for text.
+  media-type table: the bytes decoded as UTF-8 and used unchanged, markup
+  included, which is what `FileSource.fetch` does with a local text or
+  Markdown file. The validator registers no extractor for text.
 
 Other media types, figures among them, come back `not_compared` with
 `unsupported_format`. The same status, with its own reason, covers bytes the
 validator's `sniff_format` recognises as some other format
 (`media_type_mismatch`), an extractor returning nothing (`no_text_extracted`)
-or raising (`extraction_failed`), and bytes that are not UTF-8 (`not_utf8`).
-None of these counts as a match or as a wrong quote.
+or raising (`extraction_failed`), bytes that are not UTF-8 (`not_utf8`), and
+text shorter than `MIN_TEXT_CHARACTERS` (`too_little_text`), which is a stamp
+or a cover page rather than an article. So does a quote the validator rejects
+before comparing it with any text (`BEFORE_COMPARING`: nothing left once
+brackets are removed, or too short or too long under its settings). None of
+these counts as a match or as a wrong quote.
 
 Matching is `SupportingTextValidator.find_text_in_reference` under a default
 `ReferenceValidationConfig()`. Reason codes, the network block and the record
@@ -48,12 +68,15 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import logging
+import os
 import platform
 import sys
+import warnings
 from importlib.metadata import version
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, TextIO
 
 
 def _replay_worker() -> ModuleType:
@@ -69,13 +92,22 @@ def _replay_worker() -> ModuleType:
 shared = _replay_worker()
 WorkerError = shared.WorkerError
 
+# The start of every line the worker itself writes to stderr; the caller shows
+# no other line.
+PREFIX = "source check worker: "
 # The call that reads each format, as reported in the header.
 CALLS = {
     "xml": "XMLExtractor.extract",
-    "html": "HTMLExtractor.extract",
+    "html": "HTMLExtractor.extract_full_text",
     "pdf": "PDFExtractor.extract",
     "text": "UTF-8 text as is, as FileSource.fetch reads it",
 }
+# Less extracted text than this is a stamp, a cover page or an error page,
+# not an article, so nothing is compared with it (`too_little_text`).
+MIN_TEXT_CHARACTERS = 200
+# Reason codes for a quote the validator rejects before comparing it with any
+# text: a no-match there says nothing about the source.
+BEFORE_COMPARING = frozenset({"no_quoted_text", "too_short", "too_long", "part_too_long", "no_source_text"})
 # The validator's own content type for full text of each format.
 CONTENT_TYPES = {"xml": "full_text_xml", "html": "full_text_html", "pdf": "full_text_pdf", "text": "full_text"}
 # Read as FileSource reads a local .md file; absent from the validator's media-type table.
@@ -83,32 +115,51 @@ TEXT_MEDIA_TYPES = frozenset({"text/markdown"})
 FIELDS = ("id", "reference", "quote", "path", "sha256", "media_type")
 
 
-def read_text(data: bytes, media_type: str, api: Any) -> tuple[str | None, str, str]:
-    """The validator's text for one file: (text or None, content type, reason when None)."""
+def read_text(data: bytes, media_type: str, api: Any) -> tuple[str | None, str, str, int]:
+    """The validator's text for one file.
+
+    Returns (text or None, content type, reason when None, characters the
+    reader returned).
+    """
     base = media_type.split(";", 1)[0].strip().lower()
     fmt = "text" if base in TEXT_MEDIA_TYPES else api.resolve_format(base, None, None)
     if fmt not in CALLS:
-        return None, "", "unsupported_format"
+        return None, "", "unsupported_format", 0
     sniffed = api.sniff_format(data)
     if sniffed is not None and sniffed != fmt:
-        return None, "", "media_type_mismatch"
+        return None, "", "media_type_mismatch", 0
     try:
         if fmt == "text":
             text = data.decode("utf-8")
         elif fmt == "pdf":
             text = api.PDFExtractor(backend=api.config.pdf_backend).extract(data)
+        elif fmt == "html":
+            full_text = getattr(api.HTMLExtractor(), "extract_full_text", None)
+            if full_text is None:
+                return None, "", "no_full_text_reader", 0
+            text = full_text(data)
         else:
             extractor = api.ExtractorRegistry.get(fmt)
             if extractor is None:
-                return None, "", "unsupported_format"
+                return None, "", "unsupported_format", 0
             text = extractor.extract(data, content_type=base)
     except UnicodeDecodeError:
-        return None, "", "not_utf8"
+        return None, "", "not_utf8", 0
     except Exception:  # the extractor's own failure; its message may quote the file
-        return None, "", "extraction_failed"
+        return None, "", "extraction_failed", 0
     if not isinstance(text, str) or not text.strip():
-        return None, "", "no_text_extracted"
-    return text, CONTENT_TYPES[fmt], ""
+        return None, "", "no_text_extracted", 0
+    if len(text) < MIN_TEXT_CHARACTERS:
+        return None, "", "too_little_text", len(text)
+    return text, CONTENT_TYPES[fmt], "", len(text)
+
+
+def outcome(found: bool, message: str | None) -> tuple[str, str]:
+    """(status, reason) for one answer of the matcher."""
+    code = shared.reason(found, message)
+    if found:
+        return "match", code
+    return ("not_compared" if code in BEFORE_COMPARING else "no_match"), code
 
 
 class Validator:
@@ -117,6 +168,7 @@ class Validator:
     def __init__(self) -> None:
         from linkml_reference_validator.etl.acquire import resolve_format, sniff_format
         from linkml_reference_validator.etl.extract import ExtractorRegistry
+        from linkml_reference_validator.etl.extract.html import HTMLExtractor
         from linkml_reference_validator.etl.extract.pdf import PDFExtractor
         from linkml_reference_validator.models import ReferenceContent, ReferenceValidationConfig
         from linkml_reference_validator.validation.supporting_text_validator import (
@@ -125,6 +177,7 @@ class Validator:
 
         self.resolve_format, self.sniff_format = resolve_format, sniff_format
         self.ExtractorRegistry, self.PDFExtractor = ExtractorRegistry, PDFExtractor
+        self.HTMLExtractor = HTMLExtractor
         self.ReferenceContent = ReferenceContent
         self.config = ReferenceValidationConfig()
         self.matcher = SupportingTextValidator(self.config)
@@ -139,10 +192,11 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
     settings = {name: getattr(api.config, name, None) for name in (*shared.MATCH_SETTINGS, "pdf_backend")}
     output: list[dict[str, Any]] = [
         {"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": CALLS,
+         "min_text_characters": MIN_TEXT_CHARACTERS,
          "python": platform.python_version(), "python_implementation": platform.python_implementation(),
          "distributions": shared.installed_distributions()}]
     seen: set[int] = set()
-    texts: dict[tuple[str, str, str], tuple[str | None, str, str]] = {}
+    texts: dict[tuple[str, str, str], tuple[str | None, str, str, int]] = {}
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
@@ -165,37 +219,65 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
             if hashlib.sha256(data).hexdigest() != sha256:
                 raise WorkerError(f"input line {number}: the mapped file no longer has the sha256 the map records")
             texts[key] = read_text(data, media_type, api)
-        text, content_type, why = texts[key]
+        text, content_type, why, characters = texts[key]
         if text is None:
-            row = {"status": "not_compared", "reason": why}
+            status, code = "not_compared", why
         else:
             match = api.matcher.find_text_in_reference(
                 quote, api.ReferenceContent(reference_id=reference, content=text, content_type=content_type))
-            found = bool(match.found)
-            row = {"status": "match" if found else "no_match", "reason": shared.reason(found, match.error_message)}
-        output.append({"id": identifier, **row, "sha256": sha256, "characters": len(text or "")})
+            status, code = outcome(bool(match.found), match.error_message)
+        output.append({"id": identifier, "status": status, "reason": code, "sha256": sha256,
+                       "characters": characters})
     return output
 
 
-def main(argv: list[str] | None = None) -> int:
+def own_streams() -> tuple[TextIO, TextIO]:
+    """Keep every library's output away from the caller; return the worker's own stdout and stderr.
+
+    Logging is disabled and warnings are ignored, and descriptors 1 and 2 (and
+    so `sys.stdout` and `sys.stderr`) are pointed at the null device, which
+    also silences native code. The streams returned write to duplicates of the
+    original descriptors, and only the worker writes to them.
+    """
+    logging.disable(logging.CRITICAL)
+    warnings.simplefilter("ignore")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    out = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    err = os.fdopen(os.dup(2), "w", encoding="utf-8")
+    null = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(null, 1)
+    os.dup2(null, 2)
+    os.close(null)
+    return out, err
+
+
+def main(argv: list[str] | None = None, *, out: TextIO | None = None, err: TextIO | None = None) -> int:
+    out = sys.stdout if out is None else out
+    err = sys.stderr if err is None else err
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 1:
-        print("usage: source_check_worker.py EXPECTED_VERSION < jobs.jsonl", file=sys.stderr)
+        print(f"{PREFIX}usage: source_check_worker.py EXPECTED_VERSION < jobs.jsonl", file=err)
         return 2
     try:
         output = run(args[0], sys.stdin.read().splitlines())
     except WorkerError as exc:
-        print(f"source check worker: {exc}", file=sys.stderr)
+        print(f"{PREFIX}{exc}", file=err)
         return 2
     except Exception as exc:
         # The message or traceback of an error from the validator or a reader
         # could quote the article or the quote, so only the class is named.
-        print(f"source check worker: unexpected {type(exc).__name__}; its message is withheld",
-              file=sys.stderr)
+        print(f"{PREFIX}unexpected {type(exc).__name__}; its message is withheld", file=err)
         return 2
-    sys.stdout.write("".join(json.dumps(row, sort_keys=True) + "\n" for row in output))
+    out.write("".join(json.dumps(row, sort_keys=True) + "\n" for row in output))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    streams = own_streams()
+    try:
+        status = main(out=streams[0], err=streams[1])
+    finally:
+        for stream in streams:
+            stream.flush()
+    raise SystemExit(status)

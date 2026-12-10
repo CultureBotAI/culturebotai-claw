@@ -1,14 +1,18 @@
 """Offline contrasts for the source-map comparison of quotes with privately held text.
 
 Every fixture is a temporary file made here. The matcher is injected for the
-tabulation and command tests; the worker tests run the validator the dev extra
-installs, through the worker the command uses.
+tabulation and command tests. The worker tests run the validator the dev extra
+installs, through the worker the command uses; the tests marked as needing
+0.10.0 run it through the command's own isolated uv environment, offline, and
+are skipped only when uv is missing or that environment cannot be built from
+uv's cache without the network.
 """
 from __future__ import annotations
 
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,37 +21,63 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kg_microbe_evidence import EvidenceConfig, EvidenceError, source_check
+from kg_microbe_evidence import EvidenceConfig, EvidenceError, EvidenceValidator, source_check
 from kg_microbe_evidence.source_check import TSV_COLUMNS, Job, SourceRun
 from kg_microbe_evidence.source_map import SourceMapError, load_source_map, normalize_reference
 
 ABSTRACT = "Alpha binds beta in synthetic cells."
 CACHE = f"# PMID:1\n\n## Abstract\n\n{ABSTRACT}\n"
-BODY = "Gamma reduces delta in every synthetic culture."
+# Long enough to be read as an article's text (MIN_TEXT_CHARACTERS).
+BODY = ("Gamma reduces delta in every synthetic culture. The synthetic cultures were grown in triplicate "
+        "and sampled at fixed intervals, and every sample was measured twice by the same synthetic assay. "
+        "Lambda rose while mu fell across the whole series of synthetic samples.")
 JATS = (b'<?xml version="1.0"?><article><front><article-meta><abstract><p>Front matter epsilon '
         b'appears here.</p></abstract></article-meta></front><body><sec><p>' + BODY.encode()
         + b"</p></sec></body></article>")
 NOTES = f"# Synthetic notes\n\n{BODY}\n".encode()
 EPUB = b"PK\x03\x04synthetic archive bytes"
-HTML = f"<!DOCTYPE html><html><body><nav>Menu</nav><article><p>{BODY}</p></article></body></html>".encode()
-CONFIG = EvidenceConfig("references_cache", reference_fields=("reference",), snippet_fields=("snippet",))
+# A research article: the validator's full-text reader keeps its Results and
+# drops its navigation and abstract.
+HTML = ("<!DOCTYPE html><html><body><nav>Menu</nav><article><section class=\"abstract\"><p>Front matter "
+        f"epsilon appears here.</p></section><h2>Results</h2><p>{BODY}</p></article></body></html>").encode()
+# A page with no article body: navigation, a list of other papers, a footer.
+FURNITURE = (b"<!DOCTYPE html><html><body><nav>Menu</nav><div class=\"similar\"><p>Similar articles: "
+             b"Omega binds psi in a synthetic study.</p><p>Cited by: a synthetic review.</p></div>"
+             b"<footer>Synthetic publisher</footer></body></html>")
+STAMP = "Downloaded from synthetic.invalid by a synthetic reader on 1 January 2026"
+CONFIG = EvidenceConfig("references_cache", reference_fields=("pmid", "doi", "reference"),
+                        snippet_fields=("snippet",))
 LEDGER = "record\treference\tverdict\tquote_sha256\tissue\n"
 LABEL = "label-a"
-# Each evidence item, the gate's verdict, and what the injected matcher answers.
+# Each evidence item, and what the injected matcher answers for its quote.
 ITEMS = [
-    ({"reference": "PMID:1", "snippet": "Alpha binds beta"}, "OK", ("match", "match")),
-    ({"reference": "PMID:1", "snippet": "Zeta was absent"}, "SNIPPET_NOT_IN_SOURCE", ("no_match", "part_not_found")),
-    ({"reference": "doi:10.1/AB", "snippet": "Gamma reduces delta"}, "MISSING_CACHE", ("match", "match")),
-    ({"reference": "PMID:2", "snippet": "Eta binds theta"}, "MISSING_CACHE", ("not_compared", "unsupported_format")),
-    ({"reference": "PMID:3", "snippet": "Iota binds kappa"}, "MISSING_CACHE", None),
-    ({"reference": "PMID:1"}, "NO_QUOTE", None),
+    ({"reference": "PMID:1", "snippet": "Alpha binds beta"}, ("match", "match")),
+    ({"reference": "PMID:1", "snippet": "Zeta was absent"}, ("no_match", "part_not_found")),
+    ({"reference": "doi:10.1/AB", "snippet": "Gamma reduces delta"}, ("match", "match")),
+    ({"reference": "PMID:2", "snippet": "Eta binds theta"}, ("not_compared", "unsupported_format")),
+    ({"reference": "PMID:3", "snippet": "Iota binds kappa"}, None),
+    ({"reference": "PMID:1"}, None),
+    # PMID:4 is not in the map, its DOI is.
+    ({"pmid": "4", "doi": "10.1/ab", "snippet": "Nu binds xi"}, ("match", "match")),
+    # PMID:4 is not in the map; both DOIs are, and two DOIs conflict.
+    ({"pmid": "4", "doi": "10.1/ab", "reference": "doi:10.1/CD", "snippet": "Upsilon binds phi"},
+     ("no_match", "part_not_found")),
+    # Two PMIDs: the gate keeps no reference.
+    ({"pmid": "5", "reference": "PMID:6", "snippet": "Rho binds sigma"}, None),
 ]
-ANSWERS = {item["snippet"]: answer for item, _, answer in ITEMS if answer}
+# The gate's verdict for each item under CONFIG.
+VERDICTS = ["OK", "SNIPPET_NOT_IN_SOURCE", "MISSING_CACHE", "MISSING_CACHE", "MISSING_CACHE", "NO_QUOTE",
+            "MISSING_CACHE", "MISSING_CACHE", "INVALID_EVIDENCE"]
+ANSWERS = {item["snippet"]: answer for item, answer in ITEMS if answer}
 
 
 def pdf(text: str) -> bytes:
     """A one-page PDF drawing `text` in a standard font, with a correct cross-reference table."""
-    stream = f"BT /F1 12 Tf 72 712 Td ({text}) Tj ET".encode()
+    return pdf_stream(f"BT /F1 12 Tf 72 712 Td ({text}) Tj ET".encode())
+
+
+def pdf_stream(stream: bytes, shift: int = 0) -> bytes:
+    """A one-page PDF with the given content stream; `shift` misplaces every offset it records."""
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -63,9 +93,16 @@ def pdf(text: str) -> bytes:
         out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
     start = len(out)
     out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
-    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
-    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, start)
+    out += b"".join(b"%010d 00000 n \n" % (offset + shift) for offset in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, start + shift)
     return bytes(out)
+
+
+# Malformed PDFs whose reading makes libraries write to stderr: misplaced
+# offsets (pypdf's own warnings), and a stray brace after the text operator,
+# which 0.10.0's reader logs together with raw bytes of the text.
+BAD_OFFSETS = pdf_stream(b"BT /F1 12 Tf 72 712 Td (Omicron binds sigma) Tj ET", shift=7)
+STRAY_BRACE = pdf_stream(b"BT /F1 12 Tf 72 712 Td (Omicron-binds-sigma) Tj } ET")
 
 
 def sha(data: bytes) -> str:
@@ -76,7 +113,7 @@ def mech(root: Path, record: str = "data/r.yaml") -> Path:
     (root / "references_cache").mkdir(parents=True)
     (root / "references_cache/PMID_1.md").write_text(CACHE)
     (root / record).parent.mkdir(parents=True)
-    (root / record).write_text(yaml.safe_dump({"id": "R1", "evidence": [item for item, _, _ in ITEMS]}))
+    (root / record).write_text(yaml.safe_dump({"id": "R1", "evidence": [item for item, _ in ITEMS]}))
     return root
 
 
@@ -85,7 +122,8 @@ def store(directory: Path) -> dict[str, Path]:
     directory.mkdir(parents=True)
     files = {}
     for name, data in (("jats", JATS), ("notes", NOTES), ("epub", EPUB), ("html", HTML), ("pdf", pdf(BODY)),
-                       ("broken", b"%PDF-1.7 truncated")):
+                       ("broken", b"%PDF-1.7 truncated"), ("stamp", pdf(STAMP)), ("furniture", FURNITURE),
+                       ("bad_offsets", BAD_OFFSETS), ("stray_brace", STRAY_BRACE)):
         files[name] = directory / sha(data)
         files[name].write_bytes(data)
     return files
@@ -102,6 +140,7 @@ def source_map(files: dict[str, Path]) -> dict:
         entry("DOI:10.1/ab", files["notes"], "text/markdown"),
         entry("PMID:2", files["epub"], "application/epub+zip"),
         entry("PMID:9", files["notes"], "text/markdown"),
+        entry("DOI:10.1/cd", files["notes"], "text/markdown"),
     ]}
 
 
@@ -111,7 +150,7 @@ def save(path: Path, document: dict) -> Path:
 
 
 class FakeMatcher:
-    """Answers by raw quote and keeps what it was handed."""
+    """Answers by raw quote, says it read 1234 characters, and keeps what it was handed."""
 
     def __init__(self, answers=ANSWERS):
         self.answers, self.calls = answers, []
@@ -119,7 +158,7 @@ class FakeMatcher:
     def __call__(self, jobs):
         self.calls.append(list(jobs))
         return SourceRun({"validator": "linkml-reference-validator", "version": "fake"},
-                         {job.id: self.answers[job.quote] for job in jobs}, {})
+                         {job.id: self.answers[job.quote] for job in jobs}, {job.id: 1234 for job in jobs})
 
 
 def never(jobs):
@@ -151,9 +190,9 @@ def test_a_valid_map_loads_and_names_keys_it_does_not_read(setup):
     document["exporter"] = "synthetic"
     document["entries"][0]["note"] = "synthetic"
     loaded = load_source_map(save(path, document), roots)
-    assert sorted(loaded.entries) == ["DOI:10.1/ab", "PMID:1", "PMID:2", "PMID:9"]
+    assert sorted(loaded.entries) == ["DOI:10.1/ab", "DOI:10.1/cd", "PMID:1", "PMID:2", "PMID:9"]
     assert loaded.entries["PMID:1"].path == files["jats"]
-    assert loaded.entry_count == 4
+    assert loaded.entry_count == 5
     assert loaded.unread_keys == ("entries[].note", "exporter")
 
 
@@ -186,6 +225,14 @@ def refuse(document, files, root, tmp_path):
         link.symlink_to(files["jats"])
         first["path"] = str(link)
 
+    def chained():
+        # Outside, to a link inside the checkout, to the file outside again.
+        inner = root / "inner"
+        inner.symlink_to(files["jats"])
+        outer = tmp_path / "outer"
+        outer.symlink_to(inner)
+        first["path"] = str(outer)
+
     def duplicate(**marks):
         def add():
             first.update(marks.get("first", {}))
@@ -210,6 +257,7 @@ def refuse(document, files, root, tmp_path):
         "path_inside_mech_checkout": (inside(root / "copied"), "within the Mech checkout"),
         "path_inside_claw_checkout": (inside(tmp_path / "claw"), "within the claw checkout"),
         "link_inside_mech_checkout": (linked, "within the Mech checkout"),
+        "link_chain_through_mech_checkout": (chained, "within the Mech checkout"),
         "two_entries_no_choice": (duplicate(), "2 entries, 0 of them selected"),
         "two_entries_two_choices": (duplicate(first={"selected": True}, second={"selected": True}),
                                      "2 entries, 2 of them selected"),
@@ -242,7 +290,7 @@ def test_one_selected_entry_settles_a_duplicate(setup):
     document["entries"].append(entry("pmid:1", files["notes"], "text/markdown", selected=True))
     loaded = load_source_map(save(path, document), roots)
     assert loaded.entries["PMID:1"].path == files["notes"]
-    assert loaded.entry_count == 5
+    assert loaded.entry_count == 6
 
 
 # Selection and tabulation, with an injected matcher.
@@ -250,43 +298,69 @@ def test_one_selected_entry_settles_a_duplicate(setup):
 def test_every_class_has_its_own_count(setup):
     root, files, roots, path = setup
     matcher = FakeMatcher()
-    report, jobs, scope = source_check.collect(root, ["data/*.yaml"], CONFIG, load_source_map(path, roots))
-    assert [row["verdict"] for row in report["results"]] == [verdict for _, verdict, _ in ITEMS]
-    summary = source_check.check(report, jobs, scope, load_source_map(path, roots), matcher)
+    loaded = load_source_map(path, roots)
+    selection = source_check.collect(root, ["data/*.yaml"], CONFIG, loaded)
+    assert [row["verdict"] for row in selection.report["results"]] == VERDICTS
+    summary = source_check.check(selection, loaded, matcher)
     (handed,) = matcher.calls
     assert [(job.id, job.reference, job.quote) for job in handed] == [
         (0, "PMID:1", "Alpha binds beta"), (1, "PMID:1", "Zeta was absent"),
-        (2, "DOI:10.1/ab", "Gamma reduces delta"), (3, "PMID:2", "Eta binds theta")]
+        (2, "DOI:10.1/ab", "Gamma reduces delta"), (3, "PMID:2", "Eta binds theta"),
+        (6, "DOI:10.1/ab", "Nu binds xi")]
     assert {(job.path, job.sha256) for job in handed[:2]} == {(str(files["jats"]), sha(JATS))}
-    assert summary["evidence_items"] == 6
-    assert summary["items"] == {"without_quote": 1, "quote_bearing": 5, "reference_not_in_source_map": 1,
-                                "compared": {"match": 2, "no_match": 1, "not_compared": 1}}
+    assert summary["evidence_items"] == 9
+    assert summary["items"] == {"without_quote": 1, "quote_bearing": 8, "without_gate_reference": 1,
+                                "reference_not_in_source_map": 1, "attempted": 6,
+                                "compared": {"match": 3, "no_match": 1}, "not_compared": 2}
     assert summary["no_match_reasons"] == {"part_not_found": 1}
-    assert summary["not_compared_reasons"] == {"unsupported_format": 1}
+    assert summary["not_compared_reasons"] == {"conflicting_references": 1, "unsupported_format": 1}
     assert summary["by_gate_verdict"]["OK"] == {"match": 1, "no_match": 0, "not_compared": 0}
-    assert summary["by_gate_verdict"]["MISSING_CACHE"] == {"match": 1, "no_match": 0, "not_compared": 1}
-    assert [row["private_verdict"] for row in summary["rows"]] == ["match", "no_match", "match", "not_compared"]
-    assert [row["source_sha256"] for row in summary["rows"]] == [sha(JATS), sha(JATS), sha(NOTES), sha(EPUB)]
+    assert summary["by_gate_verdict"]["MISSING_CACHE"] == {"match": 2, "no_match": 0, "not_compared": 2}
+    rows = summary["rows"]
+    assert [(row["gate_reference"], row["source_reference"], row["private_verdict"], row["reason"])
+            for row in rows] == [
+        ("PMID:1", "PMID:1", "match", "match"), ("PMID:1", "PMID:1", "no_match", "part_not_found"),
+        ("DOI:10.1/ab", "DOI:10.1/ab", "match", "match"), ("PMID:2", "PMID:2", "not_compared", "unsupported_format"),
+        ("PMID:4", "DOI:10.1/ab", "match", "match"), ("PMID:4", "", "not_compared", "conflicting_references")]
+    assert [row["source_sha256"] for row in rows] == [sha(JATS), sha(JATS), sha(NOTES), sha(EPUB), sha(NOTES), ""]
+    assert [row["source_characters"] for row in rows] == [1234] * 5 + [""]
 
 
 def test_a_mapped_reference_no_item_cites_is_reported(setup):
     root, _, roots, path = setup
     loaded = load_source_map(path, roots)
-    summary = source_check.check(*source_check.collect(root, ["data/*.yaml"], CONFIG, loaded), loaded,
-                                 FakeMatcher())
+    summary = source_check.check(source_check.collect(root, ["data/*.yaml"], CONFIG, loaded), loaded, FakeMatcher())
     assert summary["source_map"]["references_cited_by_no_quote_bearing_item"] == ["PMID:9"]
-    assert summary["source_map"]["references_cited_by_a_quote_bearing_item"] == 3
-    assert [source["reference"] for source in summary["sources"]] == ["DOI:10.1/ab", "PMID:1", "PMID:2"]
+    assert summary["source_map"]["references_cited_by_a_quote_bearing_item"] == 4
+    assert [(source["reference"], source["items"], source["characters"]) for source in summary["sources"]] == [
+        ("DOI:10.1/ab", 2, 1234), ("PMID:1", 2, 1234), ("PMID:2", 1, 1234)]
 
 
 def test_items_citing_unmapped_references_are_skipped_and_counted(setup):
     root, files, roots, path = setup
     loaded = load_source_map(save(path, {"schema_version": 1,
                                          "entries": [entry("PMID:9", files["notes"], "text/markdown")]}), roots)
-    summary = source_check.check(*source_check.collect(root, ["data/*.yaml"], CONFIG, loaded), loaded, never)
-    assert summary["items"] == {"without_quote": 1, "quote_bearing": 5, "reference_not_in_source_map": 5,
-                                "compared": {"match": 0, "no_match": 0, "not_compared": 0}}
+    summary = source_check.check(source_check.collect(root, ["data/*.yaml"], CONFIG, loaded), loaded, never)
+    assert summary["items"] == {"without_quote": 1, "quote_bearing": 8, "without_gate_reference": 1,
+                                "reference_not_in_source_map": 7, "attempted": 0,
+                                "compared": {"match": 0, "no_match": 0}, "not_compared": 0}
     assert summary["rows"] == []
+
+
+@pytest.mark.parametrize("item", [
+    {"pmid": "12"}, {"pmid": "PMID:12"}, {"reference": "PMID:12"}, {"reference": "pmid:12"}, {"reference": "12"},
+    {"doi": "12"}, {"doi": "10.1/X"}, {"reference": "https://doi.org/10.1/X"}, {"reference": "doi:10.1/X"},
+    {"doi": "PMID:12"}, {"pmid": "12", "doi": "10.1/x"}, {"reference": "PMID:12", "doi": "10.1/x"},
+    {"pmid": "12", "reference": "PMID:12"}, {"doi": "10.1/x", "reference": "doi:10.1/X"}, {"reference": "ISBN:1"},
+])
+def test_references_are_read_as_the_gate_reads_them(tmp_path, item):
+    """The gate's reference is the first one `cited_references` finds, or there is none."""
+    result = EvidenceValidator(tmp_path, CONFIG).check_item({**item, "snippet": "Alpha binds beta"})
+    cited = source_check.cited_references(item, CONFIG)
+    if result.verdict == "UNSUPPORTED_REFERENCE":
+        assert cited == []
+    else:
+        assert result.verdict == "MISSING_CACHE" and cited[0] == result.reference
 
 
 def test_a_quote_that_drifted_from_the_gate_row_is_refused(setup, monkeypatch):
@@ -311,7 +385,7 @@ def test_an_unanswered_job_is_refused_not_dropped(setup):
         return SourceRun({}, {job.id: ("match", "match") for job in jobs[1:]}, {})
 
     with pytest.raises(EvidenceError, match="every compared item"):
-        source_check.check(*source_check.collect(root, ["data/*.yaml"], CONFIG, loaded), loaded, partial)
+        source_check.check(source_check.collect(root, ["data/*.yaml"], CONFIG, loaded), loaded, partial)
 
 
 HEADER = ('{"validator": "linkml-reference-validator", "version": "0.10.0", "python": "3.13.0", '
@@ -334,11 +408,52 @@ def test_worker_output_must_answer_each_job_once_for_its_own_file(text, message)
         source_check.parse_worker_output(text, [Job(0, "PMID:1", "q", "/f", "a", "text/plain")], "0.10.0")
 
 
-def test_worker_runs_in_the_replay_harness_environment():
-    command = source_check.worker_command("0.10.0", None, source_check.WORKER)
-    assert command[:4] == ["uv", "run", "--isolated", "--no-project"]
-    assert command[command.index("--with") + 1] == "linkml-reference-validator==0.10.0"
-    assert command[-4:] == ["python", "-I", str(source_check.WORKER), "0.10.0"]
+# The worker's own decisions, with no validator.
+
+@pytest.mark.parametrize(("found", "message", "expected"), [
+    (True, None, ("match", "match")),
+    (False, "Text part not found as substring: 'q'", ("no_match", "part_not_found")),
+    (False, "Text part occurs only inside longer words: 'q'", ("no_match", "inside_longer_word")),
+    (False, "Supporting text is empty once editorial brackets and '...' separators are removed",
+     ("not_compared", "no_quoted_text")),
+    (False, "Query is empty after removing brackets and splitting", ("not_compared", "no_quoted_text")),
+    (False, "Supporting text is too short: 3 non-whitespace characters", ("not_compared", "too_short")),
+    (False, "Supporting text is too long for fair use: 900", ("not_compared", "too_long")),
+    (False, "Supporting text contiguous part is too long for fair use: 90", ("not_compared", "part_too_long")),
+    (False, "Reference has no content", ("not_compared", "no_source_text")),
+])
+def test_a_quote_rejected_before_comparing_is_not_compared(found, message, expected):
+    from kg_microbe_evidence import source_check_worker
+
+    assert source_check_worker.outcome(found, message) == expected
+
+
+class StubHTML:
+    """An HTML reader whose lenient call finds text where the full-text call finds none."""
+
+    def extract(self, data, content_type=None):
+        return "Similar articles: Omega binds psi. " * 10
+
+    def extract_full_text(self, data):
+        return None
+
+
+class StubAPI:
+    HTMLExtractor = StubHTML
+
+    @staticmethod
+    def resolve_format(media_type, url, hint):
+        return "html"
+
+    @staticmethod
+    def sniff_format(data):
+        return None
+
+
+def test_worker_reads_html_with_the_full_text_reader_only():
+    from kg_microbe_evidence import source_check_worker
+
+    assert source_check_worker.read_text(FURNITURE, "text/html", StubAPI()) == (None, "", "no_text_extracted", 0)
 
 
 # The worker, against the validator the dev extra installs.
@@ -358,6 +473,8 @@ def installed():
 
 
 def test_worker_reads_each_format_with_the_validators_own_code(tmp_path, installed):
+    from linkml_reference_validator.etl.extract.html import HTMLExtractor
+
     files = store(tmp_path / "store")
     jobs = [
         Job(0, "PMID:1", "Gamma reduces delta", str(files["jats"]), sha(JATS), "application/xml"),
@@ -369,10 +486,15 @@ def test_worker_reads_each_format_with_the_validators_own_code(tmp_path, install
         Job(6, "PMID:6", "Gamma reduces delta", str(files["html"]), sha(HTML), "text/html"),
         Job(7, "PMID:7", "Gamma reduces delta", str(files["pdf"]), sha(pdf(BODY)), "application/pdf"),
         Job(8, "PMID:8", "Gamma reduces delta", str(files["broken"]), sha(b"%PDF-1.7 truncated"), "application/pdf"),
+        Job(9, "PMID:9", "synthetic reader", str(files["stamp"]), sha(pdf(STAMP)), "application/pdf"),
+        Job(10, "PMID:10", "[editorial note]", str(files["notes"]), sha(NOTES), "text/plain"),
     ]
     completed = run_worker(installed, jobs)
     assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""
     run = source_check.parse_worker_output(completed.stdout, jobs, installed)
+    html = ("match", "match") if hasattr(HTMLExtractor, "extract_full_text") else ("not_compared",
+                                                                                   "no_full_text_reader")
     assert run.results == {
         0: ("match", "match"),
         1: ("no_match", "part_not_found"),
@@ -380,25 +502,19 @@ def test_worker_reads_each_format_with_the_validators_own_code(tmp_path, install
         3: ("not_compared", "unsupported_format"),
         4: ("not_compared", "media_type_mismatch"),
         5: ("match", "match"),
-        6: ("match", "match"),
+        6: html,
         7: ("match", "match"),
         8: ("not_compared", run.results[8][1]),
+        9: ("not_compared", "too_little_text"),
+        10: ("not_compared", "no_quoted_text"),
     }
     assert run.results[8][1] in {"no_text_extracted", "extraction_failed"}
-    assert run.validator["calls"]["xml"] == "XMLExtractor.extract"
+    assert run.characters[2] == len(NOTES.decode()) and run.characters[3] == 0
+    assert 0 < run.characters[9] < run.validator["min_text_characters"] <= run.characters[7]
+    assert run.validator["calls"]["html"] == "HTMLExtractor.extract_full_text"
     assert run.validator["distributions"]["linkml-reference-validator"] == installed
-    for word in ("Gamma", "Zeta", "epsilon", "Synthetic"):
+    for word in ("Gamma", "Zeta", "epsilon", "Synthetic", "synthetic"):
         assert word not in completed.stdout
-
-
-def test_worker_reads_jats_body_and_tables_not_front_matter(tmp_path, installed):
-    if installed != "0.10.0":
-        pytest.skip(f"front-matter scope is asserted for 0.10.0; {installed} is installed")
-    files = store(tmp_path / "store")
-    jobs = [Job(0, "PMID:1", "Front matter epsilon", str(files["jats"]), sha(JATS), "application/xml")]
-    completed = run_worker(installed, jobs)
-    assert source_check.parse_worker_output(completed.stdout, jobs, installed).results == {
-        0: ("no_match", "part_not_found")}
 
 
 def test_worker_stops_when_a_file_changed_after_the_map_was_read(tmp_path, installed):
@@ -406,37 +522,106 @@ def test_worker_stops_when_a_file_changed_after_the_map_was_read(tmp_path, insta
     completed = run_worker(installed, [Job(0, "PMID:1", "Gamma reduces delta", str(files["jats"]), sha(NOTES),
                                            "application/xml")])
     assert completed.returncode == 2 and completed.stdout == ""
-    assert "no longer has the sha256" in completed.stderr
+    assert completed.stderr == ("source check worker: input line 1: the mapped file no longer has the "
+                                "sha256 the map records\n")
 
 
-def test_worker_names_an_unexpected_error_by_its_class_only(monkeypatch, capsys):
+def malformed_then_changed(files: dict[str, Path]) -> list[Job]:
+    """Two malformed PDFs a library complains about, then a file that changed: the run stops."""
+    return [Job(0, "PMID:1", "Omicron binds sigma", str(files["bad_offsets"]), sha(BAD_OFFSETS), "application/pdf"),
+            Job(1, "PMID:1", "Omicron binds sigma", str(files["stray_brace"]), sha(STRAY_BRACE), "application/pdf"),
+            Job(2, "PMID:2", "q", str(files["notes"]), "0" * 64, "text/plain")]
+
+
+REFUSAL = "source check worker: input line 3: the mapped file no longer has the sha256 the map records"
+
+
+def test_worker_stderr_carries_its_own_refusal_and_no_library_output(tmp_path, installed):
+    completed = run_worker(installed, malformed_then_changed(store(tmp_path / "store")))
+    assert completed.returncode == 2 and completed.stdout == ""
+    assert completed.stderr == REFUSAL + "\n"
+
+
+def test_a_real_worker_refusal_is_what_the_command_reports(tmp_path, installed, monkeypatch):
+    files = store(tmp_path / "store")
+    monkeypatch.setattr(source_check, "worker_command",
+                        lambda *args: [sys.executable, "-I", str(source_check.WORKER), installed])
+    with pytest.raises(EvidenceError) as raised:
+        source_check.uv_matcher(installed)(malformed_then_changed(files))
+    assert str(raised.value) == f"source check worker exited 2: {REFUSAL}"
+
+
+def test_worker_names_an_unexpected_error_by_its_class_only(monkeypatch):
     from kg_microbe_evidence import source_check_worker
 
     def explode(expected_version, lines):
         raise RuntimeError("Omicron binds sigma")
 
+    out, err = io.StringIO(), io.StringIO()
     monkeypatch.setattr(source_check_worker, "run", explode)
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
-    assert source_check_worker.main(["0.10.0"]) == 2
-    out, err = capsys.readouterr()
-    assert err == "source check worker: unexpected RuntimeError; its message is withheld\n"
-    assert "Omicron" not in out + err
-
-
-def test_a_worker_failure_is_reported_under_the_source_checks_name(monkeypatch):
-    refusal = "source check worker: unexpected RuntimeError; its message is withheld"
-    script = f"import sys; print({refusal!r}, file=sys.stderr); sys.exit(2)"
-    monkeypatch.setattr(source_check, "worker_command", lambda *args: [sys.executable, "-I", "-c", script])
-    with pytest.raises(EvidenceError) as raised:
-        source_check.uv_matcher("0.10.0")([Job(0, "PMID:1", "q", "/x", "0" * 64, "text/plain")])
-    assert str(raised.value) == f"source check worker exited 2: {refusal}"
+    assert source_check_worker.main(["0.10.0"], out=out, err=err) == 2
+    assert err.getvalue() == "source check worker: unexpected RuntimeError; its message is withheld\n"
+    assert "Omicron" not in out.getvalue() + err.getvalue()
 
 
 def test_worker_refuses_a_different_validator_version(tmp_path, installed):
     files = store(tmp_path / "store")
     completed = run_worker("0.0.0", [Job(0, "PMID:1", "q", str(files["notes"]), sha(NOTES), "text/plain")])
     assert completed.returncode == 2 and completed.stdout == ""
-    assert "expected 0.0.0" in completed.stderr
+    assert completed.stderr.startswith("source check worker: ") and "expected 0.0.0" in completed.stderr
+
+
+# The worker in the command's own environment: validator 0.10.0, built offline.
+
+@pytest.fixture(scope="session")
+def offline_environment():
+    """Skip unless uv can build the 0.10.0 environment from its cache alone."""
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not installed")
+    probe = [*source_check.worker_command("0.10.0")[:-4], "python", "-I", "-c", "import linkml_reference_validator"]
+    completed = subprocess.run(probe, capture_output=True, text=True, check=False, timeout=600,
+                               env={**os.environ, "UV_OFFLINE": "1"})
+    if completed.returncode:
+        pytest.skip("the validator 0.10.0 environment cannot be built offline from the uv cache")
+
+
+@pytest.fixture
+def offline_matcher(offline_environment, monkeypatch):
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    return source_check.uv_matcher("0.10.0")
+
+
+def test_validator_0_10_0_reads_each_format_as_the_summary_says(tmp_path, offline_matcher):
+    files = store(tmp_path / "store")
+    jobs = [
+        Job(0, "PMID:1", "Gamma reduces delta", str(files["jats"]), sha(JATS), "application/xml"),
+        Job(1, "PMID:1", "Front matter epsilon appears here", str(files["jats"]), sha(JATS), "application/xml"),
+        Job(2, "PMID:2", "Gamma reduces delta", str(files["html"]), sha(HTML), "text/html"),
+        Job(3, "PMID:2", "Front matter epsilon appears here", str(files["html"]), sha(HTML), "text/html"),
+        Job(4, "PMID:3", "Similar articles", str(files["furniture"]), sha(FURNITURE), "text/html"),
+        Job(5, "PMID:4", "synthetic reader", str(files["stamp"]), sha(pdf(STAMP)), "application/pdf"),
+        Job(6, "PMID:5", "[editorial note]", str(files["jats"]), sha(JATS), "application/xml"),
+        Job(7, "PMID:6", "Gamma [strongly] reduces delta", str(files["jats"]), sha(JATS), "application/xml"),
+    ]
+    run = offline_matcher(jobs)
+    assert run.validator["version"] == "0.10.0"
+    assert run.results == {
+        0: ("match", "match"),
+        1: ("no_match", "part_not_found"),
+        2: ("match", "match"),
+        3: ("no_match", "part_not_found"),
+        4: ("not_compared", "no_text_extracted"),
+        5: ("not_compared", "too_little_text"),
+        6: ("not_compared", "no_quoted_text"),
+        7: ("match", "match"),
+    }
+
+
+def test_validator_0_10_0_log_lines_never_reach_the_diagnostic(tmp_path, offline_matcher):
+    with pytest.raises(EvidenceError) as raised:
+        offline_matcher(malformed_then_changed(store(tmp_path / "store")))
+    assert str(raised.value) == f"source check worker exited 2: {REFUSAL}"
 
 
 # The command.
@@ -457,6 +642,7 @@ def habitat(tmp_path, monkeypatch):
     git(root, "remote", "add", "origin", "https://github.com/CultureBotAI/HabitatMech.git")
     git(root, "add", ".")
     git(root, "commit", "-m", "Synthetic records")
+    (tmp_path / "claw").mkdir()
     monkeypatch.setattr(source_check, "claw_root", lambda: tmp_path / "claw")
     files = store(tmp_path / "store")
     return root, files, save(tmp_path / "map.json", source_map(files))
@@ -466,20 +652,124 @@ def command(root: Path, path: Path, out: Path, mech: str = "habitatmech") -> lis
     return ["--mech", mech, "--root", str(root), "--source-map", str(path), "--output-dir", str(out)]
 
 
+def snapshot(root: Path) -> dict[str, bytes]:
+    """Every file and link under `root`, git metadata included, by relative path."""
+    found = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            found[relative] = b"link:" + os.readlink(path).encode()
+        elif path.is_file():
+            found[relative] = path.read_bytes()
+        else:
+            found[relative] = b"directory"
+    return found
+
+
 def test_cli_writes_counts_and_hashes_and_no_text(habitat, tmp_path, capsys):
     root, _, path = habitat
     out = tmp_path / "out"
+    before = snapshot(root)
     assert source_check.main(command(root, path, out), matcher=FakeMatcher()) == 0
+    assert snapshot(root) == before
     summary = json.loads((out / "evidence_source_check_habitatmech.json").read_text())
     assert summary["revision"] == git(root, "rev-parse", "HEAD")
-    assert summary["items"]["compared"] == {"match": 2, "no_match": 1, "not_compared": 1}
-    rows = (out / "evidence_source_check_habitatmech.tsv").read_text().splitlines()
-    assert rows[0].split("\t") == list(TSV_COLUMNS) and len(rows) == 5
+    # The manifest reads only the reference field here: the item citing a
+    # pmid and a doi slot has no gate reference, and the one also citing
+    # doi:10.1/CD there is compared with that DOI.
+    assert summary["items"] == {"without_quote": 1, "quote_bearing": 8, "without_gate_reference": 1,
+                                "reference_not_in_source_map": 2, "attempted": 5,
+                                "compared": {"match": 2, "no_match": 2}, "not_compared": 1}
+    rows = [row.split("\t") for row in (out / "evidence_source_check_habitatmech.tsv").read_text().splitlines()]
+    assert rows[0] == list(TSV_COLUMNS) and len(rows) == 6
+    assert {row[TSV_COLUMNS.index("source_characters")] for row in rows[1:]} == {"1234"}
     markdown = (out / "evidence_source_check_habitatmech.md").read_text()
-    assert "| Reference not in the source map: left out, unverified | 1 |" in markdown
-    written = "".join(file.read_text() for file in out.iterdir()) + capsys.readouterr().out
-    for text in ("Alpha", "Zeta", "Gamma", "Eta binds", "synthetic culture"):
+    assert "| No reference the gate could use: left out, unverified | 1 |" in markdown
+    assert "| Reference not in the source map: left out, unverified | 2 |" in markdown
+    assert "| Compared: no match | 2 |" in markdown and "| Not compared: unverified | 1 |" in markdown
+    assert "| DOI:10.1/cd | text/markdown | 1 | 1234 |" in markdown
+    stdout = capsys.readouterr().out
+    assert "5 attempted: compared 4 (match 2, no match 2), not compared 1" in stdout
+    written = "".join(file.read_text() for file in out.iterdir()) + stdout
+    for text in ("Alpha", "Zeta", "Gamma", "Eta binds", "synthetic culture", "Upsilon"):
         assert text not in written
+
+
+def test_cli_prints_only_the_workers_own_line_when_it_fails(habitat, tmp_path, capsys, monkeypatch):
+    root, _, path = habitat
+    library = "Could not read PDF: PdfReadError: b'Omicron-binds-sigma) Tj } ET'"
+    refusal = "source check worker: input line 3: the mapped file no longer has the sha256 the map records"
+    script = f"import sys; print({library!r}, file=sys.stderr); print({refusal!r}, file=sys.stderr); sys.exit(2)"
+    monkeypatch.setattr(source_check, "worker_command", lambda *args: [sys.executable, "-I", "-c", script])
+    assert source_check.main(command(root, path, tmp_path / "out")) == 2
+    assert capsys.readouterr().err == f"evidence source check: source check worker exited 2: {refusal}\n"
+
+
+def test_cli_withholds_a_failed_workers_other_output(habitat, tmp_path, capsys, monkeypatch):
+    root, _, path = habitat
+    script = "import sys; print('Omicron binds sigma', file=sys.stderr); sys.exit(1)"
+    monkeypatch.setattr(source_check, "worker_command", lambda *args: [sys.executable, "-I", "-c", script])
+    assert source_check.main(command(root, path, tmp_path / "out")) == 2
+    err = capsys.readouterr().err
+    assert "no message of its own" in err and "Omicron" not in err
+
+
+def spell(root: Path, tmp_path: Path, how: str) -> Path:
+    """Another name for the Mech checkout's `data` directory."""
+    if how == "letter_case":
+        other = root.parent / root.name.swapcase()
+        if not other.exists():
+            pytest.skip("this file system is case-sensitive, so a differently cased name is another directory")
+        return other / "data"
+    link = tmp_path / "elsewhere"
+    link.symlink_to(root / "data")
+    return link
+
+
+@pytest.mark.parametrize("how", ["letter_case", "link_from_outside"])
+@pytest.mark.parametrize("what", ["map entry", "source map", "output directory"])
+def test_cli_refuses_a_checkout_path_however_it_is_spelled(habitat, tmp_path, capsys, what, how):
+    root, files, path = habitat
+    data = spell(root, tmp_path, how)
+    out = tmp_path / "out"
+    if what == "map entry":
+        shutil.copy(files["jats"], root / "data/copied")
+        document = json.loads(path.read_text())
+        document["entries"][0]["path"] = str(data / "copied")
+        save(path, document)
+    elif what == "source map":
+        shutil.copy(path, root / "data/map.json")
+        path = data / "map.json"
+    else:
+        out = data / "reports"
+    assert source_check.main(command(root, path, out), matcher=never) == 2
+    assert "within the Mech checkout" in capsys.readouterr().err
+    assert not (root / "data/reports").exists()
+
+
+@pytest.mark.parametrize("metadata", ["directory", "file"])
+@pytest.mark.parametrize("what", ["map entry", "source map", "output directory"])
+def test_cli_refuses_a_path_inside_any_other_git_checkout(habitat, tmp_path, capsys, what, metadata):
+    root, files, path = habitat
+    other = tmp_path / "other"
+    (other / "sub").mkdir(parents=True)
+    if metadata == "directory":
+        git(other, "init", "-b", "main")
+    else:
+        (other / ".git").write_text("gitdir: /nonexistent/worktrees/other\n")
+    out = tmp_path / "out"
+    if what == "map entry":
+        shutil.copy(files["jats"], other / "sub/copied")
+        document = json.loads(path.read_text())
+        document["entries"][0]["path"] = str(other / "sub/copied")
+        save(path, document)
+    elif what == "source map":
+        path = Path(shutil.copy(path, other / "sub/map.json"))
+    else:
+        out = other / "sub/reports"
+    assert source_check.main(command(root, path, out), matcher=never) == 2
+    assert f"{what if what != 'map entry' else 'path'} is within a git checkout" in capsys.readouterr().err
+    assert not (other / "sub/reports").exists()
 
 
 @pytest.mark.parametrize("place", ["Mech checkout", "claw checkout"])
