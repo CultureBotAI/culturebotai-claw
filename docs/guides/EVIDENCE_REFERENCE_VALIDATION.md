@@ -158,25 +158,51 @@ method for matching a quote against text already in hand, with the validator's
 default configuration. Its `validate()` is not used, because that method looks
 the reference up through the validator's fetcher.
 
-The validator runs in its own environment
+The validator runs in a separate uv environment
 (`uv run --isolated --no-project --with linkml-reference-validator==0.10.0`),
 so claw's own dependency pin is neither used nor changed, and the worker
-refuses any other installed version. Pairs travel over the worker's stdin and
-stdout: no cache is converted to the validator's format and no quote or
-abstract text is written to disk. Socket connections and name lookups are
-refused inside the worker. Before anything is sent, every recovered pair is
-checked against the gate's row: the quote and the cache must hash as the gate
+refuses any other installed version. Building that environment may need the
+package index: uv resolves and downloads the validator and its dependencies
+unless its cache already holds them. The environment's contents are recorded
+rather than assumed: the worker's header names the Python version and every
+distribution on its import path with its version, and the JSON summary keeps
+that header. If the worker, environment build included, has not finished
+within `--worker-timeout` seconds (default 1800), the command kills the
+worker's process group, uv and the processes uv started, and exits 2.
+
+Inside the worker, `block_network()` makes Python's socket layer refuse
+network access: creating a socket with `socket.socket` or `_socket.socket`;
+`connect`, `connect_ex`, `sendto` and `sendmsg` on an existing socket; and
+`getaddrinfo`, `gethostbyname`, `gethostbyname_ex`, `gethostbyaddr` and
+`getnameinfo` in both `socket` and `_socket` all raise. The worker calls it
+before importing the validator. This covers libraries that reach the network
+through that layer, such as `urllib`, `http.client` and `requests`; it does
+not cover native code or a child process that opens a connection itself.
+
+Pairs travel over the worker's stdin and stdout; no cache is converted to the
+validator's format. Before anything is sent, every recovered pair is checked
+against the gate's row: the quote and the cache must hash as the gate
 recorded, and claw's comparison of the pair must give the gate's verdict.
 
-The command writes `evidence_replay_<mech>.tsv`, one row per evidence item
-with the gate verdict, the hashes, the replay result (`match`, `no_match` or
-`not_compared`) and a reason code, plus a JSON summary and a Markdown table.
-The first table splits the gate's `OK` items by validator match and no match;
-the second does the same for failing quote-bearing items, of which only
-`SNIPPET_NOT_IN_SOURCE` has source text to compare, so the other failing
-verdicts are counted as not compared. A disagreement is a finding to report,
-never something to tune away with extra normalization or special cases. The
-command exits 0 whatever the counts are and 2 when it cannot vouch for them.
+The command writes three files, and none of them holds quote or abstract
+text. `evidence_replay_<mech>.tsv` has one row per selected evidence item
+(items outside the manifest's `evidence_paths` are not listed): the record
+path, the item's location, the reference as the gate recorded it, the
+known-finding issue, the quote and cache hashes, the gate verdict, the replay
+result (`match`, `no_match` or `not_compared`) and a reason code. The JSON
+summary holds the counts and reason codes, the repository, revision and input
+state, and the worker's header; a record the gate could not read is listed
+there by its path, with the line and column when the failure is a YAML error
+that gives them. The error message is not copied, because a YAML message
+quotes the offending line of the record. The Markdown table holds the same
+counts, the repository, revision and input state, the validator and Python
+versions, and the number of unreadable records. The first table splits the
+gate's `OK` items by validator match and no match; the second does the same
+for `SNIPPET_NOT_IN_SOURCE` and lists the other quote-bearing verdicts as not
+compared, because the gate made no comparison for them. A disagreement is a
+finding to report, never something to tune away with extra normalization or
+special cases. The command exits 0 whatever the counts are and 2 when it
+cannot vouch for them.
 
 ### Comparing quotes with privately held article text
 
