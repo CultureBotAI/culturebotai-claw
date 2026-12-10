@@ -66,6 +66,7 @@ from kg_microbe_evidence.replay import (
     VALIDATOR,
     VALIDATOR_VERSION,
     WORKER_TIMEOUT,
+    WORKER_TIMEOUT_MAX,
     first_quote,
     run_worker,
     unreadable_records,
@@ -421,11 +422,12 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
     parser.add_argument("--python", help="interpreter request passed to uv for the worker environment")
     parser.add_argument("--worker-timeout", type=float, default=WORKER_TIMEOUT, metavar="SECONDS",
                         help="stop the worker, environment build included, after this many seconds "
-                             f"(default {WORKER_TIMEOUT:g})")
+                             f"(default {WORKER_TIMEOUT:g}, at most {WORKER_TIMEOUT_MAX:g})")
     args = parser.parse_args(argv)
     try:
-        if not args.worker_timeout > 0:
-            raise EvidenceError("--worker-timeout must be a positive number of seconds")
+        if not 0 < args.worker_timeout <= WORKER_TIMEOUT_MAX:  # also refuses nan and inf
+            raise EvidenceError("--worker-timeout must be more than 0 and at most "
+                                f"{WORKER_TIMEOUT_MAX:g} seconds")
         mech = load_fleet_manifest().mechs.get(args.mech)
         if mech is None:
             raise EvidenceError(f"unknown Mech: {args.mech}")

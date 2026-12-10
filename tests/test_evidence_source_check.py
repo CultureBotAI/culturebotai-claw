@@ -827,11 +827,12 @@ def test_cli_lists_an_unreadable_record_by_path_only(habitat, tmp_path, capsys):
     assert "Omicron" not in written
 
 
-def test_cli_refuses_a_worker_timeout_that_is_not_positive(habitat, tmp_path, capsys):
+@pytest.mark.parametrize("seconds", ["0", "-1", "nan", "inf", "1e300", "86401"])
+def test_cli_refuses_a_worker_timeout_out_of_bounds(habitat, tmp_path, capsys, seconds):
     root, _, path = habitat
     out = tmp_path / "out"
-    assert source_check.main([*command(root, path, out), "--worker-timeout", "0"], matcher=never) == 2
-    assert "--worker-timeout must be a positive" in capsys.readouterr().err
+    assert source_check.main([*command(root, path, out), "--worker-timeout", seconds], matcher=never) == 2
+    assert "--worker-timeout must be more than 0 and at most 86400 seconds" in capsys.readouterr().err
     assert not out.exists()
 
 

@@ -293,8 +293,9 @@ An attempted item is matched against the mapped file by
 linkml-reference-validator 0.10.0 in the replay harness's separate uv
 environment, with the same network block, the same record of the Python
 version and installed distributions in the worker's header, and the same
-`--worker-timeout` (default 1800 seconds, after which the worker's process
-group is killed and the command exits 2). Matching runs under a default
+`--worker-timeout` (default 1800 seconds, at most 86400, after which the
+worker's process group is killed and the command exits 2; SIGTERM and SIGHUP
+are handled as in the replay). Matching runs under a default
 `ReferenceValidationConfig()`, reporting the
 validator's own reason codes; bracketed text is therefore dropped and whole
 words are required exactly as in the replay. The worker hashes the bytes it
