@@ -45,10 +45,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 import yaml
@@ -73,6 +75,9 @@ WORKER = Path(__file__).with_name("replay_worker.py")
 # Seconds the worker may take, building its environment included. A cold uv
 # cache means downloading the validator and its dependencies first.
 WORKER_TIMEOUT = 1800.0
+# The longest --worker-timeout accepted, one day. An infinite or huge value
+# would overflow the wait for the worker instead of bounding it.
+WORKER_TIMEOUT_MAX = 86400.0
 # The two verdicts for which the gate compared a quote with source text.
 COMPARED = ("OK", "SNIPPET_NOT_IN_SOURCE")
 TSV_COLUMNS = ("record", "location", "gate_verdict", "reference", "quote_sha256",
@@ -218,39 +223,77 @@ def worker_diagnostic(stderr: str, prefix: str | None = None) -> str:
 
 
 def _kill_group(process: subprocess.Popen[str]) -> None:
+    """Kill every process still in the worker's group; one that left it is out of reach."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
+        # Nothing is left to kill. macOS raises PermissionError rather than
+        # ProcessLookupError when the group's only member is the leader that
+        # has exited and not yet been waited for.
         pass
     process.wait()
+
+
+def _exit_on_signal(signum: int, frame: FrameType | None) -> None:
+    raise SystemExit(128 + signum)
+
+
+def _exit_on_termination() -> dict[int, Any]:
+    """Make SIGTERM and SIGHUP raise SystemExit; return the handlers replaced.
+
+    By default either signal ends this process at once, and the worker's group,
+    in a session of its own, keeps running. Raised as SystemExit, it reaches
+    the cleanup in `run_worker`, and the process then exits with 128 plus the
+    signal number (143 or 129). Python lets only the main thread set signal
+    handlers, so from any other thread nothing is installed and both signals
+    keep their previous effect. A signal that is ignored, such as SIGHUP under
+    nohup, stays ignored, and one whose handler was not set from Python is left
+    alone, because it could not be put back.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    replaced: dict[int, Any] = {}
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) not in (signal.SIG_IGN, None):
+            replaced[number] = signal.signal(number, _exit_on_signal)
+    return replaced
 
 
 def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[str, str],
                timeout: float, label: str = "replay worker", prefix: str | None = None) -> str:
     """Run the worker in a process group of its own and return its stdout.
 
-    If it has not finished within `timeout` seconds, the whole group (uv and
-    whatever uv started) is killed and the run fails rather than hanging on a uv
-    lock or a stalled connection to the package index. The group is killed on
-    an interrupt too: a terminal's Ctrl-C reaches only this process, because
-    the worker's group is not the terminal's foreground group.
+    If it has not finished within `timeout` seconds, the group is killed and the
+    run fails rather than hanging on a uv lock or a stalled connection to the
+    package index. Killing the group stops uv and the processes uv started that
+    are still in it; a process that moved to a session or group of its own is
+    out of reach. The group is killed on an interrupt too: a terminal's Ctrl-C
+    reaches only this process, because the worker's group is not the terminal's
+    foreground group. While the worker runs, SIGTERM and SIGHUP lead to the same
+    cleanup (`_exit_on_termination` says when they do not), and the previous
+    handlers are restored when it returns.
 
     A failure is reported with one line of the worker's stderr, chosen by
     `worker_diagnostic`; with `prefix`, only a line the worker wrote itself.
     """
-    with subprocess.Popen(list(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True, cwd=cwd, env=dict(env),
-                          start_new_session=True) as process:
-        try:
-            stdout, stderr = process.communicate(payload, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_group(process)
-            raise EvidenceError(f"{label} did not finish within {timeout:g} s and was stopped; "
-                                "building its environment may have been waiting on a uv lock or "
-                                "the package index (see --worker-timeout)") from None
-        except BaseException:
-            _kill_group(process)
-            raise
+    replaced = _exit_on_termination()
+    try:
+        with subprocess.Popen(list(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, cwd=cwd, env=dict(env),
+                              start_new_session=True) as process:
+            try:
+                stdout, stderr = process.communicate(payload, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_group(process)
+                raise EvidenceError(f"{label} did not finish within {timeout:g} s and was stopped; "
+                                    "building its environment may have been waiting on a uv lock or "
+                                    "the package index (see --worker-timeout)") from None
+            except BaseException:
+                _kill_group(process)
+                raise
+    finally:
+        for number, handler in replaced.items():
+            signal.signal(number, handler)
     if process.returncode:
         raise EvidenceError(f"{label} exited {process.returncode}: {worker_diagnostic(stderr, prefix)}")
     return stdout
@@ -393,11 +436,12 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
     parser.add_argument("--python", help="interpreter request passed to uv for the worker environment")
     parser.add_argument("--worker-timeout", type=float, default=WORKER_TIMEOUT, metavar="SECONDS",
                         help="stop the worker, environment build included, after this many seconds "
-                             f"(default {WORKER_TIMEOUT:g})")
+                             f"(default {WORKER_TIMEOUT:g}, at most {WORKER_TIMEOUT_MAX:g})")
     args = parser.parse_args(argv)
     try:
-        if not args.worker_timeout > 0:
-            raise EvidenceError("--worker-timeout must be a positive number of seconds")
+        if not 0 < args.worker_timeout <= WORKER_TIMEOUT_MAX:  # also refuses nan and inf
+            raise EvidenceError("--worker-timeout must be more than 0 and at most "
+                                f"{WORKER_TIMEOUT_MAX:g} seconds")
         mech = load_fleet_manifest().mechs.get(args.mech)
         if mech is None:
             raise EvidenceError(f"unknown Mech: {args.mech}")
