@@ -56,12 +56,22 @@ test('saved coordinate views share a frame and keep source counts and ordered de
     a => { a.layers[0].points[0].members = ['a', 'a']; }, a => { a.layers[0].parent_sha256 = 'b'.repeat(64); },
     a => { a.frame.xmax = 0.05; }, a => { a.layers[0].coverage.embedded = 1; },
     a => { a.points[0].links.pop(); }, a => { a.points[0].links.push(a.points[0].links[0]); },
-    a => { a.source.sha256 = 'invalid'; }
+    a => { a.source.sha256 = 'invalid'; }, a => { delete a.layers; a.source.sha256 = [a.source.sha256]; },
+    a => { a.points[0].links = []; }, a => { a.points[0].search_terms = null; },
+    a => { a.projection = 'umap'; }, a => { a.projection = {implementation: '  '}; },
+    a => { a.projection = {method: 123}; }, a => { a.projection = {method: 'PaCMAP', distance: true}; },
+    a => { a.encoder = {name: 2}; }, a => { a.encoder = null; }
   ]) {
     const invalid = structuredClone(asset);
     mutate(invalid);
     assert.throws(() => readSet(entry, invalid, null, root));
   }
+  assert.doesNotThrow(() => readSet({...entry, coverage: asset.coverage}, asset, null, root));
+  for (const change of [{records: {}}, {default_view: null}, {coverage: null}, {coverage: asset.layers[0].coverage}]) {
+    assert.throws(() => readSet({...entry, ...change}, asset, null, root));
+  }
+  const empty = {...asset, points: [], layers: [], coverage: {...asset.coverage, shown: 0}};
+  assert.equal(readSet({...entry, default_view: asset.view_id}, empty, null, root).points.length, 0);
 });
 
 test('member means respect decimal precision across finite frames', () => {
@@ -83,7 +93,10 @@ test('member means respect decimal precision across finite frames', () => {
   assert.doesNotThrow(() => readSet(entry, asset, null, root));
   asset.points[1].x = -Number.MAX_VALUE;
   group.x = 0.00005;
-  assert.doesNotThrow(() => readSet(entry, asset, null, root));
+  const saved = readSet(entry, asset, null, root);
+  const position = fitMap(saved.bounds, 300, 200, saved.yDown);
+  assert.deepEqual(saved.views.get('observations').points.map(p => position(p)[0]), [282, 18]);
+  assert.ok(saved.views.get('groups').points.every(p => position(p).every(Number.isFinite)));
   group.x = 0.00005000000000001;
   assert.throws(() => readSet(entry, asset, null, root), /differs from its members/);
 });
@@ -100,12 +113,14 @@ test('switching saved modes restores the bookmark and leaves the parent asset ca
     return new Response(url.pathname.endsWith('/index.json') ? JSON.stringify(index) : bytes);
   });
   const loaded = status(detail => detail.count === 1);
+  win.location.searchParams.set('mode', 'invalid');
   mountViewer(host);
   await loaded;
   const label = locate(node => node.textContent === 'Projection view');
   const mode = label.children[0];
   assert.equal(label.hidden, false);
   assert.equal(mode.value, 'groups');
+  assert.equal(win.location.searchParams.has('mode'), false);
   const provenance = locate(node => 'data-map-provenance' in node.attrs);
   assert.match(provenance.children[0].textContent, /mean member positions.*no original-space distance/);
   assert.match(locate(node => 'data-map-coverage' in node.attrs).textContent, /1 of 3 shown/);
@@ -114,11 +129,17 @@ test('switching saved modes restores the bookmark and leaves the parent asset ca
   assert.equal(win.location.searchParams.get('mode'), 'observations');
   assert.match(locate(node => 'data-map-coverage' in node.attrs).textContent, /total unknown.*Population unreported/);
   assert.equal(locate(node => node.tag === 'summary').textContent, '2 linked records');
+  assert.match(locate(node => node.tag === 'summary').attrs['aria-label'], /First \(a\)/);
+  const multi = locate(node => 'data-map-results' in node.attrs).children[0];
+  assert.deepEqual(multi.walk().filter(n => n.tag === 'a').map(n => n.textContent), ['Group two', 'Group one']);
+  assert.ok(multi.walk().filter(n => n.tag === 'a').every(n => n.attrs['aria-label'].includes('First (a)')));
   assert.match(provenance.children[0].textContent, /two-dimensional map approximate/);
   const single = locate(node => 'data-map-results' in node.attrs).children[1];
   assert.match(single.children[0].textContent, /Second \(b\)/);
-  assert.equal(single.children[1].textContent, 'Group one');
-  assert.equal(single.children[1].attrs.href, new URL('g1.html', root).href);
+  assert.equal(single.children[1].attrs['aria-hidden'], 'true');
+  assert.equal(single.children[2].textContent, 'Group one');
+  assert.equal(single.children[2].attrs.href, new URL('g1.html', root).href);
+  assert.match(single.children[2].attrs['aria-label'], /Second \(b\)/);
   const canvas = locate(node => 'data-map-canvas' in node.attrs);
   canvas.clientWidth = 240; canvas.clientHeight = 240;
   canvas.getBoundingClientRect = () => ({left: 0, top: 0});
@@ -129,10 +150,12 @@ test('switching saved modes restores the bookmark and leaves the parent asset ca
   Object.assign(click, {clientX: drawn[1][0] + canvas.clientLeft, clientY: drawn[1][1] + canvas.clientTop});
   canvas.dispatchEvent(click);
   const chosen = locate(node => 'data-map-selected' in node.attrs).children[0];
-  assert.equal(chosen.children[1].textContent, 'Group one');
+  assert.equal(chosen.children[2].textContent, 'Group one');
+  assert.equal(chosen.children[2].attrs['aria-label'], single.children[2].attrs['aria-label']);
   win.location.searchParams.delete('mode');
   win.dispatchEvent(new Event('popstate'));
   assert.equal(mode.value, 'groups');
+  assert.equal(locate(node => 'data-map-selected' in node.attrs).children.length, 0);
   assert.equal(requests.length, 2);
 });
 
@@ -158,6 +181,9 @@ test('switching away from a loading set clears its bookmarked view', async t => 
   win.location.searchParams.set('mode', 'groups');
   mountViewer(host);
   await fetching;
+  const mode = locate(node => node.textContent === 'Projection view').children[0];
+  mode.dispatchEvent(new Event('change'));
+  assert.equal(win.location.searchParams.get('mode'), 'groups');
   const loaded = status(detail => detail.count === 2);
   const select = locate(node => node.textContent === 'Map set').children[0];
   select.value = other.id;
@@ -166,6 +192,34 @@ test('switching away from a loading set clears its bookmarked view', async t => 
   await loaded;
   assert.equal(win.location.searchParams.has('mode'), false);
   assert.equal(locate(node => node.textContent === 'Projection view').children[0].value, 'observations');
+});
+
+test('single-view maps remove stale bookmarks and prior view options', async t => {
+  const {entry, asset} = savedFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const single = {...asset, layers: [], set_id: 'single'};
+  const governed = [{identifier: 'h', label: 'One habitat', x: 0, y: 1, page: 'h.html'}];
+  const counts = {total: 1, eligible: 1, embedded: 1, shown: 1};
+  const data = new Map([['saved.json', asset], ['single.json', single], ['habitat.json', governed]]);
+  const sets = [entry, {...entry, id: 'single', path: 'single.json', default_view: 'observations'},
+    {...set, id: 'habitat', path: 'habitat.json', point_format: 'governed-text-v1', coverage: counts}];
+  for (const item of sets) item.sha256 = createHash('sha256').update(JSON.stringify(data.get(item.path))).digest('hex');
+  data.set('index.json', {format_version: 1, default_set: entry.id, sets});
+  t.mock.method(globalThis, 'fetch', async url => new Response(JSON.stringify(data.get(url.pathname.split('/').pop()))));
+  const initial = status(detail => detail.count === 1);
+  mountViewer(host);
+  await initial;
+  const mode = locate(node => node.textContent === 'Projection view').children[0];
+  assert.equal(mode.children.length, 2);
+  for (const [id, count, options] of [['single', 2, 1], ['habitat', 1, 0]]) {
+    win.location.searchParams.set('set', id);
+    win.location.searchParams.set('mode', 'stale');
+    const loaded = status(detail => detail.count === count);
+    win.dispatchEvent(new Event('popstate'));
+    await loaded;
+    assert.equal(win.location.searchParams.has('mode'), false);
+    assert.equal(mode.children.length, options);
+  }
 });
 
 test('set identity, availability, and defaults obey the v1 index contract', () => {

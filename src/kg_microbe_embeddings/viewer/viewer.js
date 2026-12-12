@@ -2,6 +2,7 @@
 const pageSize = 20;
 const plotInset = 18;
 const checksumPattern = /^[a-f0-9]{64}$/;
+const checksum = value => typeof value === 'string' && checksumPattern.test(value);
 const textValue = value => typeof value === 'string' && value.trim() !== '';
 const setKey = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,79}$/.test(value);
 
@@ -34,9 +35,9 @@ export function readIndex(index) {
       ['ready', 'blocked', 'planned'].includes(set.status), 'Invalid or duplicate map set.');
     ids.add(set.id);
     if (set.status === 'ready') {
-      check(textValue(set.path) && checksumPattern.test(set.sha256), 'A map asset lacks its path or SHA-256.');
+      check(textValue(set.path) && checksum(set.sha256), 'A map asset lacks its path or SHA-256.');
       if (set.records !== undefined) {
-        check(set.records && textValue(set.records.path) && checksumPattern.test(set.records.sha256),
+        check(set.records && textValue(set.records.path) && checksum(set.records.sha256),
           'Record metadata lacks its path or SHA-256.');
       }
     } else {
@@ -56,7 +57,7 @@ export async function readJSON(url, sha256, signal) {
   check(response.ok, 'Could not load ' + url.pathname + ' (HTTP ' + response.status + ').');
   const bytes = await response.arrayBuffer();
   if (sha256 !== null) {
-    check(checksumPattern.test(sha256), 'Missing or invalid SHA-256 for ' + url.pathname + '.');
+    check(checksum(sha256), 'Missing or invalid SHA-256 for ' + url.pathname + '.');
     check(globalThis.crypto?.subtle, 'This map needs HTTPS or localhost to verify its files.');
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -93,7 +94,8 @@ function savedPoints(rows, root, frame) {
       'Invalid, duplicate or out-of-frame saved point.');
     ids.add(row.id);
     const href = sitePath(row.page, root, root).href;
-    check(row.links === undefined || Array.isArray(row.links), 'Invalid record destinations for ' + row.id + '.');
+    check(row.links === undefined || (Array.isArray(row.links) && row.links.length > 0),
+      'Invalid record destinations for ' + row.id + '.');
     const links = (row.links || []).map(link => {
       check(textValue(link?.label), 'A record destination needs a label.');
       return {label: link.label, href: sitePath(link.page, root, root).href};
@@ -103,7 +105,7 @@ function savedPoints(rows, root, frame) {
       check(urls.size === links.length && urls.has(href),
         'Record destinations must be distinct and include the primary page.');
     }
-    const searchTerms = row.search_terms ?? [];
+    const searchTerms = row.search_terms === undefined ? [] : row.search_terms;
     check(Array.isArray(searchTerms) && searchTerms.every(textValue), 'Invalid point search terms.');
     return {id: row.id, label: row.label, x: row.x, y: row.y, href, links,
       search: [row.id, row.label, ...searchTerms, ...links.map(link => link.label)].join(' ').toLowerCase()};
@@ -131,15 +133,28 @@ function readSavedCoordinates(set, asset, records, root) {
   check(records === null && set.records === undefined && asset?.format_version === 1 &&
     asset.set_id === set.id && asset.entity_type === set.entity_type && asset.modality === set.modality &&
     asset.representation === set.representation, 'The saved coordinates do not match their set.');
-  check(textValue(asset.source?.revision) && checksumPattern.test(asset.source.sha256),
+  check(textValue(asset.source?.revision) && checksum(asset.source.sha256),
     'Saved coordinates need a source release and SHA-256.');
+  if (asset.encoder !== undefined) {
+    const encoder = asset.encoder;
+    check(textValue(encoder) || (encoder && typeof encoder === 'object' && !Array.isArray(encoder) &&
+      textValue(shortName(encoder)) && ['name', 'model'].every(k => encoder[k] === undefined || textValue(encoder[k]))),
+      'Invalid saved encoder.');
+  }
+  if (asset.projection !== undefined) {
+    const projection = asset.projection;
+    check(projection && typeof projection === 'object' && !Array.isArray(projection) &&
+      textValue(projection.implementation || projection.method) &&
+      ['implementation', 'method', 'distance'].every(k => projection[k] === undefined || textValue(projection[k])),
+      'Invalid saved projection.');
+  }
   const frame = asset.frame;
   check(frame && ['xmin', 'xmax', 'ymin', 'ymax'].every(key => Number.isFinite(frame[key])) &&
     frame.xmin < frame.xmax && frame.ymin < frame.ymax && ['up', 'down'].includes(frame.y_direction),
     'Invalid saved coordinate frame.');
   const points = savedPoints(asset.points, root, frame);
   const coverage = savedCoverage(asset.coverage, points.length, false);
-  if (set.coverage) {
+  if (set.coverage !== undefined) {
     savedCoverage(set.coverage, points.length, false);
     for (const key of ['shown', 'embedded', 'eligible', 'total']) {
       check(set.coverage[key] === coverage[key], 'Index and saved coverage differ.');
@@ -170,7 +185,7 @@ function readSavedCoordinates(set, asset, records, root) {
     views.set(layer.id, {points: layerPoints, coverage: savedCoverage(layer.coverage, layerPoints.length, true),
       label: layer.label, entity: layer.entity_type, derived: true});
   }
-  const defaultView = set.default_view ?? asset.view_id;
+  const defaultView = set.default_view === undefined ? asset.view_id : set.default_view;
   check(views.has(defaultView), 'The default coordinate view is missing.');
   return {...views.get(defaultView), views, defaultView, bounds: frame, yDown: frame.y_direction === 'down',
     encoder: asset.encoder, projection: asset.projection, source: asset.source};
@@ -237,28 +252,28 @@ function element(tag, text, attrs = {}) {
   return node;
 }
 
-function recordLink(point) {
-  const text = point.label === point.id ? point.id : point.label + ' (' + point.id + ')';
-  return point.href ? element('a', text, {href: point.href}) : element('span', text);
-}
-
 function appendRecordLinks(container, point) {
-  if (point.links?.length === 1) {
-    const destination = point.links[0];
-    if (destination.label !== point.label) {
-      const identity = point.label === point.id ? point.id : point.label + ' (' + point.id + ')';
-      container.append(element('span', identity + ' → '), element('a', destination.label, {href: destination.href}));
-      return;
-    }
+  const identity = point.label === point.id ? point.id : point.label + ' (' + point.id + ')';
+  if (!point.links?.length || (point.links.length === 1 && point.links[0].label === point.label)) {
+    container.append(point.href ? element('a', identity, {href: point.href}) : element('span', identity));
+    return;
   }
-  container.append(recordLink(point));
-  if (!point.links || point.links.length < 2) return;
+  function destinationLink(link) {
+    return element('a', link.label, {href: link.href, 'aria-label': link.label + ' for ' + identity});
+  }
+  container.append(element('span', identity));
+  if (point.links.length === 1) {
+    container.append(element('span', ' → ', {'aria-hidden': 'true'}), destinationLink(point.links[0]));
+    return;
+  }
   const details = element('details', null);
-  details.append(element('summary', point.links.length + ' linked records'));
+  const summary = point.links.length + ' linked records';
+  details.append(element('summary', summary, {'aria-label': summary + ' for ' + identity}));
   const list = element('ul', null);
   for (const link of point.links) {
     const item = element('li', null);
-    item.append(element('a', link.label, {href: link.href}));
+    item.append(destinationLink(link));
+    if (link.href === point.href) item.append(element('span', ' (primary)'));
     list.append(item);
   }
   details.append(list);
@@ -326,6 +341,8 @@ export function mountViewer(host) {
   const pageURL = new URL(window.location.href);
   let root, indexURL, index, dataset, request, retryLoad, activeSet;
   let collection, provenanceURL;
+  let returningLink = globalThis.performance?.getEntriesByType('navigation')[0]?.type === 'back_forward'
+    ? history.state?.clawMapReturn : null;
   const forcedColors = window.matchMedia?.('(forced-colors: active)');
   let matches = [], hits = [], page = 0;
   ui.query.value = pageURL.searchParams.get('q') || '';
@@ -350,7 +367,7 @@ export function mountViewer(host) {
     else if (collection?.views?.size > 1) {
       if (ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
       else url.searchParams.delete('mode');
-    }
+    } else if (collection) url.searchParams.delete('mode');
     if (url.href === window.location.href) return;
     if (push) history.pushState(history.state, '', url);
     else history.replaceState(history.state, '', url);
@@ -360,6 +377,7 @@ export function mountViewer(host) {
     dataset = null;
     collection = null;
     ui.viewLabel.hidden = true;
+    ui.view.replaceChildren();
     matches = [];
     hits = [];
     page = 0;
@@ -406,7 +424,7 @@ export function mountViewer(host) {
     const start = page * pageSize;
     ui.list.replaceChildren();
     for (const point of matches.slice(start, start + pageSize)) {
-      const item = element('li', null);
+      const item = element('li', null, {'data-map-point': point.id});
       appendRecordLinks(item, point);
       ui.list.append(item);
     }
@@ -437,6 +455,34 @@ export function mountViewer(host) {
     draw();
   }
 
+  function selectPoint(point) {
+    const item = element(point.links?.length > 1 ? 'div' : 'p', null, {'data-map-point': point.id});
+    appendRecordLinks(item, point);
+    ui.selected.append(item);
+  }
+
+  function restoreLink() {
+    const target = returningLink;
+    returningLink = null;
+    if (!target || target.pageURL !== window.location.href || target.index !== indexURL.href ||
+        (document.activeElement && document.activeElement !== document.body)) return;
+    const i = matches.findIndex(point => point.id === target.point);
+    if (i < 0) return;
+    if (target.selected) selectPoint(matches[i]);
+    else if (page !== Math.floor(i / pageSize)) {
+      page = Math.floor(i / pageSize);
+      showPage();
+    }
+    const container = target.selected ? ui.selected : ui.list;
+    const row = [...container.children].find(item => item.dataset.mapPoint === target.point);
+    const link = row && [...row.querySelectorAll('a')].find(item => item.href === target.href);
+    if (link) {
+      const details = link.closest('details');
+      if (details) details.open = true;
+      link.focus();
+    }
+  }
+
   function failure(error) {
     clear();
     announce('Map unavailable. ' + error.message);
@@ -444,6 +490,7 @@ export function mountViewer(host) {
   }
 
   function showView(id) {
+    if (!collection) return;
     const set = index.sets.find(item => item.id === activeSet);
     if (collection.views) {
       ui.view.value = collection.views.has(id) ? id : collection.defaultView;
@@ -461,7 +508,7 @@ export function mountViewer(host) {
     }
     ui.coverage.textContent = counts.join(' · ') + '.';
     const fields = [dataset.label || set.label, dataset.entity || set.entity_type, set.modality, set.representation,
-      dataset.derived ? 'Mean of member positions in the parent projection' : shortName(encoder),
+      shortName(encoder), dataset.derived ? 'Mean of member positions in the parent projection' : '',
       projection?.implementation || projection?.method].filter(Boolean);
     const metricName = dataset.derived ? ' Parent projection input metric is ' : ' Projection input metric is ';
     const metric = textValue(projection?.distance) ? metricName + projection.distance + '.' : '';
@@ -501,11 +548,12 @@ export function mountViewer(host) {
       collection = readSet(set, asset, records, root);
       provenanceURL = provenance;
       if (collection.views) {
-        ui.view.replaceChildren();
         for (const [id, view] of collection.views) ui.view.append(element('option', view.label, {value: id}));
         ui.viewLabel.hidden = collection.views.size < 2;
       }
       showView(new URL(window.location.href).searchParams.get('mode'));
+      remember();
+      restoreLink();
     } catch (error) {
       if (request === controller) {
         controller.abort();
@@ -544,6 +592,7 @@ export function mountViewer(host) {
         if (ui.view.value !== mode) {
           ui.query.value = query;
           showView(mode);
+          remember();
           return;
         }
       }
@@ -551,6 +600,7 @@ export function mountViewer(host) {
         ui.query.value = query;
         filter();
       }
+      if (collection) remember();
       return;
     }
     ui.select.value = nextSet;
@@ -569,11 +619,17 @@ export function mountViewer(host) {
       else if (distance === best) selected.push(hit.point);
     }
     ui.selected.replaceChildren();
-    for (const point of selected) {
-      const item = element(point.links?.length > 1 ? 'div' : 'p', null);
-      appendRecordLinks(item, point);
-      ui.selected.append(item);
-    }
+    for (const point of selected) selectPoint(point);
+  });
+  host.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.('a[href]');
+    const row = link?.closest('[data-map-point]');
+    if (!row || !indexURL || (history.state !== null && typeof history.state !== 'object')) return;
+    const target = {pageURL: window.location.href, index: indexURL.href, point: row.dataset.mapPoint,
+      href: link.href, selected: ui.selected.contains(row)};
+    try { history.replaceState({...history.state, clawMapReturn: target}, '', window.location.href); }
+    catch { /* The record link still works when browser history writes are unavailable. */ }
   });
   ui.query.addEventListener('input', () => { remember(); filter(); });
   ui.reset.addEventListener('click', () => {
@@ -589,7 +645,11 @@ export function mountViewer(host) {
     filter();
   });
   ui.select.addEventListener('change', () => { remember(true); loadSet(); });
-  ui.view.addEventListener('change', () => { remember(true); showView(ui.view.value); });
+  ui.view.addEventListener('change', () => {
+    if (!collection?.views?.has(ui.view.value)) return;
+    remember(true);
+    showView(ui.view.value);
+  });
   ui.previous.addEventListener('click', () => { if (page > 0) { page--; showPage(); } });
   ui.next.addEventListener('click', () => { if ((page + 1) * pageSize < matches.length) { page++; showPage(); } });
   ui.retry.addEventListener('click', () => retryLoad());

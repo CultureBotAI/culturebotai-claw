@@ -87,6 +87,15 @@ primary relative record `page`. Optional `search_terms` extend the searchable
 text. When a point leads to multiple records, `links` lists all destinations
 in source order as `{label, page}` objects, including the primary one.
 
+A view or layer ID starts with a lowercase ASCII letter and contains up to
+80 lowercase letters, digits, underscores or hyphens. The saved format takes
+labels and destinations directly from each point. Omit the separate index
+`records` field. A supplied `links` list must contain at least one distinct,
+labelled destination and identify the primary page among them. A single link
+opens directly. Multiple links appear once each in source order under a
+disclosure, with the primary destination marked. Back restores the activated
+link when the browser rebuilds the map.
+
 ```json
 {
   "source": {"revision": "2026-12", "sha256": "<SHA-256 of the original coordinate file>"},
@@ -105,6 +114,14 @@ in source order as `{label, page}` objects, including the primary one.
 Use integer coverage counts when known. Each unknown count needs its own
 reason. A known count must include every population below it. The reader
 continues to require integer coverage on existing named and governed maps.
+If the index entry includes `coverage`, its counts and reasons must agree
+with the parent asset, including when a layer is the default view. A ready
+view can report zero plotted points with explicit coverage. Use a blocked or
+planned set, with its reason, for a population whose coordinates are unavailable.
+Omit optional fields when the source has no value. For a saved encoder, use
+a nonempty name or an object with a nonempty `model` or `name`. A supplied
+projection object includes `implementation` or `method` and may include a
+recorded `distance`.
 
 An optional `layers` array in the same asset presents derived populations on
 the original bounds and axes. Each layer declares its own `id`, `label`,
@@ -113,7 +130,9 @@ the original bounds and axes. Each layer declares its own `id`, `label`,
 `coordinate_decimals`. A layer point has the same navigation fields as a
 parent point and a nonempty `members` array of unique parent IDs. The reader
 checks the saved position against its member mean within half a unit at the
-given decimal precision. The index may set `default_view` to either the
+given decimal precision (0 through 12). It compares the decimal values of
+the serialized numbers exactly, including the half-unit boundary. The
+index may set `default_view` to either the
 parent or a derived layer. Switching views updates `?mode=` and reuses the
 verified parent asset. The offline contract tests contain a complete two-view
 fixture. [Reader tests](../../tests/map_viewer.test.mjs)
