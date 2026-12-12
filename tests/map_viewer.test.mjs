@@ -101,6 +101,71 @@ test('member means respect decimal precision across finite frames', () => {
   assert.throws(() => readSet(entry, asset, null, root), /differs from its members/);
 });
 
+function filteredFixture() {
+  const {entry, asset} = savedFixture();
+  delete entry.default_view;
+  delete asset.layers;
+  entry.filters = [
+    {key: 'format', label: 'Format', field: 'format', kind: 'text', values: ['letter', 'report']},
+    {key: 'tag', label: 'Tag', field: 'tags', kind: 'terms'},
+    {key: 'cited', label: 'Has citations', field: 'cited', kind: 'boolean'},
+  ];
+  entry.search_order = 'label-id-terms';
+  asset.points[0].metadata = {format: 'letter', tags: ['blue', 'blue', 'red'], cited: false};
+  asset.points[1].metadata = {format: 'other', tags: ['blue'], cited: null};
+  return {entry, asset};
+}
+
+test('single-view metadata distinguishes repeated, missing, unavailable and false values', () => {
+  const {entry, asset} = filteredFixture();
+  const {points} = readSet(entry, asset, null, root);
+  assert.deepEqual([...points[0].fields], [['format', ['letter']], ['tag', ['blue', 'red']], ['cited', ['no']]]);
+  assert.deepEqual([...points[1].fields], [['format', []], ['tag', ['blue']], ['cited', []]]);
+  assert.ok(points[0].search.startsWith('first a alternate name'));
+  delete asset.points[1].metadata;
+  assert.deepEqual(readSet(entry, asset, null, root).points[1].fields.get('cited'), []);
+  for (const invalid of [{cited: 'false'}, {tags: 'blue'}, {format: 3}, [], 'bad']) {
+    asset.points[1].metadata = invalid;
+    assert.throws(() => readSet(entry, asset, null, root), /metadata/);
+  }
+  asset.points[1].metadata = null;
+  for (const change of [{key: 'q'}, {key: 'format'}, {kind: 'unknown'}, {field: '../path'},
+    {values: ['a', 'a']}, {values: []}, {values: 'blue'}]) {
+    const invalid = {...entry, filters: [entry.filters[0], {...entry.filters[1], ...change}]};
+    assert.throws(() => readSet(invalid, asset, null, root), /filter/i);
+  }
+  assert.throws(() => readSet({...entry, search_order: 'unexpected'}, asset, null, root), /search order/);
+  assert.throws(() => readSet(entry, savedFixture().asset, null, root), /single coordinate view/);
+  assert.throws(() => readSet({...set, filters: entry.filters}, payload, records, root), /saved coordinates/);
+});
+
+test('a compound bookmark uses the same records for counts and links and preserves foreign keys', async t => {
+  const {entry, asset} = filteredFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?cited=no&tag=red&format=letter&q=first+a&other=keep';
+  const ready = status(detail => detail.count === 1);
+  mountViewer(host);
+  await ready;
+  const resultIds = () => locate(node => 'data-map-results' in node.attrs).children.map(row => row.dataset.mapPoint);
+  assert.deepEqual(resultIds(), ['a']);
+  const tags = locate(node => node.attrs['data-map-filter'] === 'tag');
+  assert.deepEqual(tags.children.map(option => option.textContent), ['All (2)', 'blue (2)', 'red (1)']);
+  win.location.search = '?format=other&other=keep';
+  win.dispatchEvent(new Event('popstate'));
+  assert.deepEqual(resultIds(), []);
+  assert.ok(locate(node => node.textContent === 'other (0)'));
+  locate(node => node.textContent === 'Reset search and filters').dispatchEvent(new Event('click'));
+  assert.equal(win.location.search, '?other=keep');
+  assert.deepEqual(resultIds(), ['a', 'b']);
+  assert.equal(locate(node => node.textContent === 'other (0)'), undefined);
+  assert.ok(locate(node => node.textContent === 'report (0)'));
+});
+
 test('switching saved modes restores the bookmark and leaves the parent asset cached', async t => {
   const {entry, asset} = savedFixture();
   const {host, win, locate, status} = mockBrowser(t);
@@ -385,9 +450,11 @@ function mockBrowser(t) {
       this.attrs[key] = value;
       if (key === 'data-map-point') this.dataset.mapPoint = value;
       if (key === 'href') this.href = value;
+      if (key === 'value') this.value = value;
     }
     append(...children) { for (const child of children) child.parentElement = this; this.children.push(...children); }
     replaceChildren(...children) { this.children = []; this.append(...children); this.textContent = ''; }
+    remove() { this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
     walk() { return [this, ...this.children.flatMap(child => child.walk())]; }
     querySelectorAll(tag) { return this.walk().filter(child => child.tag === tag); }
     contains(node) { return this.walk().includes(node); }

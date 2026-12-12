@@ -36,6 +36,7 @@ export function readIndex(index) {
       (set.representation === undefined || setKey(set.representation)) &&
       ['ready', 'blocked', 'planned'].includes(set.status), 'Invalid or duplicate map set.');
     ids.add(set.id);
+    if (set.filters !== undefined || set.search_order !== undefined) filterProfile(set);
     if (set.status === 'ready') {
       check(textValue(set.path) && checksum(set.sha256), 'A map asset lacks its path or SHA-256.');
       if (set.records !== undefined) {
@@ -86,7 +87,38 @@ function savedCoverage(coverage, size, derived) {
   return coverage;
 }
 
-function savedPoints(rows, root, frame) {
+function filterProfile(set) {
+  if (set.filters === undefined && set.search_order === undefined) return [];
+  check(set.status === 'ready' && set.point_format === 'saved-coordinates-v1' &&
+    Array.isArray(set.filters) && set.filters.length > 0,
+    'Filters need a saved coordinate set and a nonempty profile.');
+  check(set.search_order === undefined || set.search_order === 'label-id-terms',
+    'Invalid search order for the map filter profile.');
+  const keys = new Set(['q', 'set', 'mode']);
+  for (const spec of set.filters) {
+    check(setKey(spec?.key) && !keys.has(spec.key) && setKey(spec.field) && textValue(spec.label) &&
+      ['text', 'terms', 'boolean'].includes(spec.kind), 'Invalid or duplicate map filter.');
+    if (spec.values !== undefined) {
+      check(Array.isArray(spec.values) && spec.values.length && spec.values.every(textValue) &&
+        new Set(spec.values).size === spec.values.length &&
+        (spec.kind !== 'boolean' || spec.values.every(value => ['yes', 'no'].includes(value))),
+        'Invalid choices for filter ' + spec.key + '.');
+    }
+    keys.add(spec.key);
+  }
+  return set.filters;
+}
+
+function valuesFor(metadata, spec) {
+  const value = metadata && Object.hasOwn(metadata, spec.field) ? metadata[spec.field] : null;
+  if (value == null) return [];
+  if (spec.kind === 'boolean' && typeof value === 'boolean') return [value ? 'yes' : 'no'];
+  if (spec.kind === 'text' && textValue(value)) return [value];
+  if (spec.kind === 'terms' && Array.isArray(value) && value.every(textValue)) return [...new Set(value)];
+  throw new Error('Invalid record metadata for filter ' + spec.key + '.');
+}
+
+function savedPoints(rows, root, frame, filters = [], labelFirst = false) {
   check(Array.isArray(rows), 'Saved coordinates require a point array.');
   const ids = new Set();
   return rows.map(row => {
@@ -109,8 +141,15 @@ function savedPoints(rows, root, frame) {
     }
     const searchTerms = row.search_terms === undefined ? [] : row.search_terms;
     check(Array.isArray(searchTerms) && searchTerms.every(textValue), 'Invalid point search terms.');
-    return {id: row.id, label: row.label, x: row.x, y: row.y, href, links,
-      search: [row.id, row.label, ...searchTerms, ...links.map(link => link.label)].join(' ').toLowerCase()};
+    check(!filters.length || row.metadata == null || (typeof row.metadata === 'object' && !Array.isArray(row.metadata)),
+      'Invalid saved point metadata.');
+    const fields = filters.length ? new Map(filters.map(spec => {
+      const values = valuesFor(row.metadata, spec);
+      return [spec.key, spec.values ? values.filter(value => spec.values.includes(value)) : values];
+    })) : null;
+    const identity = labelFirst ? [row.label, row.id] : [row.id, row.label];
+    return {id: row.id, label: row.label, x: row.x, y: row.y, href, links, fields,
+      search: [...identity, ...searchTerms, ...links.map(link => link.label)].join(' ').toLowerCase()};
   });
 }
 
@@ -154,7 +193,9 @@ function readSavedCoordinates(set, asset, records, root) {
   check(frame && ['xmin', 'xmax', 'ymin', 'ymax'].every(key => Number.isFinite(frame[key])) &&
     frame.xmin < frame.xmax && frame.ymin < frame.ymax && ['up', 'down'].includes(frame.y_direction),
     'Invalid saved coordinate frame.');
-  const points = savedPoints(asset.points, root, frame);
+  const filters = filterProfile(set);
+  check(!filters.length || !asset.layers?.length, 'Map filters require a single coordinate view.');
+  const points = savedPoints(asset.points, root, frame, filters, set.search_order === 'label-id-terms');
   const coverage = savedCoverage(asset.coverage, points.length, false);
   if (set.coverage !== undefined) {
     savedCoverage(set.coverage, points.length, false);
@@ -189,12 +230,13 @@ function readSavedCoordinates(set, asset, records, root) {
   }
   const defaultView = set.default_view === undefined ? asset.view_id : set.default_view;
   check(views.has(defaultView), 'The default coordinate view is missing.');
-  return {...views.get(defaultView), views, defaultView, bounds: frame, yDown: frame.y_direction === 'down',
+  return {...views.get(defaultView), views, defaultView, filters, bounds: frame, yDown: frame.y_direction === 'down',
     encoder: asset.encoder, projection: asset.projection, source: asset.source};
 }
 
 export function readSet(set, asset, records, root) {
   if (set.point_format === 'saved-coordinates-v1') return readSavedCoordinates(set, asset, records, root);
+  check(set.filters === undefined && set.search_order === undefined, 'Map filters require saved coordinates.');
   const governed = set.point_format === 'governed-text-v1';
   check(governed || set.point_format === undefined, 'Unsupported point format.');
   if (!governed) {
@@ -297,7 +339,9 @@ function makeUI(host) {
   const query = element('input', null, {type: 'search', autocomplete: 'off'});
   queryLabel.append(query);
   const reset = element('button', 'Reset search', {type: 'button'});
-  controls.append(selectLabel, viewLabel, queryLabel, reset);
+  const facets = element('div', null, {class: 'claw-map-controls', role: 'group', 'aria-label': 'Map filters'});
+  facets.hidden = true;
+  controls.append(selectLabel, viewLabel, queryLabel, facets, reset);
   const coverage = element('p', null, {'data-map-coverage': ''});
   const status = element('p', null, {role: 'status', 'data-map-status': ''});
   const retry = element('button', 'Retry', {type: 'button'});
@@ -312,7 +356,7 @@ function makeUI(host) {
   nav.append(previous, next);
   const provenance = element('p', null, {'data-map-provenance': ''});
   host.replaceChildren(controls, coverage, status, retry, canvas, selected, list, nav, provenance);
-  return {selectLabel, select, viewLabel, view, query, reset, coverage, status, retry, canvas, selected, list, nav,
+  return {selectLabel, select, viewLabel, view, query, facets, reset, coverage, status, retry, canvas, selected, list, nav,
     previous, next, provenance};
 }
 
@@ -344,6 +388,7 @@ export function mountViewer(host) {
   const pageURL = new URL(window.location.href);
   let root, indexURL, index, dataset, request, retryLoad, activeSet;
   let collection, provenanceURL;
+  const facetControls = new Map();
   let returningLink = window.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'back_forward'
     ? history.state?.clawMapReturn : null;
   const forcedColors = window.matchMedia?.('(forced-colors: active)');
@@ -376,8 +421,16 @@ export function mountViewer(host) {
     }
   }
 
-  function remember(push = false, clearMode = false) {
+  function remember(push = false, clearMode = false, resetFilters = false) {
     const url = new URL(window.location.href);
+    if (index && activeSet && (resetFilters || activeSet !== ui.select.value)) {
+      const set = index.sets.find(item => item.id === activeSet);
+      for (const spec of set.filters || []) url.searchParams.delete(spec.key);
+    }
+    for (const [key, {control}] of facetControls) {
+      if (activeSet === ui.select.value && control.value) url.searchParams.set(key, control.value);
+      else url.searchParams.delete(key);
+    }
     if (ui.query.value) url.searchParams.set('q', ui.query.value);
     else url.searchParams.delete('q');
     if (index && ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
@@ -397,6 +450,10 @@ export function mountViewer(host) {
     collection = null;
     ui.viewLabel.hidden = true;
     ui.view.replaceChildren();
+    facetControls.clear();
+    ui.facets.replaceChildren();
+    ui.facets.hidden = true;
+    ui.reset.textContent = 'Reset search';
     matches = [];
     hits = [];
     page = 0;
@@ -467,7 +524,9 @@ export function mountViewer(host) {
       return;
     }
     const query = ui.query.value.toLowerCase().trim();
-    matches = dataset.points.filter(point => point.search.includes(query));
+    const constraints = [...facetControls].filter(([, {control}]) => control.value);
+    matches = dataset.points.filter(point => point.search.includes(query) &&
+      constraints.every(([key, {control}]) => point.fields.get(key).includes(control.value)));
     page = 0;
     ui.selected.replaceChildren();
     showPage();
@@ -514,6 +573,45 @@ export function mountViewer(host) {
     ui.retry.hidden = false;
   }
 
+  function prepareFilters(params) {
+    ui.facets.replaceChildren();
+    facetControls.clear();
+    for (const spec of dataset.filters || []) {
+      const label = element('label', spec.label);
+      const control = element('select', null, {'data-map-filter': spec.key});
+      const choices = spec.values || (spec.kind === 'boolean' ? ['no', 'yes'] : []);
+      const counts = new Map(choices.map(value => [value, 0]));
+      for (const point of dataset.points) {
+        for (const value of point.fields.get(spec.key)) counts.set(value, (counts.get(value) || 0) + 1);
+      }
+      control.append(element('option', 'All (' + dataset.points.length.toLocaleString() + ')', {value: ''}));
+      for (const value of [...counts.keys()].sort()) {
+        const title = spec.kind === 'boolean' && ['yes', 'no'].includes(value)
+          ? (value === 'yes' ? 'Yes' : 'No') : value;
+        control.append(element('option', title + ' (' + counts.get(value).toLocaleString() + ')', {value}));
+      }
+      let temporary;
+      function setValue(value) {
+        if (temporary && temporary.value !== value) {
+          temporary.remove();
+          temporary = null;
+        }
+        if (value && !counts.has(value) && !temporary) {
+          temporary = element('option', value + ' (0)', {value});
+          control.append(temporary);
+        }
+        control.value = value;
+      }
+      setValue(params.get(spec.key) || '');
+      control.addEventListener('change', () => { setValue(control.value); remember(true); filter(); });
+      label.append(control);
+      ui.facets.append(label);
+      facetControls.set(spec.key, {control, setValue});
+    }
+    ui.facets.hidden = !facetControls.size;
+    ui.reset.textContent = facetControls.size ? 'Reset search and filters' : 'Reset search';
+  }
+
   function showView(id) {
     if (!collection) return;
     const set = index.sets.find(item => item.id === activeSet);
@@ -522,6 +620,7 @@ export function mountViewer(host) {
       const selected = collection.views.get(ui.view.value);
       dataset = {...collection, ...selected, derived: Boolean(selected.derived)};
     } else dataset = collection;
+    prepareFilters(new URL(window.location.href).searchParams);
     const {coverage, projection, encoder} = dataset;
     const format = number => number.toLocaleString();
     const counts = [coverage.total === null ? format(coverage.shown) + ' shown' :
@@ -622,7 +721,15 @@ export function mountViewer(host) {
           return;
         }
       }
-      if (ui.query.value !== query) {
+      let filtersChanged = false;
+      for (const [key, {control, setValue}] of facetControls) {
+        const value = params.get(key) || '';
+        if (control.value !== value) {
+          setValue(value);
+          filtersChanged = true;
+        }
+      }
+      if (ui.query.value !== query || filtersChanged) {
         ui.query.value = query;
         filter();
       }
@@ -662,7 +769,8 @@ export function mountViewer(host) {
   ui.query.addEventListener('input', () => { remember(); filter(); });
   ui.reset.addEventListener('click', () => {
     ui.query.value = '';
-    remember();
+    for (const facet of facetControls.values()) facet.setValue('');
+    remember(Boolean(facetControls.size), false, true);
     filter();
     ui.query.focus();
   });

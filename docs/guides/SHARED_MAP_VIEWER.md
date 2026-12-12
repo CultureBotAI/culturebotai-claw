@@ -141,6 +141,49 @@ PathwayMech’s first multi-view pilot uses the text and sequence coordinates
 independently. Test the native filter and colour bookmarks, zoom and drag, and
 the old entry URLs before changing its default public viewer. [Migration baseline](https://github.com/CultureBotAI/PathwayMech/pull/906)
 
+### Filtering a saved single-view projection
+
+A host can declare ordered `filters` on a ready `saved-coordinates-v1` index
+entry for a single view. Each filter names a top-level field of the point’s
+`metadata` object. Its key is also the URL parameter. Use a distinct lowercase
+key for each control and reserve `q`, `mode` and `set` for the viewer.
+
+```json
+{
+  "filters": [
+    {"key": "format", "field": "format", "label": "Format", "kind": "text"},
+    {"key": "tag", "field": "tags", "label": "Tag", "kind": "terms"},
+    {"key": "cited", "field": "has_citations", "label": "Has citations", "kind": "boolean"}
+  ]
+}
+```
+
+Use `text` for a nonempty string, `terms` for an array of strings, and
+`boolean` for JSON true or false (URL values `yes` and `no`). A missing or
+null value contributes to the whole projection and matches neither boolean
+state. Repeated terms count once per record. Optional `values` limits a
+control to those exact strings. An unrecognized bookmarked value remains
+selected with a zero count. Each control shows counts over the complete
+projection. The status and paginated links count the intersection of all
+selected controls and the text query. The coverage line always reports the
+whole projection and the catalogue total when known.
+
+Free text normally searches ID, label, search terms and link labels in that
+order. A filtered set can declare `"search_order": "label-id-terms"` to
+preserve an existing host’s label-first phrase search. Controls support
+cold bookmarks, Back, Forward and a keyboard reset. Unrelated query
+parameters and URL fragments survive edits to the map controls.
+
+The PathwayMech pilot compares staged controls with the native text map. Run
+`scripts/adhoc/check_pathway_text_filters.py` with `--bundle` pointing to the
+PathwayMech #914 saved coordinates, `--pages` to the corresponding release
+pages, and `--output` to a new directory. First run with `--canary` for the
+11-record yeast sample. The full run verifies matching IDs and links against
+the native browser on the original 270 points across desktop and mobile.
+The preview exposes selected catalogue terms and the recorded boolean flag.
+It uses the existing project-relative record links, source coordinates,
+projection, encoder and per-point metadata.
+
 ### Shared viewer controls
 
 The viewer fits the complete coordinate extent to the available rectangle with equal pixels per coordinate unit on both axes. It centers the unused space and uses those same screen positions for pointer selection. Named projections retain their positive-Y-up display and the governed text format retains positive Y down. The provenance line identifies the projection input metric when the release supplies one. On-screen separation is a two-dimensional approximation of relationships in the original feature space.

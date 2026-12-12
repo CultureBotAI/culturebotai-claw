@@ -24,6 +24,11 @@
   font-weight: 600;
 }
 
+[data-claw-map] .claw-map-controls [role="group"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
 [data-claw-map] :is(input, select, button) {
   box-sizing: border-box;
   max-width: 100%;
