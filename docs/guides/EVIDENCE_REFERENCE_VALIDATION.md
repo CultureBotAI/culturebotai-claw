@@ -145,6 +145,78 @@ failures. This distinction implements the concern tracked in
 [#333](https://github.com/CultureBotAI/culturebotai-claw/issues/333) and
 [#352](https://github.com/CultureBotAI/culturebotai-claw/issues/352) as context.
 
+### Replaying the comparison through linkml-reference-validator
+
+`python -m kg_microbe_evidence.replay --mech <mech> --root <checkout> --output-dir <dir>`
+measures how linkml-reference-validator 0.10.0 would judge the comparisons this
+gate makes. It changes no verdict, cache or record. The gate still selects
+every evidence item and decides its verdict through `validate_corpus`. For
+each item the gate compared -- verdict `OK` or `SNIPPET_NOT_IN_SOURCE` -- the
+raw quote and the raw abstract body go to
+`SupportingTextValidator.find_text_in_reference`, the validator's public
+method for matching a quote against text already in hand, with the validator's
+default configuration. Its `validate()` is not used, because that method looks
+the reference up through the validator's fetcher.
+
+The validator runs in a separate uv environment
+(`uv run --isolated --no-project --with linkml-reference-validator==0.10.0`),
+so claw's own dependency pin is neither used nor changed, and the worker
+refuses any other installed version. Building that environment may need the
+package index: uv resolves and downloads the validator and its dependencies
+unless its cache already holds them. The environment's contents are recorded
+rather than assumed: the worker's header names the Python version and every
+distribution on its import path with its version, and the JSON summary keeps
+that header. If the worker, environment build included, has not finished
+within `--worker-timeout` seconds (default 1800), the command kills the
+worker's process group and exits 2. The value must be more than 0 and at most
+86400; anything else, `inf` and `nan` included, is refused with exit 2.
+Killing the group stops uv and the processes uv started that are still in it;
+a process that moved to a session or group of its own is out of reach. Ctrl-C
+kills the group too. So do SIGTERM and SIGHUP, which by default would end the
+command at once and leave the group running: while the worker runs they raise
+`SystemExit`, the group is killed, and the command exits with 128 plus the
+signal number (143 or 129); the previous handlers are put back when the worker
+is done. A signal that is ignored, such as SIGHUP under `nohup`, stays
+ignored. Python lets only the main thread set signal handlers, so when
+`run_worker` is called from another thread nothing is installed, and by
+default either signal ends the process and leaves the group running.
+
+Inside the worker, `block_network()` makes the listed calls raise: creating
+a socket with `socket.socket` or `_socket.socket`; `connect`, `connect_ex`,
+`sendto` and `sendmsg` on a `socket.socket`, including one made before the
+block; and `getaddrinfo`, `gethostbyname`, `gethostbyname_ex`,
+`gethostbyaddr` and `getnameinfo` in both `socket` and `_socket`. The worker
+calls it before importing the validator. This covers libraries that reach the
+network through those calls, such as `urllib`, `http.client` and `requests`.
+It does not cover the raw socket class `socket.SocketType` (the same class as
+`_socket.SocketType`), from which a socket can still be made and connected,
+nor native code or a child process that opens a connection itself.
+
+Pairs travel over the worker's stdin and stdout; no cache is converted to the
+validator's format. Before anything is sent, every recovered pair is checked
+against the gate's row: the quote and the cache must hash as the gate
+recorded, and claw's comparison of the pair must give the gate's verdict.
+
+The command writes three files, and none of them holds quote or abstract
+text. `evidence_replay_<mech>.tsv` has one row per selected evidence item
+(items outside the manifest's `evidence_paths` are not listed): the record
+path, the item's location, the reference as the gate recorded it, the
+known-finding issue, the quote and cache hashes, the gate verdict, the replay
+result (`match`, `no_match` or `not_compared`) and a reason code. The JSON
+summary holds the counts and reason codes, the repository, revision and input
+state, and the worker's header; a record the gate could not read is listed
+there by its path, with the line and column when the failure is a YAML error
+that gives them. The error message is not copied, because a YAML message
+quotes the offending line of the record. The Markdown table holds the same
+counts, the repository, revision and input state, the validator and Python
+versions, and the number of unreadable records. The first table splits the
+gate's `OK` items by validator match and no match; the second does the same
+for `SNIPPET_NOT_IN_SOURCE` and lists the other quote-bearing verdicts as not
+compared, because the gate made no comparison for them. A disagreement is a
+finding to report, never something to tune away with extra normalization or
+special cases. The command exits 0 whatever the counts are and 2 when it
+cannot vouch for them.
+
 ## The MIM canary
 
 The 2026-10-31 committed-main audit selected MIM because its existing strict
