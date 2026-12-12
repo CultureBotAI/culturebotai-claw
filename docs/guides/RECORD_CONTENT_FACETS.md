@@ -36,9 +36,9 @@ legend_html = facets.legend()
 card_html = facets.strip(record["content"])
 ```
 
-Pass an optional list of keys to `controls(totals, keys)` if the form displays a subset. Selections are native labelled selects with `data-content-filter="<key>"`. Both known values are available. Unknown and inapplicable options appear where their cohorts exist. Count the full release once, with one vector per distinct record ID. The option counts describe that complete index; show a separate live count after applying the current query.
+Pass an optional list of keys to `controls(totals, keys)` if the form displays a subset. An omitted or null list includes all features. An empty list includes none. Selections are native labelled selects with `data-content-filter="<key>"`. Both known values are available. Unknown and inapplicable options appear where their cohorts exist. Count the full release once, with one vector per distinct record ID. The option counts describe that complete index; show a separate live count after applying the current query.
 
-Load `record-facets.js` before the browser script. Include the vector in each row of the native search index or in a compact index keyed by the same ID. Apply the compiled predicate together with the native search, type and taxon predicates **before sorting and slicing pages**. This also finds matches outside the first displayed shard.
+Load `record-facets.js` before the browser script. Include the vector in each row of the native search index or in a compact index keyed by the same ID. The browser's `matching(selection)` accepts a plain object keyed by declared feature names, including an object with a null prototype. Convert URL or form entries into feature keys and state values before passing them to the matcher. Apply the compiled predicate together with the native search, type and taxon predicates **before sorting and slicing pages**. This also finds matches outside the first displayed shard.
 
 ```js
 const facets = MechContentFacets.create(profile);

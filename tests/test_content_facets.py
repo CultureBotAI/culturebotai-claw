@@ -36,7 +36,8 @@ def test_full_index_and_static_markup_agree_across_renderers():
     assert '<option value="inapplicable">Inapplicable (1)' in controls
     js = subprocess.check_output(["node", HERE / "content_facets.cjs", FIXTURE], text=True)
     assert json.loads(js) == dict(counts=counts, matches=matches, legend=facets.legend(),
-                                  controls=controls, strips=strips)
+                                  controls=controls, strips=strips,
+                                  allControls=facets.controls(counts, None), noControls=facets.controls(counts, []))
 
 
 def test_missing_vector_or_unknown_constraint_cannot_become_a_known_negative():
