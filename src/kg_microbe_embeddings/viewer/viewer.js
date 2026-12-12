@@ -276,7 +276,7 @@ function appendRecordLinks(container, point) {
   for (const link of point.links) {
     const item = element('li', null);
     item.append(destinationLink(link));
-    if (link.href === point.href) item.append(element('span', ' (primary)'));
+    if (link.href === point.href) item.append(element('span', ' (primary)', {'aria-hidden': 'true'}));
     list.append(item);
   }
   details.append(list);

@@ -134,6 +134,7 @@ test('switching saved modes restores the bookmark and leaves the parent asset ca
   assert.deepEqual(multi.walk().filter(n => n.tag === 'a').map(n => n.textContent), ['Group two', 'Group one']);
   assert.ok(multi.walk().filter(n => n.tag === 'a').every(n => n.attrs['aria-label'].includes('First (a)')));
   assert.match(multi.walk().find(n => n.tag === 'a' && n.textContent === 'Group one').attrs['aria-label'], /primary/);
+  assert.equal(multi.walk().find(n => n.textContent === ' (primary)').attrs['aria-hidden'], 'true');
   assert.match(provenance.children[0].textContent, /two-dimensional map approximate/);
   const single = locate(node => 'data-map-results' in node.attrs).children[1];
   assert.match(single.children[0].textContent, /Second \(b\)/);
