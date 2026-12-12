@@ -1,0 +1,21 @@
+{
+  "profile": {
+    "version": 1,
+    "features": [
+      {"key": "sources", "short": "Ref", "label": "Linked sources"},
+      {"key": "figure", "short": "Fig", "label": "Figure & caption"},
+      {"key": "notes", "short": "N", "label": "Reviewed <notes>"}
+    ]
+  },
+  "shards": [
+    [{"id": "first", "vector": "+?+"}, {"id": "second", "vector": "-+/"}],
+    [{"id": "third", "vector": "+--"}, {"id": "fourth", "vector": "+/-"}]
+  ],
+  "queries": [
+    {"selection": {}, "ids": ["first", "second", "third", "fourth"]},
+    {"selection": {"sources": "present", "figure": "missing"}, "ids": ["third"]},
+    {"selection": {"figure": "unassessed"}, "ids": ["first"]},
+    {"selection": {"notes": "inapplicable"}, "ids": ["second"]},
+    {"selection": {"figure": "missing", "notes": "present"}, "ids": []}
+  ]
+}
