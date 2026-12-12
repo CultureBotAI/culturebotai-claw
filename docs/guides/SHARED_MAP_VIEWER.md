@@ -217,8 +217,10 @@ A profile with `search_fields: []` disables text search for that view.
 A filter that belongs to another view in the same set is automatically
 unavailable. To recognize an inapplicable key from a separate route, add
 `{"key":"format","label":"Format","kind":"unavailable"}`. Opening a
-bookmark with an unavailable filter or search displays its saved constraint,
-reports zero matches and explains how to clear it.
+bookmark with an unavailable filter or nonempty search displays its saved
+constraint and reports zero matches. Choose Clear unavailable search or
+the filter's clear option to remove just that constraint and keep the
+current view. A whitespace-only search has the same effect as an empty one.
 
 A native route can use `preserve_set_param: true` on a one-set index to
 leave a host-owned `set` parameter intact. `history_mode: "replace"`
@@ -244,9 +246,12 @@ choice is the default. A different choice can be bookmarked with `color`.
 
 The legend ranks categories across the entire active projection view. It
 shows up to ten, using the original row order to break frequency ties.
-Additional categories share a neutral marker color. Each result also names
-its category in text. Searching and filtering leave the legend counts
-unchanged. An unavailable bookmarked color has a visible explanation.
+Additional categories share a neutral marker color, with their combined
+record count shown below the ranked list. Each result also names its
+category in text. In forced-colors mode the matching markers share a color
+and the legend explains how to read the text labels. Searching and
+filtering leave the legend counts unchanged. If the set owns color and a
+saved choice is unavailable in the current view, the legend explains it.
 
 ### Shared viewer controls
 

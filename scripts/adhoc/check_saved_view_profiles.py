@@ -164,7 +164,7 @@ def check_documents(browser, origin, width):
         expect(tag).to_have_value("red")
         reset = page.get_by_role("button", name="Reset map")
         tag.focus()
-        tag.press("Home")
+        tag.press("c")
         expect(tag).to_be_hidden()
         expect(page.locator('[aria-label="Map filters"]')).to_be_hidden()
         expect(reset).to_be_focused()
