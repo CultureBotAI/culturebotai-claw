@@ -50,9 +50,9 @@ def test_missing_vector_or_unknown_constraint_cannot_become_a_known_negative():
         facets.matching({"missing-key": "missing"})
 
 
-def test_verify_refresh_and_retry_against_an_immutable_commit(tmp_path):
+@pytest.fixture
+def claw_release(tmp_path):
     import shutil
-
     checkout = tmp_path / "claw"
     package = checkout / "src/kg_microbe_browser"
     package.mkdir(parents=True)
@@ -68,6 +68,11 @@ def test_verify_refresh_and_retry_against_an_immutable_commit(tmp_path):
                     "commit", "-qm", "fixture"], check=True)
     revision = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
     dest = tmp_path / "native/scripts/claw_facets"
+    return checkout, revision, dest, source, package
+
+
+def test_verify_refresh_and_retry_against_an_immutable_commit(claw_release):
+    checkout, revision, dest, source, package = claw_release
     refresh(checkout, revision, dest)
     assert verify(dest) == revision
     (package / "facets.py").write_text("uncommitted")
@@ -83,3 +88,28 @@ def test_verify_refresh_and_retry_against_an_immutable_commit(tmp_path):
     (dest / "record-facets.css").write_text("changed")
     with pytest.raises(ValueError):
         verify(dest)
+
+
+@pytest.mark.parametrize("rollback_failure", [False, True])
+def test_interrupted_refresh_keeps_complete_verified_copy(claw_release, monkeypatch, rollback_failure):
+    checkout, revision, dest, _, _ = claw_release
+    refresh(checkout, revision, dest)
+    rename = Path.rename
+
+    def interrupt(path, target):
+        if target == dest:
+            if path.name == "release":
+                raise KeyboardInterrupt()
+            if rollback_failure:
+                raise OSError("rollback unavailable")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", interrupt)
+    with pytest.raises(OSError if rollback_failure else KeyboardInterrupt):
+        refresh(checkout, revision, dest)
+    backups = list(dest.parent.glob("*-previous"))
+    if rollback_failure:
+        assert not dest.exists()
+        assert len(backups) == 1 and verify(backups[0]) == revision
+    else:
+        assert not backups and verify(dest) == revision

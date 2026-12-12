@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterable, Mapping
@@ -63,7 +64,7 @@ class Facets:
             descriptions.append(description)
             cells.append(
                 f'<span data-feature="{key}" data-state="{state}" aria-hidden="true" '
-                f'title="{description}">{mark}{short}</span>'
+                f'title="{description}"><span class="mech-content-mark">{mark}</span>{short}</span>'
             )
         return '<span class="mech-content-strip" role="img" aria-label="{}">{}</span>'.format(
             ". ".join(descriptions), "".join(cells)
@@ -182,7 +183,9 @@ def refresh(claw: Path, revision: str, destination: Path) -> None:
         # replace a checkout, user file, or symlink with a fresh asset bundle.
         lock = destination.with_name("." + destination.name + ".refresh-lock")
         lock.mkdir()
-        previous = Path(temporary) / "previous"
+        # Keep the last verified generation outside the staging area: a second
+        # disk error during rollback must not allow TemporaryDirectory to delete it.
+        previous = Path(temporary + "-previous")
         try:
             if destination.is_symlink():
                 raise ValueError("expected a dedicated record-facets directory")
@@ -192,13 +195,16 @@ def refresh(claw: Path, revision: str, destination: Path) -> None:
                     if names - {*_ASSETS, "release.json", "REVISION", "__pycache__"}:
                         raise ValueError("destination contains files outside the record-facets release")
                     verify(destination)
-                destination.rename(previous)
             try:
+                if destination.exists():
+                    destination.rename(previous)
                 staged.rename(destination)
-            except OSError:
-                if previous.exists():
+            except BaseException:
+                if previous.exists() and not destination.exists():
                     previous.rename(destination)
                 raise
+            if previous.exists():
+                shutil.rmtree(previous)
         finally:
             lock.rmdir()
 

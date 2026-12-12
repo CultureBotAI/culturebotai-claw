@@ -16,6 +16,11 @@
 }
 .mech-content-strip > [data-state="present"] {
   background-color: color-mix(in srgb, currentColor 15%, transparent);
+}
+.mech-content-mark {
+  display: inline-block;
+  inline-size: 1em;
+  text-align: center;
   font-weight: 700;
 }
 .mech-content-strip > [data-state="unassessed"] { border-style: dashed; }

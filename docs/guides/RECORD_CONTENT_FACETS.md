@@ -67,3 +67,5 @@ Commit the five installed files together: the three implementation files, `relea
 ```sh
 python src/kg_microbe_browser/facets.py manifest > src/kg_microbe_browser/assets/record-facets-release.json
 ```
+
+If a process or disk failure interrupts installation and then prevents rollback, check that the refresh process has stopped. The previous verified release is in a sibling staging directory ending in `-previous`. Verify its files, restore it if the destination is missing, then clear any stale `.<destination>.refresh-lock` before retrying.

@@ -42,7 +42,8 @@
         const description = label + ": " + state.label;
         descriptions.push(description);
         return '<span data-feature="' + key + '" data-state="' + state.name +
-          '" aria-hidden="true" title="' + description + '">' + state.mark + short + '</span>';
+          '" aria-hidden="true" title="' + description + '"><span class="mech-content-mark">' +
+          state.mark + '</span>' + short + '</span>';
       });
       return '<span class="mech-content-strip" role="img" aria-label="' +
         descriptions.join(". ") + '">' + cells.join("") + '</span>';
