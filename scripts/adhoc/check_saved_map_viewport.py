@@ -140,6 +140,13 @@ def verify(browser, origin, width, dpr, text, canary):
         pointer = event_position(canvas, initial[0])
         page.mouse.move(*pointer)
         expect(hover).to_have_text("Intro (a)")
+        for key in ["altKey", "ctrlKey", "metaKey", "shiftKey"]:
+            assert canvas.evaluate(
+                """(c, key) => c.dispatchEvent(new WheelEvent('wheel',
+                   {cancelable: true, deltaY: -40, [key]: true}))""",
+                key,
+            ), key
+        expect(zoom).to_have_text("Zoom 100%")
         page.mouse.wheel(0, -60)
         expect(zoom).to_have_text("Zoom 115%")
         assert math.dist(marks(page)[0], initial[0]) < 1

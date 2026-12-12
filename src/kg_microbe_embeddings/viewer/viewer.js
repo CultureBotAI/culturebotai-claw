@@ -553,7 +553,8 @@ function createViewport(canvas, draw, pointsAt) {
   button('Reset viewport', () => { reset(); draw(); });
   controls.append(scaleLabel);
   canvas.addEventListener('wheel', event => {
-    if (!enabled || event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY || !event.cancelable) return;
+    if (!enabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        !event.deltaY || !event.cancelable) return;
     event.preventDefault();
     zoomBy(event.deltaY < 0 ? 1.15 : 1 / 1.15, ...canvasPosition(canvas, event));
   }, {passive: false});
