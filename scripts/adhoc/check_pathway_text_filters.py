@@ -15,6 +15,7 @@ from pathlib import Path
 from threading import Thread
 from urllib.parse import urlencode, urlsplit
 
+from check_saved_view_profiles import check_documents, stage_documents
 from playwright.sync_api import expect, sync_playwright
 
 REVISION = "50559c477d1b0e26b5b4de515d8b6ab29dda5e77"
@@ -246,6 +247,8 @@ def main():
     if args.output.exists():
         parser.error("Choose a fresh output directory for this run.")
     stage(args.bundle, args.pages, args.output, args.canary)
+    if not args.canary:
+        stage_documents(args.output / "PathwayMech/pages")
     with ThreadingHTTPServer(
         ("127.0.0.1", 0), partial(QuietHandler, directory=args.output)
     ) as server:
@@ -261,6 +264,11 @@ def main():
                     compare(browser, origin, width, args.canary)
                     for width in ([1280] if args.canary else [1280, 390])
                 ]
+                documents = (
+                    []
+                    if args.canary
+                    else [check_documents(browser, origin, width) for width in (1280, 390, 320)]
+                )
         finally:
             server.shutdown()
             worker.join()
@@ -270,6 +278,7 @@ def main():
             "native_html_sha256": NATIVE,
             "source_text_sha256": TEXT,
             "results": results,
+            "document_view_profiles": documents,
         },
         indent=2,
     )

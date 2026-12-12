@@ -227,6 +227,21 @@ reader adds history for set, view and filter changes. For a route with
 `reset_to_default_view: true`, Reset map clears the selection and query
 and restores the set's default view in a single history edit.
 
+### Categorical colors and legends
+
+A view profile can declare an ordered `colors` array. For example,
+`{"key":"period","label":"Publication period","fields":["decade","era"],"missing":"Unspecified"}`
+names a color choice and its fallback metadata fields. The reader uses the
+first populated field for each plotted record. For boolean fields, supply
+`boolean_labels` with distinct labels for `true` and `false`. The first
+choice is the default. A different choice can be bookmarked with `color`.
+
+The legend ranks categories across the entire active projection view. It
+shows up to ten, using the original row order to break frequency ties.
+Additional categories share a neutral marker color. Each result also names
+its category in text. Searching and filtering leave the legend counts
+unchanged. An unavailable bookmarked color has a visible explanation.
+
 ### Shared viewer controls
 
 The viewer fits the complete coordinate extent to the available rectangle with equal pixels per coordinate unit on both axes. It centers the unused space and uses those same screen positions for pointer selection. Named projections retain their positive-Y-up display and the governed text format retains positive Y down. The provenance line identifies the projection input metric when the release supplies one. On-screen separation is a two-dimensional approximation of relationships in the original feature space.

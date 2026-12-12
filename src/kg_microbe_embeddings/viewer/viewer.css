@@ -18,6 +18,7 @@
 
 [data-claw-map] .claw-map-controls label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: .25rem;
   min-width: 0;
   max-width: 100%;
