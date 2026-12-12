@@ -118,7 +118,7 @@ namespaces = false
 # the wheel; `conf/` at the repository root would not be packaged.
 kg_microbe_fleet = ["fleet.yaml", "schema/*.yaml"]
 kg_microbe_browser = ["assets/record-facets.js", "assets/record-facets.css", "assets/record-facets-release.json"]
-kg_microbe_embeddings = ["rollout.yaml"]
+kg_microbe_embeddings = ["rollout.yaml", "viewer/*.js", "viewer/*.css", "viewer/release.json"]
 kg_microbe_merge_queue = ["policy.json"]
 kg_microbe_write = ["writers.yaml"]
 kg_microbe_research = ["schema/*.yaml"]
