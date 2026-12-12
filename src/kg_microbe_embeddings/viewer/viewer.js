@@ -117,12 +117,14 @@ function savedProfiles(set) {
   const profiles = new Map();
   const legacy = set.filters !== undefined || set.search_order !== undefined;
   if (!legacy && set.view_profiles === undefined && set.reset_to_default_view === undefined &&
-      set.preserve_set_param === undefined && set.history_mode === undefined) return profiles;
+      set.preserve_set_param === undefined && set.preserve_mode_param === undefined &&
+      set.preserve_cold_url === undefined && set.history_mode === undefined) return profiles;
   check(set.status === 'ready' && set.point_format === 'saved-coordinates-v1', 'Map profiles require ready saved coordinates.');
   check(set.reset_to_default_view === undefined || typeof set.reset_to_default_view === 'boolean',
     'Invalid map reset preference.');
-  check(set.preserve_set_param === undefined || typeof set.preserve_set_param === 'boolean',
-    'Invalid map entry URL preference.');
+  for (const key of ['preserve_set_param', 'preserve_mode_param', 'preserve_cold_url']) {
+    check(set[key] === undefined || typeof set[key] === 'boolean', 'Invalid map entry URL preference.');
+  }
   check(set.history_mode === undefined || set.history_mode === 'replace', 'Invalid map history preference.');
   if (legacy) {
     check(set.view_profiles === undefined && Array.isArray(set.filters) && set.filters.length,
@@ -339,6 +341,7 @@ function readSavedCoordinates(set, asset, records, root) {
     views.get(id).colors = readColorModes(rows, set.view_profiles?.[id]?.colors);
   }
   check(views.has(defaultView), 'The default coordinate view is missing.');
+  check(!set.preserve_mode_param || views.size === 1, 'Only a single-view map can preserve the host mode parameter.');
   return {...views.get(defaultView), views, defaultView, bounds: frame, yDown: frame.y_direction === 'down',
     encoder: asset.encoder, projection: asset.projection, source: asset.source};
 }
@@ -540,6 +543,10 @@ export function mountViewer(host) {
   function remember(push = false, clearMode = false, resetFilters = false) {
     const url = new URL(window.location.href);
     const selectedSet = index?.sets.find(item => item.id === ui.select.value);
+    const switchingSet = activeSet && activeSet !== ui.select.value;
+    if (switchingSet && Object.values(selectedSet?.view_profiles || {}).some(profile => profile.colors !== undefined)) {
+      url.searchParams.delete('color');
+    }
     if (index && activeSet && (resetFilters || activeSet !== ui.select.value)) {
       const set = index.sets.find(item => item.id === activeSet);
       for (const spec of set.filters || []) url.searchParams.delete(spec.key);
@@ -564,11 +571,12 @@ export function mountViewer(host) {
       if (ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
       else url.searchParams.delete('set');
     }
-    if (clearMode || (activeSet && activeSet !== ui.select.value)) url.searchParams.delete('mode');
-    else if (collection?.views?.size > 1) {
-      if (ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
-      else url.searchParams.delete('mode');
-    } else if (collection) url.searchParams.delete('mode');
+    if (!selectedSet?.preserve_mode_param) {
+      if (clearMode || switchingSet) url.searchParams.delete('mode');
+      else if (collection?.views?.size > 1 && ui.view.value !== collection.defaultView) {
+        url.searchParams.set('mode', ui.view.value);
+      } else if (collection) url.searchParams.delete('mode');
+    }
     if (url.href === window.location.href) return;
     if (push && selectedSet?.history_mode !== 'replace') history.pushState(withoutReturn(history.state), '', url);
     else history.replaceState(withoutReturn(history.state), '', url);
@@ -874,8 +882,8 @@ export function mountViewer(host) {
         for (const [id, view] of collection.views) ui.view.append(element('option', view.label, {value: id}));
         ui.viewLabel.hidden = collection.views.size < 2;
       }
-      showView(new URL(window.location.href).searchParams.get('mode'));
-      remember();
+      showView(set.preserve_mode_param ? null : new URL(window.location.href).searchParams.get('mode'));
+      if (!set.preserve_cold_url) remember();
       restoreLink();
     } catch (error) {
       if (request === controller) {
@@ -907,15 +915,16 @@ export function mountViewer(host) {
     if (!index) return;
     const params = new URL(window.location.href).searchParams;
     const id = params.get('set');
-    const nextSet = index.sets.some(item => item.id === id) ? id : index.default_set;
+    const set = index.sets.find(item => item.id === id) || index.sets.find(item => item.id === index.default_set);
+    const nextSet = set.id;
     const query = params.get('q') || '';
     if (nextSet === activeSet) {
       if (collection?.views) {
-        const mode = collection.views.has(params.get('mode')) ? params.get('mode') : collection.defaultView;
+        const mode = !set.preserve_mode_param && collection.views.has(params.get('mode')) ? params.get('mode') : collection.defaultView;
         if (ui.view.value !== mode) {
           ui.query.value = query;
           showView(mode);
-          remember();
+          if (!set.preserve_cold_url) remember();
           return;
         }
       }
@@ -934,7 +943,7 @@ export function mountViewer(host) {
         ui.query.value = query;
         filter();
       }
-      if (collection) remember();
+      if (collection && !set.preserve_cold_url) remember();
       return;
     }
     ui.select.value = nextSet;

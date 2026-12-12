@@ -227,6 +227,12 @@ reader adds history for set, view and filter changes. For a route with
 `reset_to_default_view: true`, Reset map clears the selection and query
 and restores the set's default view in a single history edit.
 
+On a single-view route, `preserve_mode_param: true` leaves `mode` under
+host control throughout load, edits and reset. A native route may also
+use `preserve_cold_url: true` to retain an explicitly written default
+when loading a bookmark or restoring history. The next control edit
+serializes map-owned state using the usual default omissions.
+
 ### Categorical colors and legends
 
 A view profile can declare an ordered `colors` array. For example,

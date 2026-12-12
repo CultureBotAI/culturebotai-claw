@@ -243,6 +243,63 @@ for (const scenario of ['failed asset', 'colorless view', 'host-owned color']) {
   });
 }
 
+for (const destinationOwnsColor of [true, false]) {
+  test('switching sets checks the destination color ownership: ' + destinationOwnsColor, async t => {
+    const {entry, asset} = colorFixture();
+    const first = {...entry, id: 'plain', path: 'plain.json'};
+    delete first.view_profiles;
+    if (!destinationOwnsColor) delete entry.view_profiles;
+    const firstBytes = JSON.stringify({...asset, set_id: first.id}), nextBytes = JSON.stringify(asset);
+    first.sha256 = createHash('sha256').update(firstBytes).digest('hex');
+    entry.sha256 = createHash('sha256').update(nextBytes).digest('hex');
+    const index = {format_version: 1, default_set: first.id, sets: [first, entry]};
+    const files = new Map([['index.json', JSON.stringify(index)], [first.path, firstBytes], [entry.path, nextBytes]]);
+    const {host, win, locate, status} = mockBrowser(t);
+    t.mock.method(globalThis, 'fetch', async url => new Response(files.get(url.pathname.split('/').pop())));
+    win.location.search = '?color=retired&other=keep';
+    const firstReady = status(detail => detail.count !== null);
+    mountViewer(host);
+    await firstReady;
+    assert.equal(win.location.searchParams.get('color'), 'retired');
+    const select = locate(node => node.textContent === 'Map set').children[0];
+    const nextReady = status(detail => detail.count !== null);
+    select.value = entry.id;
+    select.dispatchEvent(new Event('change'));
+    await nextReady;
+    assert.equal(win.location.searchParams.get('color'), destinationOwnsColor ? null : 'retired');
+    assert.equal(win.location.searchParams.get('other'), 'keep');
+    if (destinationOwnsColor) assert.equal(locate(node => 'data-map-color' in node.attrs).value, 'class');
+  });
+}
+
+test('native routes keep explicit cold defaults and a one-view host owns arbitrary mode spellings', async t => {
+  const {entry, asset} = colorFixture();
+  Object.assign(entry, {preserve_mode_param: true, preserve_cold_url: true, reset_to_default_view: true, history_mode: 'replace'});
+  assert.throws(() => readSet(entry, asset, null, root), /single-view/);
+  delete entry.view_profiles.groups;
+  delete asset.layers;
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const {host, win, locate, status} = mockBrowser(t);
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?mode=host+value&color=class&other=keep';
+  const ready = status(detail => detail.count !== null);
+  mountViewer(host);
+  await ready;
+  assert.equal(win.location.search, '?mode=host+value&color=class&other=keep');
+  const query = locate(node => node.textContent === 'Search map records').children[0];
+  query.value = 'First';
+  query.dispatchEvent(new Event('input'));
+  assert.equal(win.location.search, '?mode=host+value&other=keep&q=First');
+  win.location.search = '?mode=external&color=class';
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(win.location.search, '?mode=external&color=class');
+  locate(node => node.textContent === 'Reset map').dispatchEvent(new Event('click'));
+  assert.equal(win.location.search, '?mode=external');
+});
+
 test('each saved view can declare its own exact ordered substring fields and menu', () => {
   const {entry, asset} = layeredFilterFixture();
   const views = readSet(entry, asset, null, root).views;
