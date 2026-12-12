@@ -87,8 +87,12 @@ def stage(bundle, pages, root, canary):
         path="points.json",
         sha256=hashlib.sha256(data).hexdigest(),
         coverage=coverage,
-        filters=FILTERS,
-        search_order="label-id-terms",
+        view_profiles={
+            asset["view_id"]: {
+                "filters": FILTERS,
+                "search_fields": ["label", "id", "metadata.taxa"],
+            }
+        },
     )
     (preview / "index.json").write_text(
         json.dumps({"format_version": 1, "sets": [entry], "default_set": entry["id"]})

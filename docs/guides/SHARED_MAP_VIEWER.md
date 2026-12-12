@@ -146,7 +146,7 @@ the old entry URLs before changing its default public viewer. [Migration baselin
 A host can declare ordered `filters` on a ready `saved-coordinates-v1` index
 entry for a single view. Each filter names a top-level field of the point’s
 `metadata` object. Its key is also the URL parameter. Use a distinct lowercase
-key for each control and reserve `q`, `mode` and `set` for the viewer.
+key for each control and reserve `q`, `mode`, `set` and `color` for the viewer.
 
 ```json
 {
@@ -162,7 +162,10 @@ Use `text` for a nonempty string, `terms` for an array of strings, and
 `boolean` for JSON true or false (URL values `yes` and `no`). A missing or
 null value contributes to the whole projection and matches neither boolean
 state. Repeated terms count once per record. Optional `values` limits a
-control to those exact strings. An unrecognized bookmarked value remains
+control to those exact strings, in the declared order, including choices
+with zero records. `all_label` names the unrestricted choice and
+`value_labels` maps declared values to their original display labels.
+An unrecognized bookmarked value remains
 selected with a zero count. Each control shows counts over the complete
 projection. The status and paginated links count the intersection of all
 selected controls and the text query. The coverage line always reports the
@@ -183,6 +186,46 @@ the native browser on the original 270 points across desktop and mobile.
 The preview exposes selected catalogue terms and the recorded boolean flag.
 It uses the existing project-relative record links, source coordinates,
 projection, encoder and per-point metadata.
+
+### Controls that differ by projection view
+
+A saved set can declare `view_profiles` keyed by the exact parent and layer
+IDs in its coordinate asset. Include one profile per view. Each profile owns
+its ordered `filters` and optional `search_fields`. A single-view host can
+use the same interface. Keep the older flat `filters` syntax on existing
+single-view entries that already use it.
+
+```json
+{
+  "view_profiles": {
+    "items": {
+      "filters": [{"key": "tag", "label": "Tag", "field": "tags", "kind": "terms"}],
+      "search_fields": ["label", "id", "metadata.alternate_titles", "link_labels"]
+    },
+    "groups": {"filters": [], "search_fields": ["label", "id", "members"]}
+  }
+}
+```
+
+Each search field contributes one position in the search string. Allowed
+sources are `label`, `id`, `members`, `link_labels`, `search_terms` or a
+single `metadata.<field>`. Lists retain their order and join with spaces.
+A missing field contributes an empty string, preserving phrase boundaries.
+An omitted search profile uses the reader's usual identity and term search.
+A profile with `search_fields: []` disables text search for that view.
+
+A filter that belongs to another view in the same set is automatically
+unavailable. To recognize an inapplicable key from a separate route, add
+`{"key":"format","label":"Format","kind":"unavailable"}`. Opening a
+bookmark with an unavailable filter or search displays its saved constraint,
+reports zero matches and explains how to clear it.
+
+A native route can use `preserve_set_param: true` on a one-set index to
+leave a host-owned `set` parameter intact. `history_mode: "replace"`
+applies native-style history replacement to control edits. The normal
+reader adds history for set, view and filter changes. For a route with
+`reset_to_default_view: true`, Reset map clears the selection and query
+and restores the set's default view in a single history edit.
 
 ### Shared viewer controls
 

@@ -116,6 +116,89 @@ function filteredFixture() {
   return {entry, asset};
 }
 
+function layeredFilterFixture() {
+  const {entry, asset} = savedFixture();
+  const tags = {key: 'tag', field: 'tags', label: 'Tag', kind: 'terms', values: ['red', 'blue', 'new'],
+    all_label: 'All tags', value_labels: {blue: 'Blue label'}};
+  entry.view_profiles = {
+    observations: {filters: [tags, {key: 'cited', field: 'cited', label: 'Has citations', kind: 'boolean'}],
+      search_fields: ['label', 'id', 'metadata.optional', 'link_labels']},
+    groups: {filters: [tags], search_fields: ['label', 'id', 'members']},
+  };
+  entry.reset_to_default_view = true;
+  entry.preserve_set_param = true;
+  entry.history_mode = 'replace';
+  asset.points[0].metadata = {tags: ['red', 'blue', 'blue'], cited: true};
+  asset.points[1].metadata = {tags: ['blue'], cited: false};
+  asset.layers[0].points[0].metadata = {tags: ['red', 'blue'], optional: 'metadata only'};
+  return {entry, asset};
+}
+
+test('each saved view can declare its own exact ordered substring fields and menu', () => {
+  const {entry, asset} = layeredFilterFixture();
+  const views = readSet(entry, asset, null, root).views;
+  const parent = views.get('observations').points[0];
+  assert.equal(parent.search, 'first a  group two group one');
+  assert.deepEqual(parent.fields.get('tag'), ['red', 'blue']);
+  const group = views.get('groups');
+  assert.equal(group.points[0].search, 'group one g1 a b');
+  assert.equal(group.filters.find(spec => spec.key === 'cited').kind, 'unavailable');
+  assert.deepEqual(group.points[0].fields.get('cited'), []);
+  const profile = entry.view_profiles.groups;
+  for (const fields of [['metadata.x.y'], ['label', 'label'], ['undeclared'], 'label']) {
+    profile.search_fields = fields;
+    assert.throws(() => readSet(entry, asset, null, root), /search fields/);
+  }
+  delete profile.search_fields;
+  profile.filters[0] = {...profile.filters[0], value_labels: {outside: 'Outside'}};
+  assert.throws(() => readSet(entry, asset, null, root), /value captions/);
+  delete entry.view_profiles.groups;
+  assert.throws(() => readSet(entry, asset, null, root), /view IDs/);
+  entry.filters = [];
+  assert.throws(() => readSet(entry, asset, null, root), /filter profile/);
+});
+
+test('route histories preserve host keys, native menu order and signed unavailable constraints', async t => {
+  const {entry, asset} = layeredFilterFixture();
+  entry.view_profiles.observations.search_fields = [];
+  entry.view_profiles.observations.filters.push({key: 'format', label: 'Format', kind: 'unavailable'});
+  const {host, win, locate, status, pushed} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?mode=observations&tag=red&format=retired&q=first&set=external&campaign=1';
+  win.location.hash = '#map';
+  const loaded = status(detail => detail.count === 0);
+  mountViewer(host);
+  assert.match((await loaded).text, /Unavailable in this view: Search, Format/);
+  const select = key => locate(node => node.attrs['data-map-filter'] === key);
+  const query = locate(node => node.tag === 'input');
+  assert.equal(query.disabled, true);
+  assert.deepEqual(select('tag').children.map(node => node.textContent),
+    ['All tags (2)', 'red (1)', 'Blue label (2)', 'new (0)']);
+  const bookmark = win.location.href;
+  const reset = locate(node => node.textContent === 'Reset map');
+  reset.dispatchEvent(new Event('click'));
+  assert.equal(win.location.search, '?set=external&campaign=1');
+  assert.equal(win.location.hash, '#map');
+  assert.equal(query.disabled, false);
+  assert.equal(pushed.length, 0);
+  assert.equal(locate(node => node.textContent === 'Projection view').children[0].value, 'groups');
+  win.location = new URL(bookmark);
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(select('format').value, 'retired');
+  assert.equal(query.disabled, true);
+  assert.match(locate(node => 'data-map-status' in node.attrs).textContent, /0 matching.*unavailable/i);
+  win.location.search = '?mode=observations&tag=red&set=external';
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(select('format').parentElement.hidden, true);
+  assert.match(locate(node => 'data-map-status' in node.attrs).textContent, /^1 matching records/);
+  const other = {...entry, id: 'other'};
+  assert.throws(() => readIndex({...index, sets: [entry, other]}), /single-set/);
+});
+
 test('single-view metadata distinguishes repeated, missing, unavailable and false values', () => {
   const {entry, asset} = filteredFixture();
   const {points} = readSet(entry, asset, null, root);

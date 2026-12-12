@@ -36,7 +36,8 @@ export function readIndex(index) {
       (set.representation === undefined || setKey(set.representation)) &&
       ['ready', 'blocked', 'planned'].includes(set.status), 'Invalid or duplicate map set.');
     ids.add(set.id);
-    if (set.filters !== undefined || set.search_order !== undefined) filterProfile(set);
+    savedProfiles(set);
+    check(set.preserve_set_param !== true || index.sets.length === 1, 'Only a single-set entry can preserve the host set parameter.');
     if (set.status === 'ready') {
       check(textValue(set.path) && checksum(set.sha256), 'A map asset lacks its path or SHA-256.');
       if (set.records !== undefined) {
@@ -87,29 +88,68 @@ function savedCoverage(coverage, size, derived) {
   return coverage;
 }
 
-function filterProfile(set) {
-  if (set.filters === undefined && set.search_order === undefined) return [];
-  check(set.status === 'ready' && set.point_format === 'saved-coordinates-v1' &&
-    Array.isArray(set.filters) && set.filters.length > 0,
-    'Filters need a saved coordinate set and a nonempty profile.');
-  check(set.search_order === undefined || set.search_order === 'label-id-terms',
-    'Invalid search order for the map filter profile.');
-  const keys = new Set(['q', 'set', 'mode']);
-  for (const spec of set.filters) {
-    check(setKey(spec?.key) && !keys.has(spec.key) && setKey(spec.field) && textValue(spec.label) &&
-      ['text', 'terms', 'boolean'].includes(spec.kind), 'Invalid or duplicate map filter.');
+function validateFilters(filters) {
+  check(Array.isArray(filters), 'Map filters must be a list.');
+  const keys = new Set(['q', 'set', 'mode', 'color']);
+  for (const spec of filters) {
+    check(setKey(spec?.key) && !keys.has(spec.key) && textValue(spec.label) &&
+      (spec.kind === 'unavailable' ? spec.field === undefined && spec.values === undefined :
+        setKey(spec.field) && ['text', 'terms', 'boolean'].includes(spec.kind)), 'Invalid or duplicate map filter.');
+    check(spec.all_label === undefined || textValue(spec.all_label), 'Invalid map filter caption.');
     if (spec.values !== undefined) {
       check(Array.isArray(spec.values) && spec.values.length && spec.values.every(textValue) &&
         new Set(spec.values).size === spec.values.length &&
         (spec.kind !== 'boolean' || spec.values.every(value => ['yes', 'no'].includes(value))),
         'Invalid choices for filter ' + spec.key + '.');
     }
+    if (spec.value_labels !== undefined) {
+      check(plainHistoryState(spec.value_labels) && Object.entries(spec.value_labels).every(
+        ([value, label]) => spec.values?.includes(value) && textValue(label)), 'Invalid map filter value captions.');
+    }
     keys.add(spec.key);
   }
-  return set.filters;
+}
+
+function savedProfiles(set) {
+  const profiles = new Map();
+  const legacy = set.filters !== undefined || set.search_order !== undefined;
+  if (!legacy && set.view_profiles === undefined && set.reset_to_default_view === undefined &&
+      set.preserve_set_param === undefined && set.history_mode === undefined) return profiles;
+  check(set.status === 'ready' && set.point_format === 'saved-coordinates-v1', 'Map profiles require ready saved coordinates.');
+  check(set.reset_to_default_view === undefined || typeof set.reset_to_default_view === 'boolean',
+    'Invalid map reset preference.');
+  check(set.preserve_set_param === undefined || typeof set.preserve_set_param === 'boolean',
+    'Invalid map entry URL preference.');
+  check(set.history_mode === undefined || set.history_mode === 'replace', 'Invalid map history preference.');
+  if (legacy) {
+    check(set.view_profiles === undefined && Array.isArray(set.filters) && set.filters.length,
+      'Use one saved view filter profile or explicit view profiles.');
+    check(set.search_order === undefined || set.search_order === 'label-id-terms', 'Invalid search order for the map filter profile.');
+    validateFilters(set.filters);
+  }
+  if (set.view_profiles === undefined) return profiles;
+  check(plainHistoryState(set.view_profiles) && Object.keys(set.view_profiles).length, 'Invalid map view profiles.');
+  const known = new Map();
+  for (const [id, profile] of Object.entries(set.view_profiles)) {
+    check(setKey(id) && plainHistoryState(profile), 'Invalid map view profile.');
+    const filters = profile.filters === undefined ? [] : profile.filters;
+    validateFilters(filters);
+    for (const filter of filters) known.set(filter.key, filter.label);
+    const fields = profile.search_fields;
+    check(fields === undefined || (Array.isArray(fields) && new Set(fields).size === fields.length &&
+      fields.every(field => typeof field === 'string' && (['id', 'label', 'members', 'link_labels', 'search_terms'].includes(field) ||
+        (field.startsWith('metadata.') && setKey(field.slice(9)))))), 'Invalid map search fields.');
+    profiles.set(id, {filters: [...filters], searchFields: fields});
+  }
+  for (const profile of profiles.values()) {
+    for (const [key, label] of known) if (!profile.filters.some(filter => filter.key === key))
+      profile.filters.push({key, label, kind: 'unavailable'});
+  }
+  return profiles;
 }
 
 function valuesFor(metadata, spec) {
+  if (spec.kind === 'unavailable') return [];
   const value = metadata && Object.hasOwn(metadata, spec.field) ? metadata[spec.field] : null;
   if (value == null) return [];
   if (spec.kind === 'boolean' && typeof value === 'boolean') return [value ? 'yes' : 'no'];
@@ -118,7 +158,28 @@ function valuesFor(metadata, spec) {
   throw new Error('Invalid record metadata for filter ' + spec.key + '.');
 }
 
-function savedPoints(rows, root, frame, filters = [], labelFirst = false) {
+function savedSearch(row, links, terms, profile) {
+  if (profile.searchFields !== undefined) {
+    return profile.searchFields.map(field => {
+      let value;
+      if (field === 'link_labels') value = links.map(link => link.label);
+      else if (field === 'search_terms') value = terms;
+      else if (field.startsWith('metadata.')) {
+        const key = field.slice(9);
+        value = row.metadata && Object.hasOwn(row.metadata, key) ? row.metadata[key] : null;
+      } else value = row[field];
+      if (value == null) return '';
+      if (typeof value === 'string') return value;
+      check(Array.isArray(value) && value.every(item => typeof item === 'string'), 'Invalid saved search field ' + field + '.');
+      return value.join(' ');
+    }).join(' ').toLowerCase();
+  }
+  const identity = profile.labelFirst ? [row.label, row.id] : [row.id, row.label];
+  return [...identity, ...terms, ...links.map(link => link.label)].join(' ').toLowerCase();
+}
+
+function savedPoints(rows, root, frame, profile) {
+  const {filters} = profile;
   check(Array.isArray(rows), 'Saved coordinates require a point array.');
   const ids = new Set();
   return rows.map(row => {
@@ -141,15 +202,14 @@ function savedPoints(rows, root, frame, filters = [], labelFirst = false) {
     }
     const searchTerms = row.search_terms === undefined ? [] : row.search_terms;
     check(Array.isArray(searchTerms) && searchTerms.every(textValue), 'Invalid point search terms.');
-    check(!filters.length || row.metadata == null || (typeof row.metadata === 'object' && !Array.isArray(row.metadata)),
+    check((!filters.length && profile.searchFields === undefined) || row.metadata == null || plainHistoryState(row.metadata),
       'Invalid saved point metadata.');
     const fields = filters.length ? new Map(filters.map(spec => {
       const values = valuesFor(row.metadata, spec);
       return [spec.key, spec.values ? values.filter(value => spec.values.includes(value)) : values];
     })) : null;
-    const identity = labelFirst ? [row.label, row.id] : [row.id, row.label];
     return {id: row.id, label: row.label, x: row.x, y: row.y, href, links, fields,
-      search: [...identity, ...searchTerms, ...links.map(link => link.label)].join(' ').toLowerCase()};
+      search: savedSearch(row, links, searchTerms, profile)};
   });
 }
 
@@ -193,9 +253,11 @@ function readSavedCoordinates(set, asset, records, root) {
   check(frame && ['xmin', 'xmax', 'ymin', 'ymax'].every(key => Number.isFinite(frame[key])) &&
     frame.xmin < frame.xmax && frame.ymin < frame.ymax && ['up', 'down'].includes(frame.y_direction),
     'Invalid saved coordinate frame.');
-  const filters = filterProfile(set);
-  check(!filters.length || !asset.layers?.length, 'Map filters require a single coordinate view.');
-  const points = savedPoints(asset.points, root, frame, filters, set.search_order === 'label-id-terms');
+  const profiles = savedProfiles(set);
+  const legacy = {filters: set.filters || [], labelFirst: set.search_order === 'label-id-terms'};
+  check(!legacy.filters.length || !asset.layers?.length, 'Set-level map filters require a single coordinate view.');
+  const profile = profiles.get(asset.view_id) || legacy;
+  const points = savedPoints(asset.points, root, frame, profile);
   const coverage = savedCoverage(asset.coverage, points.length, false);
   if (set.coverage !== undefined) {
     savedCoverage(set.coverage, points.length, false);
@@ -207,7 +269,8 @@ function readSavedCoordinates(set, asset, records, root) {
   }
   const views = new Map();
   check(setKey(asset.view_id) && textValue(asset.view_label), 'The saved projection needs a view ID and label.');
-  views.set(asset.view_id, {points, coverage, label: asset.view_label, entity: set.entity_type});
+  views.set(asset.view_id, {points, coverage, label: asset.view_label, entity: set.entity_type,
+    filters: profile.filters, queryAvailable: profile.searchFields?.length !== 0});
   const parents = new Map(points.map(point => [point.id, point]));
   check(asset.layers === undefined || Array.isArray(asset.layers), 'Invalid projection layers.');
   for (const layer of asset.layers || []) {
@@ -215,7 +278,8 @@ function readSavedCoordinates(set, asset, records, root) {
       layer.parent_sha256 === asset.source.sha256 && layer.aggregation === 'mean-projected-coordinates' &&
       Number.isInteger(layer.coordinate_decimals) && layer.coordinate_decimals >= 0 && layer.coordinate_decimals <= 12,
       'Invalid derived layer or parent reference.');
-    const layerPoints = savedPoints(layer.points, root, frame);
+    const layerProfile = profiles.get(layer.id) || legacy;
+    const layerPoints = savedPoints(layer.points, root, frame, layerProfile);
     for (const row of layer.points) {
       check(Array.isArray(row.members) && row.members.length && new Set(row.members).size === row.members.length &&
         row.members.every(id => parents.has(id)), 'Invalid parent membership for ' + row.id + '.');
@@ -226,17 +290,20 @@ function readSavedCoordinates(set, asset, records, root) {
       }
     }
     views.set(layer.id, {points: layerPoints, coverage: savedCoverage(layer.coverage, layerPoints.length, true),
-      label: layer.label, entity: layer.entity_type, derived: true});
+      label: layer.label, entity: layer.entity_type, derived: true, filters: layerProfile.filters,
+      queryAvailable: layerProfile.searchFields?.length !== 0});
   }
   const defaultView = set.default_view === undefined ? asset.view_id : set.default_view;
+  check(!profiles.size || (profiles.size === views.size && [...profiles.keys()].every(id => views.has(id))),
+    'Map profiles must match all saved view IDs.');
   check(views.has(defaultView), 'The default coordinate view is missing.');
-  return {...views.get(defaultView), views, defaultView, filters, bounds: frame, yDown: frame.y_direction === 'down',
+  return {...views.get(defaultView), views, defaultView, bounds: frame, yDown: frame.y_direction === 'down',
     encoder: asset.encoder, projection: asset.projection, source: asset.source};
 }
 
 export function readSet(set, asset, records, root) {
   if (set.point_format === 'saved-coordinates-v1') return readSavedCoordinates(set, asset, records, root);
-  check(set.filters === undefined && set.search_order === undefined, 'Map filters require saved coordinates.');
+  savedProfiles(set);
   const governed = set.point_format === 'governed-text-v1';
   check(governed || set.point_format === undefined, 'Unsupported point format.');
   if (!governed) {
@@ -423,9 +490,13 @@ export function mountViewer(host) {
 
   function remember(push = false, clearMode = false, resetFilters = false) {
     const url = new URL(window.location.href);
+    const selectedSet = index?.sets.find(item => item.id === ui.select.value);
     if (index && activeSet && (resetFilters || activeSet !== ui.select.value)) {
       const set = index.sets.find(item => item.id === activeSet);
       for (const spec of set.filters || []) url.searchParams.delete(spec.key);
+      for (const profile of Object.values(set.view_profiles || {})) {
+        for (const spec of profile.filters || []) url.searchParams.delete(spec.key);
+      }
     }
     for (const [key, {control}] of facetControls) {
       if (activeSet === ui.select.value && control.value) url.searchParams.set(key, control.value);
@@ -433,15 +504,17 @@ export function mountViewer(host) {
     }
     if (ui.query.value) url.searchParams.set('q', ui.query.value);
     else url.searchParams.delete('q');
-    if (index && ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
-    else if (index) url.searchParams.delete('set');
+    if (index && !selectedSet?.preserve_set_param) {
+      if (ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
+      else url.searchParams.delete('set');
+    }
     if (clearMode || (activeSet && activeSet !== ui.select.value)) url.searchParams.delete('mode');
     else if (collection?.views?.size > 1) {
       if (ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
       else url.searchParams.delete('mode');
     } else if (collection) url.searchParams.delete('mode');
     if (url.href === window.location.href) return;
-    if (push) history.pushState(withoutReturn(history.state), '', url);
+    if (push && selectedSet?.history_mode !== 'replace') history.pushState(withoutReturn(history.state), '', url);
     else history.replaceState(withoutReturn(history.state), '', url);
   }
 
@@ -453,6 +526,7 @@ export function mountViewer(host) {
     facetControls.clear();
     ui.facets.replaceChildren();
     ui.facets.hidden = true;
+    ui.query.disabled = false;
     ui.reset.textContent = 'Reset search';
     matches = [];
     hits = [];
@@ -515,7 +589,13 @@ export function mountViewer(host) {
     const range = matches.length > pageSize
       ? ' Showing ' + (start + 1).toLocaleString() + '–' + Math.min(start + pageSize, matches.length).toLocaleString() + '.'
       : '';
-    announce(matches.length.toLocaleString() + ' matching records.' + range, matches.length);
+    const unavailable = [];
+    if (ui.query.value && dataset.queryAvailable === false) unavailable.push('Search');
+    for (const {control, spec} of facetControls.values()) {
+      if (control.value && spec.kind === 'unavailable') unavailable.push(spec.label);
+    }
+    const notice = unavailable.length ? ' Unavailable in this view: ' + unavailable.join(', ') + '. Clear the selection to see records.' : '';
+    announce(matches.length.toLocaleString() + ' matching records.' + range + notice, matches.length);
   }
 
   function filter() {
@@ -525,7 +605,7 @@ export function mountViewer(host) {
     }
     const query = ui.query.value.toLowerCase().trim();
     const constraints = [...facetControls].filter(([, {control}]) => control.value);
-    matches = dataset.points.filter(point => point.search.includes(query) &&
+    matches = dataset.queryAvailable === false && ui.query.value ? [] : dataset.points.filter(point => point.search.includes(query) &&
       constraints.every(([key, {control}]) => point.fields.get(key).includes(control.value)));
     page = 0;
     ui.selected.replaceChildren();
@@ -577,17 +657,19 @@ export function mountViewer(host) {
     ui.facets.replaceChildren();
     facetControls.clear();
     for (const spec of dataset.filters || []) {
-      const label = element('label', spec.label);
+      const unavailable = spec.kind === 'unavailable';
+      const label = element('label', unavailable ? spec.label + ' (unavailable in this view)' : spec.label);
       const control = element('select', null, {'data-map-filter': spec.key});
       const choices = spec.values || (spec.kind === 'boolean' ? ['no', 'yes'] : []);
       const counts = new Map(choices.map(value => [value, 0]));
       for (const point of dataset.points) {
         for (const value of point.fields.get(spec.key)) counts.set(value, (counts.get(value) || 0) + 1);
       }
-      control.append(element('option', 'All (' + dataset.points.length.toLocaleString() + ')', {value: ''}));
-      for (const value of [...counts.keys()].sort()) {
-        const title = spec.kind === 'boolean' && ['yes', 'no'].includes(value)
-          ? (value === 'yes' ? 'Yes' : 'No') : value;
+      const all = (spec.all_label || 'All') + ' (' + dataset.points.length.toLocaleString() + ')';
+      control.append(element('option', unavailable ? 'Clear unavailable filter' : all, {value: ''}));
+      for (const value of spec.values || [...counts.keys()].sort()) {
+        const title = spec.value_labels && Object.hasOwn(spec.value_labels, value) ? spec.value_labels[value] :
+          spec.kind === 'boolean' ? (value === 'yes' ? 'Yes' : 'No') : value;
         control.append(element('option', title + ' (' + counts.get(value).toLocaleString() + ')', {value}));
       }
       let temporary;
@@ -597,19 +679,26 @@ export function mountViewer(host) {
           temporary = null;
         }
         if (value && !counts.has(value) && !temporary) {
-          temporary = element('option', value + ' (0)', {value});
+          temporary = element('option', value + (unavailable ? ' (unavailable)' : ' (0)'), {value});
           control.append(temporary);
         }
         control.value = value;
+        if (unavailable) {
+          if (!value && document.activeElement === control) ui.reset.focus();
+          label.hidden = !value;
+        }
       }
       setValue(params.get(spec.key) || '');
       control.addEventListener('change', () => { setValue(control.value); remember(true); filter(); });
       label.append(control);
       ui.facets.append(label);
-      facetControls.set(spec.key, {control, setValue});
+      facetControls.set(spec.key, {control, spec, setValue});
     }
     ui.facets.hidden = !facetControls.size;
-    ui.reset.textContent = facetControls.size ? 'Reset search and filters' : 'Reset search';
+    ui.query.disabled = dataset.queryAvailable === false;
+    const set = index.sets.find(item => item.id === activeSet);
+    ui.reset.textContent = set.reset_to_default_view ? 'Reset map' :
+      facetControls.size ? 'Reset search and filters' : 'Reset search';
   }
 
   function showView(id) {
@@ -770,9 +859,13 @@ export function mountViewer(host) {
   ui.reset.addEventListener('click', () => {
     ui.query.value = '';
     for (const facet of facetControls.values()) facet.setValue('');
-    remember(Boolean(facetControls.size), false, true);
-    filter();
-    ui.query.focus();
+    const set = index?.sets.find(item => item.id === activeSet);
+    const resetView = set?.reset_to_default_view === true;
+    if (resetView && collection?.views) ui.view.value = collection.defaultView;
+    remember(Boolean(facetControls.size || resetView), resetView, true);
+    if (resetView && collection?.views) showView(collection.defaultView);
+    else filter();
+    (ui.query.disabled ? ui.reset : ui.query).focus();
   });
   host.addEventListener('claw-map-query', event => {
     if (typeof event.detail?.query !== 'string') return;
