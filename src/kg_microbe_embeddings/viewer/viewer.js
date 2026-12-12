@@ -545,6 +545,7 @@ export function mountViewer(host) {
       for (const spec of set.filters || []) url.searchParams.delete(spec.key);
       for (const profile of Object.values(set.view_profiles || {})) {
         for (const spec of profile.filters || []) url.searchParams.delete(spec.key);
+        if (profile.colors !== undefined) url.searchParams.delete('color');
       }
     }
     for (const [key, {control}] of facetControls) {

@@ -209,6 +209,40 @@ function layeredFilterFixture() {
   return {entry, asset};
 }
 
+for (const scenario of ['failed asset', 'colorless view', 'host-owned color']) {
+  test('Reset respects color bookmark ownership in a ' + scenario, async t => {
+    const {entry, asset} = colorFixture();
+    entry.reset_to_default_view = true;
+    delete entry.view_profiles.groups.colors;
+    if (scenario === 'host-owned color') delete entry.view_profiles.observations.colors;
+    const bytes = JSON.stringify(asset);
+    entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+    const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+    const {host, win, locate, status} = mockBrowser(t);
+    let fail = scenario === 'failed asset';
+    t.mock.method(globalThis, 'fetch', async url => {
+      if (url.pathname.endsWith('index.json')) return new Response(JSON.stringify(index));
+      return fail ? new Response('', {status: 503}) : new Response(bytes);
+    });
+    win.location.search = '?mode=groups&color=flag&other=keep';
+    win.location.hash = '#plot';
+    const first = status(detail => fail ? detail.text.includes('503') : detail.count !== null);
+    mountViewer(host);
+    await first;
+    locate(node => /^Reset (map|search)/.test(node.textContent)).dispatchEvent(new Event('click'));
+    assert.equal(win.location.searchParams.get('color'), scenario === 'host-owned color' ? 'flag' : null);
+    assert.equal(win.location.searchParams.get('other'), 'keep');
+    assert.equal(win.location.hash, '#plot');
+    if (fail) {
+      fail = false;
+      const ready = status(detail => detail.count !== null);
+      locate(node => node.textContent === 'Retry').dispatchEvent(new Event('click'));
+      await ready;
+      assert.equal(locate(node => 'data-map-color' in node.attrs).value, 'class');
+    }
+  });
+}
+
 test('each saved view can declare its own exact ordered substring fields and menu', () => {
   const {entry, asset} = layeredFilterFixture();
   const views = readSet(entry, asset, null, root).views;
