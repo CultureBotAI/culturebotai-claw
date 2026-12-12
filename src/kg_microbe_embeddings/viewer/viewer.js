@@ -498,6 +498,124 @@ export function fitMap(bounds, width, height, yDown) {
     top + (yDown ? delta(point.y, ymin) : delta(ymax, point.y)) / longest * scale];
 }
 
+function canvasPosition(canvas, event) {
+  const box = canvas.getBoundingClientRect();
+  return [event.clientX - box.left - canvas.clientLeft, event.clientY - box.top - canvas.clientTop];
+}
+
+// Use CSS pixels for pointer, drawing, and hit testing; keep offsets relative to
+// the viewport so zoom does not jump when a responsive canvas changes size.
+function createViewport(canvas, draw, pointsAt) {
+  const controls = element('div', null, {class: 'claw-map-controls', role: 'group', 'aria-label': 'Map viewport'});
+  const scaleLabel = element('span', null, {'aria-live': 'polite', 'data-map-zoom': ''});
+  const hover = element('p', null, {'data-map-hover': '', 'aria-hidden': 'true'});
+  canvas.before(controls);
+  canvas.after(hover);
+  let enabled = false, zoom = 1, offsetX = 0, offsetY = 0;
+  let drag = null, suppressClick = false;
+
+  function updateScale() {
+    scaleLabel.textContent = 'Zoom ' + Math.round(zoom * 100) + '%';
+  }
+  function reset() {
+    zoom = 1;
+    offsetX = offsetY = 0;
+    hover.textContent = '';
+    updateScale();
+  }
+  function zoomBy(factor, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
+    const next = Math.min(8, Math.max(0.5, zoom * factor));
+    if (next === zoom || !canvas.clientWidth || !canvas.clientHeight) return;
+    const ratio = next / zoom;
+    offsetX = offsetX * ratio + (x / canvas.clientWidth - 0.5) * (1 - ratio);
+    offsetY = offsetY * ratio + (y / canvas.clientHeight - 0.5) * (1 - ratio);
+    zoom = next;
+    hover.textContent = '';
+    updateScale();
+    draw();
+  }
+  function button(label, action) {
+    const node = element('button', label, {type: 'button'});
+    node.addEventListener('click', action);
+    controls.append(node);
+  }
+  button('Zoom in', () => zoomBy(1.5));
+  button('Zoom out', () => zoomBy(1 / 1.5));
+  for (const [label, dx, dy] of [['left', -1, 0], ['right', 1, 0], ['up', 0, -1], ['down', 0, 1]]) {
+    button('Pan ' + label, () => {
+      // Direction names describe movement of the viewport over the map.
+      offsetX -= dx / 5;
+      offsetY -= dy / 5;
+      hover.textContent = '';
+      draw();
+    });
+  }
+  button('Reset viewport', () => { reset(); draw(); });
+  controls.append(scaleLabel);
+  canvas.addEventListener('wheel', event => {
+    if (!enabled || event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY || !event.cancelable) return;
+    event.preventDefault();
+    zoomBy(event.deltaY < 0 ? 1.15 : 1 / 1.15, ...canvasPosition(canvas, event));
+  }, {passive: false});
+  function finishDrag() {
+    const previous = drag;
+    drag = null;
+    if (previous && canvas.hasPointerCapture(previous.id)) canvas.releasePointerCapture(previous.id);
+  }
+  canvas.addEventListener('pointerdown', event => {
+    suppressClick = false;
+    if (!enabled || event.pointerType !== 'mouse' || event.button !== 0 || !event.isPrimary) return;
+    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, offsetX, offsetY};
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (!enabled || event.pointerType !== 'mouse') return;
+    if (drag && drag.id === event.pointerId) {
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      drag.moved = suppressClick = true;
+      offsetX = drag.offsetX + dx / canvas.clientWidth;
+      offsetY = drag.offsetY + dy / canvas.clientHeight;
+      hover.textContent = '';
+      draw();
+    } else {
+      const points = pointsAt(event);
+      const point = points[0];
+      hover.textContent = points.length > 1 ? points.length + ' nearby points. Click to choose.' :
+        point ? (point.label === point.id ? point.id : point.label + ' (' + point.id + ')') : '';
+    }
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    canvas.addEventListener(type, event => { if (drag?.id === event.pointerId) finishDrag(); });
+  }
+  canvas.addEventListener('pointerleave', () => { hover.textContent = ''; });
+  controls.hidden = hover.hidden = true;
+  return {
+    get enabled() { return enabled; },
+    enable(value) {
+      enabled = value;
+      controls.hidden = hover.hidden = !enabled;
+      finishDrag();
+      suppressClick = false;
+      reset();
+    },
+    reset,
+    clearHover() { hover.textContent = ''; },
+    allowClick() { const allow = !suppressClick; suppressClick = false; return allow; },
+    project(x, y, w, h) {
+      return [(x - w / 2) * zoom + (0.5 + offsetX) * w, (y - h / 2) * zoom + (0.5 + offsetY) * h];
+    },
+    snapshot() { return {zoom, offsetX, offsetY}; },
+    restore(state) {
+      if (!state || !Number.isFinite(state.zoom) || state.zoom < 0.5 || state.zoom > 8 ||
+          !Number.isFinite(state.offsetX) || !Number.isFinite(state.offsetY)) return;
+      ({zoom, offsetX, offsetY} = state);
+      updateScale();
+      draw();
+    }
+  };
+}
+
 export function mountViewer(host) {
   const ui = makeUI(host);
   const pageURL = new URL(window.location.href);
@@ -509,6 +627,7 @@ export function mountViewer(host) {
     ? history.state?.clawMapReturn : null;
   const forcedColors = window.matchMedia?.('(forced-colors: active)');
   let matches = [], hits = [], page = 0;
+  const viewport = host.dataset.mapViewport === 'pan-zoom' ? createViewport(ui.canvas, draw, pointsAt) : null;
   ui.query.value = pageURL.searchParams.get('q') || '';
 
   function sendStatus(message, count) {
@@ -575,6 +694,7 @@ export function mountViewer(host) {
   }
 
   function clear() {
+    viewport?.enable(false);
     dataset = null;
     collection = null;
     ui.viewLabel.hidden = true;
@@ -616,7 +736,11 @@ export function mountViewer(host) {
     const active = forcedColors?.matches ? palette.color : palette.getPropertyValue('--claw-map-point').trim() || '#106879';
     const muted = forcedColors?.matches ? palette.borderTopColor : palette.getPropertyValue('--claw-map-muted-point').trim() || '#b7c6cc';
     function dot(point, hit) {
-      const [x, y] = position(point);
+      let [x, y] = position(point);
+      if (viewport?.enabled) {
+        [x, y] = viewport.project(x, y, w, h);
+        if (x < 0 || x > w || y < 0 || y > h) return;
+      }
       ctx.beginPath();
       ctx.arc(x, y, hit ? 3 : 1.5, 0, 2 * Math.PI);
       ctx.fill();
@@ -707,6 +831,7 @@ export function mountViewer(host) {
   }
 
   function filter() {
+    viewport?.clearHover();
     if (!dataset) {
       sendStatus(ui.status.textContent, null);
       return;
@@ -734,6 +859,7 @@ export function mountViewer(host) {
     consumeReturn();
     if (target.pageURL !== window.location.href ||
         (document.activeElement && document.activeElement !== document.body)) return;
+    if (viewport?.enabled) viewport.restore(target.viewport);
     if (target.selected) {
       const point = dataset.points.find(item => item.id === target.point);
       if (point) selectPoint(point);
@@ -817,6 +943,7 @@ export function mountViewer(host) {
       const selected = collection.views.get(ui.view.value);
       dataset = {...collection, ...selected, derived: Boolean(selected.derived)};
     } else dataset = collection;
+    viewport?.enable(set.point_format === 'saved-coordinates-v1');
     prepareFilters(new URL(window.location.href).searchParams);
     prepareColors(new URL(window.location.href).searchParams);
     const {coverage, projection, encoder} = dataset;
@@ -942,18 +1069,29 @@ export function mountViewer(host) {
     loadSet();
   }
 
-  ui.canvas.addEventListener('click', event => {
-    const box = ui.canvas.getBoundingClientRect();
-    const x = event.clientX - box.left - ui.canvas.clientLeft, y = event.clientY - box.top - ui.canvas.clientTop;
+  function pointsAt(event) {
+    const [x, y] = canvasPosition(ui.canvas, event);
     let best = 12 * 12;
     let selected = [];
     for (const hit of hits) {
       const distance = (hit.x - x) ** 2 + (hit.y - y) ** 2;
-      if (distance < best) { best = distance; selected = [hit.point]; }
+      if (viewport?.enabled) {
+        if (distance <= best) selected.push(hit.point);
+      } else if (distance < best) { best = distance; selected = [hit.point]; }
       else if (distance === best) selected.push(hit.point);
     }
+    return selected;
+  }
+  ui.canvas.addEventListener('click', event => {
+    if (viewport?.enabled && !viewport.allowClick()) return;
+    const selected = pointsAt(event);
     ui.selected.replaceChildren();
     for (const point of selected) selectPoint(point);
+    if (viewport?.enabled && selected.length === 1 && !(selected[0].links?.length > 1) &&
+        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !event.defaultPrevented) {
+      const link = ui.selected.querySelector('a');
+      if (link) { link.focus({preventScroll: true}); link.click(); }
+    }
   });
   host.addEventListener('click', event => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -964,6 +1102,7 @@ export function mountViewer(host) {
     if (prior !== null && !plainHistoryState(prior)) return;
     const target = {pageURL: window.location.href, index: indexURL.href, point: row.dataset.mapPoint,
       href: link.href, selected: ui.selected.contains(row)};
+    if (viewport?.enabled) target.viewport = viewport.snapshot();
     try { history.replaceState({...prior, clawMapReturn: target}, '', window.location.href); }
     catch { /* The record link still works when browser history writes are unavailable. */ }
   });
@@ -976,6 +1115,7 @@ export function mountViewer(host) {
     draw();
   });
   ui.reset.addEventListener('click', () => {
+    viewport?.reset();
     ui.query.value = '';
     syncColor(null);
     for (const facet of facetControls.values()) facet.setValue('');

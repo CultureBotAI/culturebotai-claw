@@ -54,6 +54,7 @@
 }
 
 [data-claw-map] [data-map-results] { padding-inline-start: 1.4rem; }
+[data-claw-map] [data-map-hover] { min-height: 1.5em; margin: .35rem 0; }
 [data-claw-map] [data-map-legend] { margin-block: .75rem; }
 [data-claw-map] [data-map-legend] p { margin-block: .25rem; }
 [data-claw-map] [data-map-legend] ul {

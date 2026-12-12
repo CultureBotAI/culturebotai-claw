@@ -1,5 +1,21 @@
 # Shared map viewer
 
+### Viewport navigation
+
+Add `data-map-viewport="pan-zoom"` to a saved-coordinate map host to enable
+viewport controls. Readers can zoom from 50% to 800%, pan in four directions,
+and return to the fitted frame with the keyboard-operable buttons. Dragging a
+mouse pans the plot. An unmodified wheel movement zooms around the pointer.
+The browser handles touch scrolling, pinch gestures, and control-wheel page zoom.
+Viewport actions retain the current URL, filters, record order and colors.
+
+Mouse hover displays the existing record label and ID. A click with one nearby
+point and one destination opens that record. Crowded points and multiple
+destinations show the available choices in source order below the plot. The
+matching-record list provides the same destinations by keyboard. Returning from
+a record restores its link and viewport. Other map hosts retain their existing
+controls.
+
 CLAW owns the viewer. Each Mech owns its points, labels, record routes and the meaning of distance. A viewer-only cutover keeps each source coordinate and its original entity ID. New embeddings or projections require a separate release. [Embedding-set contract](EMBEDDING_SETS.md) · [Fleet rollout](https://github.com/CultureBotAI/culturebotai-claw/issues/426)
 
 ## Release decisions
