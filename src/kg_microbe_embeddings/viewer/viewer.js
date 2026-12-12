@@ -254,9 +254,9 @@ function readColorModes(rows, specs) {
       let group = spec.missing;
       for (const field of spec.fields) {
         const value = metadata && Object.hasOwn(metadata, field) ? metadata[field] : null;
-        if (value == null || value === '') continue;
+        if (value == null || (typeof value === 'string' && value.trim() === '')) continue;
         check(bool ? typeof value === 'boolean' : textValue(value), 'Invalid color field ' + field + '.');
-        group = bool ? bool[String(value)] : value;
+        group = bool ? bool[String(value)] : value.trim();
         break;
       }
       groups.set(row.id, group);
@@ -266,7 +266,8 @@ function readColorModes(rows, specs) {
     const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
     const legend = new Map(ranked.slice(0, categoryPalette.length).map(([group, count], index) =>
       [group, {count, color: categoryPalette[index]}]));
-    modes.set(spec.key, {label: spec.label, groups, legend, overflow: ranked.length > legend.size});
+    const overflowCount = rows.length - [...legend.values()].reduce((sum, entry) => sum + entry.count, 0);
+    modes.set(spec.key, {label: spec.label, groups, legend, overflowCount});
   }
   return modes;
 }
@@ -656,16 +657,22 @@ export function mountViewer(host) {
       ui.color.append(unknownColor);
       ui.legend.append(element('p', 'This color choice is unavailable. Points are shown in one color.'));
     } else {
-      const list = element('ul', null, {'aria-label': activeColor.label + ' across the whole view'});
+      const swatch = color => element('span', null, {class: 'claw-map-swatch', 'aria-hidden': 'true',
+        style: 'background-color:' + color});
+      const list = element('ul', null, {role: 'list', 'aria-label': activeColor.label + ' across the whole view'});
       for (const [group, entry] of activeColor.legend) {
         const item = element('li', null);
-        const swatch = element('span', null, {class: 'claw-map-swatch', 'aria-hidden': 'true',
-          style: 'background-color:' + entry.color});
-        item.append(swatch, document.createTextNode(group + ' (' + entry.count + ')'));
+        item.append(swatch(entry.color), document.createTextNode(group + ' (' + entry.count + ')'));
         list.append(item);
       }
-      ui.legend.append(element('p', 'Colors across all ' + dataset.points.length.toLocaleString() + ' plotted records'), list);
-      if (activeColor.overflow) ui.legend.append(element('p', 'Additional categories appear in the record list.'));
+      ui.legend.append(element('p', 'Categories across all ' + dataset.points.length.toLocaleString() + ' plotted records'), list);
+      if (activeColor.overflowCount) {
+        const overflow = element('p', null, {'data-map-overflow': ''});
+        overflow.append(swatch(overflowColor), document.createTextNode('Remaining categories (' + activeColor.overflowCount + ')'));
+        ui.legend.append(overflow);
+      }
+      ui.legend.append(element('p', 'In high contrast, matching points share one color. Each record lists its category.',
+        {class: 'claw-map-high-contrast-note'}));
     }
     ui.color.value = key;
   }

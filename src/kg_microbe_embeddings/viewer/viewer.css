@@ -56,6 +56,7 @@
 [data-claw-map] [data-map-results] { padding-inline-start: 1.4rem; }
 [data-claw-map] [data-map-legend] { margin-block: .75rem; }
 [data-claw-map] [data-map-legend] p { margin-block: .25rem; }
+[data-claw-map] .claw-map-high-contrast-note { display: none; }
 [data-claw-map] [data-map-legend] ul {
   display: flex;
   flex-wrap: wrap;
@@ -77,6 +78,8 @@
 [data-claw-map] [data-map-provenance] { font-size: .9em; }
 
 @media (forced-colors: active) {
+  [data-claw-map] .claw-map-swatch { display: none; }
+  [data-claw-map] .claw-map-high-contrast-note { display: block; }
   [data-claw-map] [data-map-canvas] {
     forced-color-adjust: none;
     background: Canvas;

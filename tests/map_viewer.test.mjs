@@ -112,8 +112,8 @@ function colorFixture() {
   entry.view_profiles = {
     observations: {colors}, groups: {colors: [colors[0]]},
   };
-  asset.points[0].metadata = {class: 'First', flag: false};
-  asset.points[1].metadata = {alternate: 'Second', flag: true};
+  asset.points[0].metadata = {class: ' First ', flag: false};
+  asset.points[1].metadata = {class: '  ', alternate: ' Second ', flag: true};
   const additional = Array.from({length: 10}, (_, i) => ({
     ...asset.points[0], id: 'extra-' + i, metadata: {class: i === 9 ? 'Second' : 'Other ' + i},
   }));
@@ -130,7 +130,7 @@ test('categorical colors preserve mode-specific populations, source-order ties a
   assert.deepEqual([...categories.legend.keys()], ['Second', 'First', ...Array.from({length: 8}, (_, i) => 'Other ' + i)]);
   assert.deepEqual(categories.legend.get('Second'), {count: 2, color: '#0f766e'});
   assert.equal(categories.groups.get('extra-8'), 'Other 8');
-  assert.equal(categories.overflow, true);
+  assert.equal(categories.overflowCount, 1);
   assert.deepEqual([...colors.get('flag').legend.keys()], ['Unassessed', 'Unflagged', 'Flagged']);
   assert.deepEqual([...collection.views.get('groups').colors.get('class').legend.keys()], ['Unclassified']);
   for (const invalid of [[], [{}], [{...entry.view_profiles.observations.colors[0], fields: 'class'}]]) {
@@ -174,6 +174,11 @@ test('color legends count the entire view and keep the bookmark and text alterna
   assert.equal(win.location.hash, '#plot');
   assert.equal(color.children.some(option => option.value === 'retired'), false);
   assert.equal(legend.querySelectorAll('li').length, 10);
+  assert.equal(legend.querySelectorAll('ul')[0].attrs.role, 'list');
+  const overflow = locate(node => 'data-map-overflow' in node.attrs);
+  assert.equal(overflow.children[0].attrs.style, 'background-color:#64748b');
+  assert.equal(overflow.children[1].textContent, 'Remaining categories (1)');
+  assert.match(locate(node => node.attrs.class === 'claw-map-high-contrast-note').textContent, /share one color/);
 });
 
 function filteredFixture() {
