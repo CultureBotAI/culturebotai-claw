@@ -117,12 +117,14 @@ function savedProfiles(set) {
   const profiles = new Map();
   const legacy = set.filters !== undefined || set.search_order !== undefined;
   if (!legacy && set.view_profiles === undefined && set.reset_to_default_view === undefined &&
-      set.preserve_set_param === undefined && set.history_mode === undefined) return profiles;
+      set.preserve_set_param === undefined && set.preserve_mode_param === undefined &&
+      set.preserve_cold_url === undefined && set.history_mode === undefined) return profiles;
   check(set.status === 'ready' && set.point_format === 'saved-coordinates-v1', 'Map profiles require ready saved coordinates.');
   check(set.reset_to_default_view === undefined || typeof set.reset_to_default_view === 'boolean',
     'Invalid map reset preference.');
-  check(set.preserve_set_param === undefined || typeof set.preserve_set_param === 'boolean',
-    'Invalid map entry URL preference.');
+  for (const key of ['preserve_set_param', 'preserve_mode_param', 'preserve_cold_url']) {
+    check(set[key] === undefined || typeof set[key] === 'boolean', 'Invalid map entry URL preference.');
+  }
   check(set.history_mode === undefined || set.history_mode === 'replace', 'Invalid map history preference.');
   if (legacy) {
     check(set.view_profiles === undefined && Array.isArray(set.filters) && set.filters.length,
@@ -137,6 +139,7 @@ function savedProfiles(set) {
     check(setKey(id) && plainHistoryState(profile), 'Invalid map view profile.');
     const filters = profile.filters === undefined ? [] : profile.filters;
     validateFilters(filters);
+    validateColors(profile.colors);
     for (const filter of filters) known.set(filter.key, filter.label);
     const fields = profile.search_fields;
     check(fields === undefined || (Array.isArray(fields) && new Set(fields).size === fields.length &&
@@ -233,17 +236,30 @@ function agreesWithMemberMean(position, members, decimals) {
   return 2n * difference <= tolerance && -2n * difference <= tolerance;
 }
 
-function readColorModes(rows, specs) {
-  if (specs === undefined) return null;
+function validateColors(specs) {
+  if (specs === undefined) return;
   check(Array.isArray(specs) && specs.length > 0, 'Color modes must be a nonempty list.');
-  const modes = new Map();
+  const keys = new Set();
   for (const spec of specs) {
-    check(setKey(spec?.key) && !modes.has(spec.key) && textValue(spec.label) && textValue(spec.missing) &&
+    check(setKey(spec?.key) && !keys.has(spec.key) && textValue(spec.label) && textValue(spec.missing) &&
       Array.isArray(spec.fields) && spec.fields.length && spec.fields.every(setKey) &&
       new Set(spec.fields).size === spec.fields.length, 'Invalid or repeated color mode.');
     const bool = spec.boolean_labels;
     check(bool === undefined || (bool && typeof bool === 'object' && !Array.isArray(bool) &&
       textValue(bool.true) && textValue(bool.false) && bool.true !== bool.false), 'Invalid boolean color labels.');
+    keys.add(spec.key);
+  }
+}
+
+function setUsesColor(set) {
+  return Object.values(set?.view_profiles || {}).some(profile => profile.colors !== undefined);
+}
+
+function readColorModes(rows, specs) {
+  if (specs === undefined) return null;
+  const modes = new Map();
+  for (const spec of specs) {
+    const bool = spec.boolean_labels;
     const groups = new Map(), counts = new Map();
     for (const row of rows) {
       const metadata = row.metadata;
@@ -252,9 +268,9 @@ function readColorModes(rows, specs) {
       let group = spec.missing;
       for (const field of spec.fields) {
         const value = metadata && Object.hasOwn(metadata, field) ? metadata[field] : null;
-        if (value == null || value === '') continue;
+        if (value == null || (typeof value === 'string' && value.trim() === '')) continue;
         check(bool ? typeof value === 'boolean' : textValue(value), 'Invalid color field ' + field + '.');
-        group = bool ? bool[String(value)] : value;
+        group = bool ? bool[String(value)] : value.trim();
         break;
       }
       groups.set(row.id, group);
@@ -264,7 +280,8 @@ function readColorModes(rows, specs) {
     const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
     const legend = new Map(ranked.slice(0, categoryPalette.length).map(([group, count], index) =>
       [group, {count, color: categoryPalette[index]}]));
-    modes.set(spec.key, {label: spec.label, groups, legend, overflow: ranked.length > legend.size});
+    const overflowCount = rows.length - [...legend.values()].reduce((sum, entry) => sum + entry.count, 0);
+    modes.set(spec.key, {label: spec.label, groups, legend, overflowCount});
   }
   return modes;
 }
@@ -339,6 +356,7 @@ function readSavedCoordinates(set, asset, records, root) {
     views.get(id).colors = readColorModes(rows, set.view_profiles?.[id]?.colors);
   }
   check(views.has(defaultView), 'The default coordinate view is missing.');
+  check(!set.preserve_mode_param || views.size === 1, 'Only a single-view map can preserve the host mode parameter.');
   return {...views.get(defaultView), views, defaultView, bounds: frame, yDown: frame.y_direction === 'down',
     encoder: asset.encoder, projection: asset.projection, source: asset.source};
 }
@@ -447,6 +465,8 @@ function makeUI(host) {
   const queryLabel = element('label', 'Search map records');
   const query = element('input', null, {type: 'search', autocomplete: 'off'});
   queryLabel.append(query);
+  const clearSearch = element('button', 'Clear unavailable search', {type: 'button'});
+  clearSearch.hidden = true;
   const reset = element('button', 'Reset search', {type: 'button'});
   const facets = element('div', null, {class: 'claw-map-controls', role: 'group', 'aria-label': 'Map filters'});
   facets.hidden = true;
@@ -454,7 +474,7 @@ function makeUI(host) {
   const color = element('select', null, {'data-map-color': ''});
   colorLabel.append(color);
   colorLabel.hidden = true;
-  controls.append(selectLabel, viewLabel, queryLabel, facets, colorLabel, reset);
+  controls.append(selectLabel, viewLabel, queryLabel, clearSearch, facets, colorLabel, reset);
   const legend = element('div', null, {'data-map-legend': ''});
   legend.hidden = true;
   const coverage = element('p', null, {'data-map-coverage': ''});
@@ -471,7 +491,7 @@ function makeUI(host) {
   nav.append(previous, next);
   const provenance = element('p', null, {'data-map-provenance': ''});
   host.replaceChildren(controls, coverage, status, legend, retry, canvas, selected, list, nav, provenance);
-  return {selectLabel, select, viewLabel, view, query, facets, colorLabel, color, legend, reset, coverage, status, retry, canvas, selected, list, nav,
+  return {selectLabel, select, viewLabel, view, query, clearSearch, facets, colorLabel, color, legend, reset, coverage, status, retry, canvas, selected, list, nav,
     previous, next, provenance};
 }
 
@@ -660,6 +680,10 @@ export function mountViewer(host) {
   function remember(push = false, clearMode = false, resetFilters = false) {
     const url = new URL(window.location.href);
     const selectedSet = index?.sets.find(item => item.id === ui.select.value);
+    const switchingSet = activeSet && activeSet !== ui.select.value;
+    if (switchingSet && setUsesColor(selectedSet)) {
+      url.searchParams.delete('color');
+    }
     if (index && activeSet && (resetFilters || activeSet !== ui.select.value)) {
       const set = index.sets.find(item => item.id === activeSet);
       for (const spec of set.filters || []) url.searchParams.delete(spec.key);
@@ -684,11 +708,12 @@ export function mountViewer(host) {
       if (ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
       else url.searchParams.delete('set');
     }
-    if (clearMode || (activeSet && activeSet !== ui.select.value)) url.searchParams.delete('mode');
-    else if (collection?.views?.size > 1) {
-      if (ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
-      else url.searchParams.delete('mode');
-    } else if (collection) url.searchParams.delete('mode');
+    if (!selectedSet?.preserve_mode_param) {
+      if (clearMode || switchingSet) url.searchParams.delete('mode');
+      else if (collection?.views?.size > 1 && ui.view.value !== collection.defaultView) {
+        url.searchParams.set('mode', ui.view.value);
+      } else if (collection) url.searchParams.delete('mode');
+    }
     if (url.href === window.location.href) return;
     if (push && selectedSet?.history_mode !== 'replace') history.pushState(withoutReturn(history.state), '', url);
     else history.replaceState(withoutReturn(history.state), '', url);
@@ -704,6 +729,8 @@ export function mountViewer(host) {
     ui.facets.replaceChildren();
     ui.facets.hidden = true;
     ui.query.disabled = false;
+    ui.query.setAttribute('aria-label', 'Search map records');
+    ui.clearSearch.hidden = true;
     activeColor = unknownColor = null;
     ui.colorLabel.hidden = ui.legend.hidden = true;
     ui.color.replaceChildren();
@@ -761,7 +788,16 @@ export function mountViewer(host) {
   }
 
   function syncColor(requested) {
-    if (!dataset?.colors) return;
+    if (!dataset) return;
+    if (!dataset.colors) {
+      const ownsColor = setUsesColor(index.sets.find(item => item.id === activeSet));
+      ui.legend.replaceChildren();
+      ui.legend.hidden = !(ownsColor && requested);
+      if (!ui.legend.hidden) {
+        ui.legend.append(element('p', 'Color choice “' + requested + '” is unavailable in this view. Points share one color.'));
+      }
+      return;
+    }
     const colors = dataset.colors;
     const key = requested || colors.keys().next().value;
     activeColor = colors.get(key) || null;
@@ -773,16 +809,22 @@ export function mountViewer(host) {
       ui.color.append(unknownColor);
       ui.legend.append(element('p', 'This color choice is unavailable. Points are shown in one color.'));
     } else {
-      const list = element('ul', null, {'aria-label': activeColor.label + ' across the whole view'});
+      const swatch = color => element('span', null, {class: 'claw-map-swatch', 'aria-hidden': 'true',
+        style: 'background-color:' + color});
+      const list = element('ul', null, {role: 'list', 'aria-label': activeColor.label + ' across the whole view'});
       for (const [group, entry] of activeColor.legend) {
         const item = element('li', null);
-        const swatch = element('span', null, {class: 'claw-map-swatch', 'aria-hidden': 'true',
-          style: 'background-color:' + entry.color});
-        item.append(swatch, document.createTextNode(group + ' (' + entry.count + ')'));
+        item.append(swatch(entry.color), document.createTextNode(group + ' (' + entry.count.toLocaleString() + ')'));
         list.append(item);
       }
-      ui.legend.append(element('p', 'Colors across all ' + dataset.points.length.toLocaleString() + ' plotted records'), list);
-      if (activeColor.overflow) ui.legend.append(element('p', 'Additional categories appear in the record list.'));
+      ui.legend.append(element('p', 'Categories across all ' + dataset.points.length.toLocaleString() + ' plotted records'), list);
+      if (activeColor.overflowCount) {
+        const overflow = element('p', null, {'data-map-overflow': ''});
+        overflow.append(swatch(overflowColor), document.createTextNode('Remaining categories (' + activeColor.overflowCount.toLocaleString() + ')'));
+        ui.legend.append(overflow);
+      }
+      ui.legend.append(element('p', 'In high contrast, matching points share one color. Each record lists its category.',
+        {class: 'claw-map-high-contrast-note'}));
     }
     ui.color.value = key;
   }
@@ -792,9 +834,9 @@ export function mountViewer(host) {
     ui.legend.replaceChildren();
     unknownColor = activeColor = null;
     ui.colorLabel.hidden = ui.legend.hidden = !dataset.colors;
-    if (!dataset.colors) return;
-    ui.reset.textContent = 'Reset map';
-    for (const [key, choice] of dataset.colors) ui.color.append(element('option', choice.label, {value: key}));
+    if (dataset.colors) {
+      for (const [key, choice] of dataset.colors) ui.color.append(element('option', choice.label, {value: key}));
+    }
     syncColor(params.get('color'));
   }
 
@@ -823,7 +865,7 @@ export function mountViewer(host) {
       ? ' Showing ' + (start + 1).toLocaleString() + '–' + Math.min(start + pageSize, matches.length).toLocaleString() + '.'
       : '';
     const unavailable = [];
-    if (ui.query.value && dataset.queryAvailable === false) unavailable.push('Search');
+    if (ui.query.value.trim() && dataset.queryAvailable === false) unavailable.push('Search');
     for (const {control, spec} of facetControls.values()) {
       if (control.value && spec.kind === 'unavailable') unavailable.push(spec.label);
     }
@@ -839,7 +881,14 @@ export function mountViewer(host) {
     }
     const query = ui.query.value.toLowerCase().trim();
     const constraints = [...facetControls].filter(([, {control}]) => control.value);
-    matches = dataset.queryAvailable === false && ui.query.value ? [] : dataset.points.filter(point => point.search.includes(query) &&
+    const unavailableQuery = dataset.queryAvailable === false && Boolean(query);
+    if (!unavailableQuery && document.activeElement === ui.clearSearch) (ui.viewLabel.hidden ? ui.reset : ui.view).focus();
+    ui.clearSearch.hidden = !unavailableQuery;
+    ui.facets.hidden = ![...facetControls.values()].some(({spec, control}) => spec.kind !== 'unavailable' || control.value);
+    const active = index.sets.find(item => item.id === activeSet);
+    ui.reset.textContent = active.reset_to_default_view || dataset.colors ? 'Reset map' :
+      ui.facets.hidden ? 'Reset search' : 'Reset search and filters';
+    matches = unavailableQuery ? [] : dataset.points.filter(point => point.search.includes(query) &&
       constraints.every(([key, {control}]) => point.fields.get(key).includes(control.value)));
     page = 0;
     ui.selected.replaceChildren();
@@ -929,11 +978,8 @@ export function mountViewer(host) {
       ui.facets.append(label);
       facetControls.set(spec.key, {control, spec, setValue});
     }
-    ui.facets.hidden = !facetControls.size;
     ui.query.disabled = dataset.queryAvailable === false;
-    const set = index.sets.find(item => item.id === activeSet);
-    ui.reset.textContent = set.reset_to_default_view ? 'Reset map' :
-      facetControls.size ? 'Reset search and filters' : 'Reset search';
+    ui.query.setAttribute('aria-label', ui.query.disabled ? 'Search map records (unavailable in this view)' : 'Search map records');
   }
 
   function showView(id) {
@@ -1002,8 +1048,8 @@ export function mountViewer(host) {
         for (const [id, view] of collection.views) ui.view.append(element('option', view.label, {value: id}));
         ui.viewLabel.hidden = collection.views.size < 2;
       }
-      showView(new URL(window.location.href).searchParams.get('mode'));
-      remember();
+      showView(set.preserve_mode_param ? null : new URL(window.location.href).searchParams.get('mode'));
+      if (!set.preserve_cold_url) remember();
       restoreLink();
     } catch (error) {
       if (request === controller) {
@@ -1035,15 +1081,16 @@ export function mountViewer(host) {
     if (!index) return;
     const params = new URL(window.location.href).searchParams;
     const id = params.get('set');
-    const nextSet = index.sets.some(item => item.id === id) ? id : index.default_set;
+    const set = index.sets.find(item => item.id === id) || index.sets.find(item => item.id === index.default_set);
+    const nextSet = set.id;
     const query = params.get('q') || '';
     if (nextSet === activeSet) {
       if (collection?.views) {
-        const mode = collection.views.has(params.get('mode')) ? params.get('mode') : collection.defaultView;
+        const mode = !set.preserve_mode_param && collection.views.has(params.get('mode')) ? params.get('mode') : collection.defaultView;
         if (ui.view.value !== mode) {
           ui.query.value = query;
           showView(mode);
-          remember();
+          if (!set.preserve_cold_url) remember();
           return;
         }
       }
@@ -1058,11 +1105,12 @@ export function mountViewer(host) {
       const newColor = dataset?.colors && (params.get('color') || dataset.colors.keys().next().value);
       const colorChanged = newColor && newColor !== ui.color.value;
       if (colorChanged) syncColor(newColor);
+      else if (dataset && !dataset.colors) syncColor(params.get('color'));
       if (ui.query.value !== query || filtersChanged || colorChanged) {
         ui.query.value = query;
         filter();
       }
-      if (collection) remember();
+      if (collection && !set.preserve_cold_url) remember();
       return;
     }
     ui.select.value = nextSet;
@@ -1108,6 +1156,12 @@ export function mountViewer(host) {
     catch { /* The record link still works when browser history writes are unavailable. */ }
   });
   ui.query.addEventListener('input', () => { remember(); filter(); });
+  ui.clearSearch.addEventListener('click', () => {
+    ui.query.value = '';
+    remember();
+    filter();
+    (ui.viewLabel.hidden ? ui.reset : ui.view).focus();
+  });
   ui.color.addEventListener('change', () => {
     syncColor(ui.color.value);
     remember();
@@ -1119,12 +1173,14 @@ export function mountViewer(host) {
     viewport?.reset();
     ui.query.value = '';
     syncColor(null);
+    const hadFilter = [...facetControls.values()].some(({control}) => control.value);
     for (const facet of facetControls.values()) facet.setValue('');
     const set = index?.sets.find(item => item.id === activeSet);
     const resetView = set?.reset_to_default_view === true;
-    if (resetView && collection?.views) ui.view.value = collection.defaultView;
-    remember(Boolean(facetControls.size || resetView), resetView, true);
-    if (resetView && collection?.views) showView(collection.defaultView);
+    const changeView = resetView && collection?.views && ui.view.value !== collection.defaultView;
+    if (changeView) ui.view.value = collection.defaultView;
+    remember(Boolean(hadFilter || changeView), resetView, true);
+    if (changeView) showView(collection.defaultView);
     else filter();
     (ui.query.disabled ? ui.reset : ui.query).focus();
   });

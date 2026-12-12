@@ -151,8 +151,24 @@ def check_documents(browser, origin, width):
         )
         expect(result).to_have_count(0)
         expect(page.get_by_role("searchbox")).to_be_disabled()
-        expect(page.locator("[data-map-filter=tag]")).to_have_value("red")
+        tag = page.locator("[data-map-filter=tag]")
+        expect(tag).to_have_value("red")
+        expect(page.locator("[data-map-legend]")).to_contain_text("color choice is unavailable")
+        clear = page.get_by_role("button", name="Clear unavailable search")
+        clear.press("Enter")
+        expect(view).to_be_focused()
+        expect(status).to_have_text(
+            "0 matching records. Unavailable in this view: Tag. Clear the selection to see records."
+        )
+        assert "q" not in parse_qs(urlsplit(page.url).query)
+        expect(tag).to_have_value("red")
         reset = page.get_by_role("button", name="Reset map")
+        tag.focus()
+        tag.press("c")
+        expect(tag).to_be_hidden()
+        expect(page.locator('[aria-label="Map filters"]')).to_be_hidden()
+        expect(reset).to_be_focused()
+        expect(result).to_have_attribute("data-map-point", "g")
         reset.press("Enter")
         expect(status).to_have_text("1 matching records.")
         expect(result).to_have_attribute("data-map-point", "g")
@@ -166,6 +182,9 @@ def check_documents(browser, origin, width):
         assert page.evaluate(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         )
+        page.goto(f"{origin}/documents/?q=%20")
+        expect(status).to_have_text("1 matching records.")
+        expect(clear).to_be_hidden()
         return {
             "width": width,
             "filtered_id": "a",

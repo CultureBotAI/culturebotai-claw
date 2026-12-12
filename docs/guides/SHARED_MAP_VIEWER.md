@@ -233,8 +233,10 @@ A profile with `search_fields: []` disables text search for that view.
 A filter that belongs to another view in the same set is automatically
 unavailable. To recognize an inapplicable key from a separate route, add
 `{"key":"format","label":"Format","kind":"unavailable"}`. Opening a
-bookmark with an unavailable filter or search displays its saved constraint,
-reports zero matches and explains how to clear it.
+bookmark with an unavailable filter or nonempty search displays its saved
+constraint and reports zero matches. Choose Clear unavailable search or
+the filter's clear option to remove just that constraint and keep the
+current view. A whitespace-only search has the same effect as an empty one.
 
 A native route can use `preserve_set_param: true` on a one-set index to
 leave a host-owned `set` parameter intact. `history_mode: "replace"`
@@ -242,6 +244,12 @@ applies native-style history replacement to control edits. The normal
 reader adds history for set, view and filter changes. For a route with
 `reset_to_default_view: true`, Reset map clears the selection and query
 and restores the set's default view in a single history edit.
+
+On a single-view route, `preserve_mode_param: true` leaves `mode` under
+host control throughout load, edits and reset. A native route may also
+use `preserve_cold_url: true` to retain an explicitly written default
+when loading a bookmark or restoring history. The next control edit
+serializes map-owned state using the usual default omissions.
 
 ### Categorical colors and legends
 
@@ -254,9 +262,12 @@ choice is the default. A different choice can be bookmarked with `color`.
 
 The legend ranks categories across the entire active projection view. It
 shows up to ten, using the original row order to break frequency ties.
-Additional categories share a neutral marker color. Each result also names
-its category in text. Searching and filtering leave the legend counts
-unchanged. An unavailable bookmarked color has a visible explanation.
+Additional categories share a neutral marker color, with their combined
+record count shown below the ranked list. Each result also names its
+category in text. In forced-colors mode the matching markers share a color
+and the legend explains how to read the text labels. Searching and
+filtering leave the legend counts unchanged. If the set owns color and a
+saved choice is unavailable in the current view, the legend explains it.
 
 ### Shared viewer controls
 
