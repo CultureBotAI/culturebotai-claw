@@ -105,9 +105,11 @@ async function run() {
       const css = getComputedStyle(el);
       const ctx = document.createElement("canvas").getContext("2d");
       function normalized(color) {ctx.fillStyle = color; return ctx.fillStyle;}
-      return {active: normalized(css.color), muted: normalized(css.borderTopColor), drawn: [...window.mapFillColors]};
+      return {active: normalized(css.color), muted: normalized(css.borderTopColor), shadow: css.boxShadow,
+        drawn: [...window.mapFillColors]};
     });
     assert.notEqual(colors.active, colors.muted);
+    assert.equal(colors.shadow, "none");
     assert.deepEqual(new Set(colors.drawn), new Set([colors.active, colors.muted]));
     console.log(JSON.stringify({device, browser: browser.version(), points: 3220, pointHash, assets, pointRequests,
       pointDigestCalls: await digests(), hashNavigationRetained: "21–38 of 38", scale, ...colors}));

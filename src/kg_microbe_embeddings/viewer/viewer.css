@@ -58,5 +58,6 @@
     background: Canvas;
     color: CanvasText;
     border: 1px solid GrayText;
+    box-shadow: none;
   }
 }
