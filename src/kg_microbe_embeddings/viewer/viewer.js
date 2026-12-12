@@ -139,6 +139,7 @@ function savedProfiles(set) {
     check(setKey(id) && plainHistoryState(profile), 'Invalid map view profile.');
     const filters = profile.filters === undefined ? [] : profile.filters;
     validateFilters(filters);
+    validateColors(profile.colors);
     for (const filter of filters) known.set(filter.key, filter.label);
     const fields = profile.search_fields;
     check(fields === undefined || (Array.isArray(fields) && new Set(fields).size === fields.length &&
@@ -235,17 +236,30 @@ function agreesWithMemberMean(position, members, decimals) {
   return 2n * difference <= tolerance && -2n * difference <= tolerance;
 }
 
-function readColorModes(rows, specs) {
-  if (specs === undefined) return null;
+function validateColors(specs) {
+  if (specs === undefined) return;
   check(Array.isArray(specs) && specs.length > 0, 'Color modes must be a nonempty list.');
-  const modes = new Map();
+  const keys = new Set();
   for (const spec of specs) {
-    check(setKey(spec?.key) && !modes.has(spec.key) && textValue(spec.label) && textValue(spec.missing) &&
+    check(setKey(spec?.key) && !keys.has(spec.key) && textValue(spec.label) && textValue(spec.missing) &&
       Array.isArray(spec.fields) && spec.fields.length && spec.fields.every(setKey) &&
       new Set(spec.fields).size === spec.fields.length, 'Invalid or repeated color mode.');
     const bool = spec.boolean_labels;
     check(bool === undefined || (bool && typeof bool === 'object' && !Array.isArray(bool) &&
       textValue(bool.true) && textValue(bool.false) && bool.true !== bool.false), 'Invalid boolean color labels.');
+    keys.add(spec.key);
+  }
+}
+
+function setUsesColor(set) {
+  return Object.values(set?.view_profiles || {}).some(profile => profile.colors !== undefined);
+}
+
+function readColorModes(rows, specs) {
+  if (specs === undefined) return null;
+  const modes = new Map();
+  for (const spec of specs) {
+    const bool = spec.boolean_labels;
     const groups = new Map(), counts = new Map();
     for (const row of rows) {
       const metadata = row.metadata;
@@ -547,7 +561,7 @@ export function mountViewer(host) {
     const url = new URL(window.location.href);
     const selectedSet = index?.sets.find(item => item.id === ui.select.value);
     const switchingSet = activeSet && activeSet !== ui.select.value;
-    if (switchingSet && Object.values(selectedSet?.view_profiles || {}).some(profile => profile.colors !== undefined)) {
+    if (switchingSet && setUsesColor(selectedSet)) {
       url.searchParams.delete('color');
     }
     if (index && activeSet && (resetFilters || activeSet !== ui.select.value)) {
@@ -649,7 +663,16 @@ export function mountViewer(host) {
   }
 
   function syncColor(requested) {
-    if (!dataset?.colors) return;
+    if (!dataset) return;
+    if (!dataset.colors) {
+      const ownsColor = setUsesColor(index.sets.find(item => item.id === activeSet));
+      ui.legend.replaceChildren();
+      ui.legend.hidden = !(ownsColor && requested);
+      if (!ui.legend.hidden) {
+        ui.legend.append(element('p', 'Color choice “' + requested + '” is unavailable in this view. Points share one color.'));
+      }
+      return;
+    }
     const colors = dataset.colors;
     const key = requested || colors.keys().next().value;
     activeColor = colors.get(key) || null;
@@ -666,13 +689,13 @@ export function mountViewer(host) {
       const list = element('ul', null, {role: 'list', 'aria-label': activeColor.label + ' across the whole view'});
       for (const [group, entry] of activeColor.legend) {
         const item = element('li', null);
-        item.append(swatch(entry.color), document.createTextNode(group + ' (' + entry.count + ')'));
+        item.append(swatch(entry.color), document.createTextNode(group + ' (' + entry.count.toLocaleString() + ')'));
         list.append(item);
       }
       ui.legend.append(element('p', 'Categories across all ' + dataset.points.length.toLocaleString() + ' plotted records'), list);
       if (activeColor.overflowCount) {
         const overflow = element('p', null, {'data-map-overflow': ''});
-        overflow.append(swatch(overflowColor), document.createTextNode('Remaining categories (' + activeColor.overflowCount + ')'));
+        overflow.append(swatch(overflowColor), document.createTextNode('Remaining categories (' + activeColor.overflowCount.toLocaleString() + ')'));
         ui.legend.append(overflow);
       }
       ui.legend.append(element('p', 'In high contrast, matching points share one color. Each record lists its category.',
@@ -686,9 +709,9 @@ export function mountViewer(host) {
     ui.legend.replaceChildren();
     unknownColor = activeColor = null;
     ui.colorLabel.hidden = ui.legend.hidden = !dataset.colors;
-    if (!dataset.colors) return;
-    ui.reset.textContent = 'Reset map';
-    for (const [key, choice] of dataset.colors) ui.color.append(element('option', choice.label, {value: key}));
+    if (dataset.colors) {
+      for (const [key, choice] of dataset.colors) ui.color.append(element('option', choice.label, {value: key}));
+    }
     syncColor(params.get('color'));
   }
 
@@ -954,6 +977,7 @@ export function mountViewer(host) {
       const newColor = dataset?.colors && (params.get('color') || dataset.colors.keys().next().value);
       const colorChanged = newColor && newColor !== ui.color.value;
       if (colorChanged) syncColor(newColor);
+      else if (dataset && !dataset.colors) syncColor(params.get('color'));
       if (ui.query.value !== query || filtersChanged || colorChanged) {
         ui.query.value = query;
         filter();

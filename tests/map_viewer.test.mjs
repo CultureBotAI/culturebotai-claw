@@ -137,6 +137,8 @@ test('categorical colors preserve mode-specific populations, source-order ties a
     const copy = structuredClone(entry);
     copy.view_profiles.observations.colors = invalid;
     assert.throws(() => readSet(copy, asset, null, root), /color/i);
+    copy.sha256 = 'a'.repeat(64);
+    assert.throws(() => readIndex({format_version: 1, default_set: copy.id, sets: [copy]}), /color/i);
   }
   asset.points[0].metadata.flag = 'false';
   assert.throws(() => readSet(entry, asset, null, root), /color field/i);
@@ -245,6 +247,19 @@ for (const scenario of ['failed asset', 'colorless view', 'host-owned color']) {
     const first = status(detail => fail ? detail.text.includes('503') : detail.count !== null);
     mountViewer(host);
     await first;
+    const legend = locate(node => 'data-map-legend' in node.attrs);
+    if (scenario === 'colorless view') {
+      assert.equal(legend.hidden, false);
+      assert.match(legend.children[0].textContent, /“flag” is unavailable/);
+      win.location.searchParams.delete('color');
+      win.dispatchEvent(new Event('popstate'));
+      assert.equal(legend.hidden, true);
+      win.location.searchParams.set('color', 'new');
+      win.dispatchEvent(new Event('popstate'));
+      assert.match(legend.children[0].textContent, /“new” is unavailable/);
+    } else {
+      assert.equal(legend.hidden, true);
+    }
     locate(node => /^Reset (map|search)/.test(node.textContent)).dispatchEvent(new Event('click'));
     assert.equal(win.location.searchParams.get('color'), scenario === 'host-owned color' ? 'flag' : null);
     assert.equal(win.location.searchParams.get('other'), 'keep');
@@ -258,6 +273,25 @@ for (const scenario of ['failed asset', 'colorless view', 'host-owned color']) {
     }
   });
 }
+
+test('large category counts use the same locale formatting as map coverage', async t => {
+  const {entry, asset} = colorFixture();
+  const count = 1005;
+  asset.points = Array.from({length: count}, (_, i) => ({...asset.points[0], id: 'item-' + i}));
+  asset.coverage.shown = count;
+  delete asset.layers;
+  delete entry.view_profiles.groups;
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const {host, locate, status} = mockBrowser(t);
+  t.mock.method(globalThis, 'fetch', async url => new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  const ready = status(detail => detail.count === count);
+  mountViewer(host);
+  await ready;
+  const legend = locate(node => 'data-map-legend' in node.attrs);
+  assert.equal(legend.querySelectorAll('li')[0].children[1].textContent, 'First (' + count.toLocaleString() + ')');
+});
 
 for (const destinationOwnsColor of [true, false]) {
   test('switching sets checks the destination color ownership: ' + destinationOwnsColor, async t => {
