@@ -101,6 +101,412 @@ test('member means respect decimal precision across finite frames', () => {
   assert.throws(() => readSet(entry, asset, null, root), /differs from its members/);
 });
 
+function colorFixture() {
+  const {entry, asset} = savedFixture();
+  entry.default_view = asset.view_id;
+  const colors = [
+    {key: 'class', label: 'Class', fields: ['class', 'alternate'], missing: 'Unclassified'},
+    {key: 'flag', label: 'Flag', fields: ['flag'], missing: 'Unassessed',
+      boolean_labels: {true: 'Flagged', false: 'Unflagged'}},
+  ];
+  entry.view_profiles = {
+    observations: {colors}, groups: {colors: [colors[0]]},
+  };
+  asset.points[0].metadata = {class: ' First ', flag: false};
+  asset.points[1].metadata = {class: '  ', alternate: ' Second ', flag: true};
+  const additional = Array.from({length: 10}, (_, i) => ({
+    ...asset.points[0], id: 'extra-' + i, metadata: {class: i === 9 ? 'Second' : 'Other ' + i},
+  }));
+  asset.points.push(...additional);
+  asset.coverage.shown = asset.points.length;
+  return {entry, asset};
+}
+
+test('categorical colors preserve mode-specific populations, source-order ties and the top-ten cutoff', () => {
+  const {entry, asset} = colorFixture();
+  const collection = readSet(entry, asset, null, root);
+  const colors = collection.views.get('observations').colors;
+  const categories = colors.get('class');
+  assert.deepEqual([...categories.legend.keys()], ['Second', 'First', ...Array.from({length: 8}, (_, i) => 'Other ' + i)]);
+  assert.deepEqual(categories.legend.get('Second'), {count: 2, color: '#0f766e'});
+  assert.equal(categories.groups.get('extra-8'), 'Other 8');
+  assert.equal(categories.overflowCount, 1);
+  assert.deepEqual([...colors.get('flag').legend.keys()], ['Unassessed', 'Unflagged', 'Flagged']);
+  assert.deepEqual([...collection.views.get('groups').colors.get('class').legend.keys()], ['Unclassified']);
+  for (const invalid of [[], [{}], [{...entry.view_profiles.observations.colors[0], fields: 'class'}]]) {
+    const copy = structuredClone(entry);
+    copy.view_profiles.observations.colors = invalid;
+    assert.throws(() => readSet(copy, asset, null, root), /color/i);
+    copy.sha256 = 'a'.repeat(64);
+    assert.throws(() => readIndex({format_version: 1, default_set: copy.id, sets: [copy]}), /color/i);
+  }
+  asset.points[0].metadata.flag = 'false';
+  assert.throws(() => readSet(entry, asset, null, root), /color field/i);
+});
+
+test('color legends count the entire view and keep the bookmark and text alternative in sync', async t => {
+  const {entry, asset} = colorFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?q=second&color=flag&other=keep';
+  win.location.hash = '#plot';
+  const ready = status(detail => detail.count !== null);
+  mountViewer(host);
+  await ready;
+  const color = locate(node => 'data-map-color' in node.attrs);
+  const legend = locate(node => 'data-map-legend' in node.attrs);
+  const results = locate(node => 'data-map-results' in node.attrs);
+  assert.equal(color.value, 'flag');
+  assert.deepEqual(legend.querySelectorAll('li').map(item => item.children[1].textContent),
+    ['Unassessed (10)', 'Unflagged (1)', 'Flagged (1)']);
+  assert.equal(results.children.length, 1);
+  assert.equal(results.children[0].children.at(-1).textContent, ' · Flag: Flagged');
+  const canvas = locate(node => 'data-map-canvas' in node.attrs);
+  canvas.clientWidth = canvas.clientHeight = 240;
+  canvas.getBoundingClientRect = () => ({left: 0, top: 0});
+  const drawn = [];
+  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
+  win.dispatchEvent(new Event('resize'));
+  const click = new Event('click');
+  Object.assign(click, {clientX: drawn.at(-1)[0] + canvas.clientLeft, clientY: drawn.at(-1)[1] + canvas.clientTop});
+  canvas.dispatchEvent(click);
+  const selected = locate(node => 'data-map-selected' in node.attrs);
+  assert.equal(selected.children[0].children.at(-1).textContent, ' · Flag: Flagged');
+  win.location.searchParams.set('color', 'retired');
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(color.value, 'retired');
+  assert.match(legend.children[0].textContent, /unavailable/);
+  color.value = 'class';
+  color.dispatchEvent(new Event('change'));
+  assert.equal(win.location.searchParams.has('color'), false);
+  assert.equal(win.location.searchParams.get('other'), 'keep');
+  assert.equal(win.location.hash, '#plot');
+  assert.equal(color.children.some(option => option.value === 'retired'), false);
+  assert.equal(legend.querySelectorAll('li').length, 10);
+  assert.equal(legend.querySelectorAll('ul')[0].attrs.role, 'list');
+  const overflow = locate(node => 'data-map-overflow' in node.attrs);
+  assert.equal(overflow.children[0].attrs.style, 'background-color:#64748b');
+  assert.equal(overflow.children[1].textContent, 'Remaining categories (1)');
+  assert.match(locate(node => node.attrs.class === 'claw-map-high-contrast-note').textContent, /share one color/);
+});
+
+function filteredFixture() {
+  const {entry, asset} = savedFixture();
+  delete entry.default_view;
+  delete asset.layers;
+  entry.filters = [
+    {key: 'format', label: 'Format', field: 'format', kind: 'text', values: ['letter', 'report']},
+    {key: 'tag', label: 'Tag', field: 'tags', kind: 'terms'},
+    {key: 'cited', label: 'Has citations', field: 'cited', kind: 'boolean'},
+  ];
+  entry.search_order = 'label-id-terms';
+  asset.points[0].metadata = {format: 'letter', tags: ['blue', 'blue', 'red'], cited: false};
+  asset.points[1].metadata = {format: 'other', tags: ['blue'], cited: null};
+  return {entry, asset};
+}
+
+function layeredFilterFixture() {
+  const {entry, asset} = savedFixture();
+  const tags = {key: 'tag', field: 'tags', label: 'Tag', kind: 'terms', values: ['red', 'blue', 'new'],
+    all_label: 'All tags', value_labels: {blue: 'Blue label'}};
+  entry.view_profiles = {
+    observations: {filters: [tags, {key: 'cited', field: 'cited', label: 'Has citations', kind: 'boolean'}],
+      search_fields: ['label', 'id', 'metadata.optional', 'link_labels']},
+    groups: {filters: [tags], search_fields: ['label', 'id', 'members']},
+  };
+  entry.reset_to_default_view = true;
+  entry.preserve_set_param = true;
+  entry.history_mode = 'replace';
+  asset.points[0].metadata = {tags: ['red', 'blue', 'blue'], cited: true};
+  asset.points[1].metadata = {tags: ['blue'], cited: false};
+  asset.layers[0].points[0].metadata = {tags: ['red', 'blue'], optional: 'metadata only'};
+  return {entry, asset};
+}
+
+for (const scenario of ['failed asset', 'colorless view', 'colorless view with local reset', 'host-owned color']) {
+  test('Reset respects color bookmark ownership in a ' + scenario, async t => {
+    const {entry, asset} = colorFixture();
+    const localReset = scenario === 'colorless view with local reset';
+    entry.reset_to_default_view = !localReset;
+    delete entry.view_profiles.groups.colors;
+    if (scenario === 'host-owned color') delete entry.view_profiles.observations.colors;
+    const bytes = JSON.stringify(asset);
+    entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+    const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+    const {host, win, locate, status} = mockBrowser(t);
+    let fail = scenario === 'failed asset';
+    t.mock.method(globalThis, 'fetch', async url => {
+      if (url.pathname.endsWith('index.json')) return new Response(JSON.stringify(index));
+      return fail ? new Response('', {status: 503}) : new Response(bytes);
+    });
+    win.location.search = '?mode=groups&color=flag&other=keep';
+    win.location.hash = '#plot';
+    const first = status(detail => fail ? detail.text.includes('503') : detail.count !== null);
+    mountViewer(host);
+    await first;
+    const legend = locate(node => 'data-map-legend' in node.attrs);
+    const reset = locate(node => /^Reset (map|search)/.test(node.textContent));
+    if (scenario.startsWith('colorless view')) {
+      assert.equal(legend.hidden, false);
+      assert.equal(reset.textContent, 'Reset map');
+      assert.match(legend.children[0].textContent, /“flag” is unavailable/);
+      win.location.searchParams.delete('color');
+      win.dispatchEvent(new Event('popstate'));
+      assert.equal(legend.hidden, true);
+      if (localReset) assert.equal(reset.textContent, 'Reset search');
+      win.location.searchParams.set('color', 'new');
+      win.dispatchEvent(new Event('popstate'));
+      assert.match(legend.children[0].textContent, /“new” is unavailable/);
+      assert.equal(reset.textContent, 'Reset map');
+    } else {
+      assert.equal(legend.hidden, true);
+    }
+    reset.dispatchEvent(new Event('click'));
+    if (localReset) assert.equal(reset.textContent, 'Reset search');
+    assert.equal(win.location.searchParams.get('color'), scenario === 'host-owned color' ? 'flag' : null);
+    assert.equal(win.location.searchParams.get('other'), 'keep');
+    assert.equal(win.location.hash, '#plot');
+    if (fail) {
+      fail = false;
+      const ready = status(detail => detail.count !== null);
+      locate(node => node.textContent === 'Retry').dispatchEvent(new Event('click'));
+      await ready;
+      assert.equal(locate(node => 'data-map-color' in node.attrs).value, 'class');
+    }
+  });
+}
+
+test('large category counts use the same locale formatting as map coverage', async t => {
+  const {entry, asset} = colorFixture();
+  const count = 1005;
+  asset.points = Array.from({length: count}, (_, i) => ({...asset.points[0], id: 'item-' + i}));
+  asset.coverage.shown = count;
+  delete asset.layers;
+  delete entry.view_profiles.groups;
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const {host, locate, status} = mockBrowser(t);
+  t.mock.method(globalThis, 'fetch', async url => new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  const ready = status(detail => detail.count === count);
+  mountViewer(host);
+  await ready;
+  const legend = locate(node => 'data-map-legend' in node.attrs);
+  assert.equal(legend.querySelectorAll('li')[0].children[1].textContent, 'First (' + count.toLocaleString() + ')');
+});
+
+for (const destinationOwnsColor of [true, false]) {
+  test('switching sets checks the destination color ownership: ' + destinationOwnsColor, async t => {
+    const {entry, asset} = colorFixture();
+    const first = {...entry, id: 'plain', path: 'plain.json'};
+    delete first.view_profiles;
+    if (!destinationOwnsColor) delete entry.view_profiles;
+    const firstBytes = JSON.stringify({...asset, set_id: first.id}), nextBytes = JSON.stringify(asset);
+    first.sha256 = createHash('sha256').update(firstBytes).digest('hex');
+    entry.sha256 = createHash('sha256').update(nextBytes).digest('hex');
+    const index = {format_version: 1, default_set: first.id, sets: [first, entry]};
+    const files = new Map([['index.json', JSON.stringify(index)], [first.path, firstBytes], [entry.path, nextBytes]]);
+    const {host, win, locate, status} = mockBrowser(t);
+    t.mock.method(globalThis, 'fetch', async url => new Response(files.get(url.pathname.split('/').pop())));
+    win.location.search = '?color=retired&other=keep';
+    const firstReady = status(detail => detail.count !== null);
+    mountViewer(host);
+    await firstReady;
+    assert.equal(win.location.searchParams.get('color'), 'retired');
+    const select = locate(node => node.textContent === 'Map set').children[0];
+    const nextReady = status(detail => detail.count !== null);
+    select.value = entry.id;
+    select.dispatchEvent(new Event('change'));
+    await nextReady;
+    assert.equal(win.location.searchParams.get('color'), destinationOwnsColor ? null : 'retired');
+    assert.equal(win.location.searchParams.get('other'), 'keep');
+    if (destinationOwnsColor) assert.equal(locate(node => 'data-map-color' in node.attrs).value, 'class');
+  });
+}
+
+test('native routes keep explicit cold defaults and a one-view host owns arbitrary mode spellings', async t => {
+  const {entry, asset} = colorFixture();
+  Object.assign(entry, {preserve_mode_param: true, preserve_cold_url: true, reset_to_default_view: true, history_mode: 'replace'});
+  assert.throws(() => readSet(entry, asset, null, root), /single-view/);
+  delete entry.view_profiles.groups;
+  delete asset.layers;
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const mixed = {...index, sets: [entry, {...entry, id: 'second', preserve_mode_param: false}]};
+  assert.throws(() => readIndex(mixed), /single-set.*mode/);
+  const {host, win, locate, status} = mockBrowser(t);
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?mode=host+value&color=class&other=keep';
+  const ready = status(detail => detail.count !== null);
+  mountViewer(host);
+  await ready;
+  assert.equal(win.location.search, '?mode=host+value&color=class&other=keep');
+  const query = locate(node => node.textContent === 'Search map records').children[0];
+  query.value = 'First';
+  query.dispatchEvent(new Event('input'));
+  assert.equal(win.location.search, '?mode=host+value&other=keep&q=First');
+  win.location.search = '?mode=external&color=class';
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(win.location.search, '?mode=external&color=class');
+  locate(node => node.textContent === 'Reset map').dispatchEvent(new Event('click'));
+  assert.equal(win.location.search, '?mode=external');
+});
+
+test('each saved view can declare its own exact ordered substring fields and menu', () => {
+  const {entry, asset} = layeredFilterFixture();
+  const views = readSet(entry, asset, null, root).views;
+  const parent = views.get('observations').points[0];
+  assert.equal(parent.search, 'first a  group two group one');
+  assert.deepEqual(parent.fields.get('tag'), ['red', 'blue']);
+  const group = views.get('groups');
+  assert.equal(group.points[0].search, 'group one g1 a b');
+  assert.equal(group.filters.find(spec => spec.key === 'cited').kind, 'unavailable');
+  assert.deepEqual(group.points[0].fields.get('cited'), []);
+  const profile = entry.view_profiles.groups;
+  profile.search_fields = ['search_terms'];
+  asset.layers[0].points[0].search_terms = ['Existing', 'source terms'];
+  assert.equal(readSet(entry, asset, null, root).views.get('groups').points[0].search, 'existing source terms');
+  for (const fields of [['metadata.x.y'], ['label', 'label'], ['undeclared'], 'label']) {
+    profile.search_fields = fields;
+    assert.throws(() => readSet(entry, asset, null, root), /search fields/);
+  }
+  delete profile.search_fields;
+  profile.filters[0] = {...profile.filters[0], value_labels: {outside: 'Outside'}};
+  assert.throws(() => readSet(entry, asset, null, root), /value captions/);
+  delete entry.view_profiles.groups;
+  assert.throws(() => readSet(entry, asset, null, root), /view IDs/);
+  entry.filters = [];
+  assert.throws(() => readSet(entry, asset, null, root), /filter profile/);
+});
+
+test('route histories preserve host keys, native menu order and signed unavailable constraints', async t => {
+  const {entry, asset} = layeredFilterFixture();
+  entry.view_profiles.observations.search_fields = [];
+  entry.view_profiles.observations.filters.push({key: 'format', label: 'Format', kind: 'unavailable'});
+  const {host, win, locate, status, pushed} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?mode=observations&tag=red&format=retired&q=first&set=external&campaign=1';
+  win.location.hash = '#map';
+  const loaded = status(detail => detail.count === 0);
+  mountViewer(host);
+  assert.match((await loaded).text, /Unavailable in this view: Search, Format/);
+  const select = key => locate(node => node.attrs['data-map-filter'] === key);
+  const query = locate(node => node.tag === 'input');
+  assert.equal(query.disabled, true);
+  assert.deepEqual(select('tag').children.map(node => node.textContent),
+    ['All tags (2)', 'red (1)', 'Blue label (2)', 'new (0)']);
+  const bookmark = win.location.href;
+  const reset = locate(node => node.textContent === 'Reset map');
+  reset.dispatchEvent(new Event('click'));
+  assert.equal(win.location.search, '?set=external&campaign=1');
+  assert.equal(win.location.hash, '#map');
+  assert.equal(query.disabled, false);
+  assert.equal(pushed.length, 0);
+  assert.equal(locate(node => node.textContent === 'Projection view').children[0].value, 'groups');
+  win.location = new URL(bookmark);
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(select('format').value, 'retired');
+  assert.equal(query.disabled, true);
+  assert.match(locate(node => 'data-map-status' in node.attrs).textContent, /0 matching.*unavailable/i);
+  win.location.search = '?mode=observations&tag=red&set=external';
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(select('format').parentElement.hidden, true);
+  assert.match(locate(node => 'data-map-status' in node.attrs).textContent, /^1 matching records/);
+  const other = {...entry, id: 'other'};
+  assert.throws(() => readIndex({...index, sets: [entry, other]}), /single-set/);
+});
+
+test('normal reset history follows actual filter or view changes and keeps default-view controls', async t => {
+  const {entry, asset} = layeredFilterFixture();
+  delete entry.history_mode;
+  entry.view_profiles.groups.filters = [];
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const {host, win, locate, pushed, status} = mockBrowser(t);
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?q=group';
+  const ready = status(detail => detail.count === 1);
+  mountViewer(host);
+  await ready;
+  const facetGroup = locate(node => node.attrs['aria-label'] === 'Map filters');
+  assert.equal(facetGroup.hidden, true);
+  const originalControl = locate(node => node.attrs['data-map-filter'] === 'tag');
+  const reset = locate(node => node.textContent === 'Reset map');
+  reset.dispatchEvent(new Event('click'));
+  assert.equal(pushed.length, 0);
+  assert.equal(locate(node => node.attrs['data-map-filter'] === 'tag'), originalControl);
+  const mode = locate(node => node.textContent === 'Projection view').children[0];
+  mode.value = 'observations';
+  mode.dispatchEvent(new Event('change'));
+  assert.equal(facetGroup.hidden, false);
+  reset.dispatchEvent(new Event('click'));
+  assert.equal(pushed.length, 2);
+  assert.equal(mode.value, 'groups');
+  assert.equal(facetGroup.hidden, true);
+});
+
+test('single-view metadata distinguishes repeated, missing, unavailable and false values', () => {
+  const {entry, asset} = filteredFixture();
+  const {points} = readSet(entry, asset, null, root);
+  assert.deepEqual([...points[0].fields], [['format', ['letter']], ['tag', ['blue', 'red']], ['cited', ['no']]]);
+  assert.deepEqual([...points[1].fields], [['format', []], ['tag', ['blue']], ['cited', []]]);
+  assert.ok(points[0].search.startsWith('first a alternate name'));
+  delete asset.points[1].metadata;
+  assert.deepEqual(readSet(entry, asset, null, root).points[1].fields.get('cited'), []);
+  for (const invalid of [{cited: 'false'}, {tags: 'blue'}, {format: 3}, [], 'bad']) {
+    asset.points[1].metadata = invalid;
+    assert.throws(() => readSet(entry, asset, null, root), /metadata/);
+  }
+  asset.points[1].metadata = null;
+  for (const change of [{key: 'q'}, {key: 'format'}, {kind: 'unknown'}, {field: '../path'},
+    {values: ['a', 'a']}, {values: []}, {values: 'blue'}]) {
+    const invalid = {...entry, filters: [entry.filters[0], {...entry.filters[1], ...change}]};
+    assert.throws(() => readSet(invalid, asset, null, root), /filter/i);
+  }
+  assert.throws(() => readSet({...entry, search_order: 'unexpected'}, asset, null, root), /search order/);
+  assert.throws(() => readSet(entry, savedFixture().asset, null, root), /single coordinate view/);
+  assert.throws(() => readSet({...set, filters: entry.filters}, payload, records, root), /saved coordinates/);
+});
+
+test('a compound bookmark uses the same records for counts and links and preserves foreign keys', async t => {
+  const {entry, asset} = filteredFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?cited=no&tag=red&format=letter&q=first+a&other=keep';
+  const ready = status(detail => detail.count === 1);
+  mountViewer(host);
+  await ready;
+  const resultIds = () => locate(node => 'data-map-results' in node.attrs).children.map(row => row.dataset.mapPoint);
+  assert.deepEqual(resultIds(), ['a']);
+  const tags = locate(node => node.attrs['data-map-filter'] === 'tag');
+  assert.deepEqual(tags.children.map(option => option.textContent), ['All (2)', 'blue (2)', 'red (1)']);
+  win.location.search = '?format=other&other=keep';
+  win.dispatchEvent(new Event('popstate'));
+  assert.deepEqual(resultIds(), []);
+  assert.ok(locate(node => node.textContent === 'other (0)'));
+  locate(node => node.textContent === 'Reset search and filters').dispatchEvent(new Event('click'));
+  assert.equal(win.location.search, '?other=keep');
+  assert.deepEqual(resultIds(), ['a', 'b']);
+  assert.equal(locate(node => node.textContent === 'other (0)'), undefined);
+  assert.ok(locate(node => node.textContent === 'report (0)'));
+});
+
 test('switching saved modes restores the bookmark and leaves the parent asset cached', async t => {
   const {entry, asset} = savedFixture();
   const {host, win, locate, status} = mockBrowser(t);
@@ -385,9 +791,11 @@ function mockBrowser(t) {
       this.attrs[key] = value;
       if (key === 'data-map-point') this.dataset.mapPoint = value;
       if (key === 'href') this.href = value;
+      if (key === 'value') this.value = value;
     }
     append(...children) { for (const child of children) child.parentElement = this; this.children.push(...children); }
     replaceChildren(...children) { this.children = []; this.append(...children); this.textContent = ''; }
+    remove() { this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
     walk() { return [this, ...this.children.flatMap(child => child.walk())]; }
     querySelectorAll(tag) { return this.walk().filter(child => child.tag === tag); }
     contains(node) { return this.walk().includes(node); }

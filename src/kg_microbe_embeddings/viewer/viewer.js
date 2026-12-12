@@ -1,6 +1,9 @@
 // CLAW's browser reader for previously computed projections. Each host owns its catalogue.
 const pageSize = 20;
 const plotInset = 18;
+const categoryPalette = ['#0f766e', '#2563eb', '#d97706', '#9333ea', '#dc2626',
+  '#059669', '#4f46e5', '#db2777', '#0284c7', '#65a30d'];
+const overflowColor = '#64748b';
 const checksumPattern = /^[a-f0-9]{64}$/;
 const checksum = value => typeof value === 'string' && checksumPattern.test(value);
 const textValue = value => typeof value === 'string' && value.trim() !== '';
@@ -36,6 +39,9 @@ export function readIndex(index) {
       (set.representation === undefined || setKey(set.representation)) &&
       ['ready', 'blocked', 'planned'].includes(set.status), 'Invalid or duplicate map set.');
     ids.add(set.id);
+    savedProfiles(set);
+    check(set.preserve_set_param !== true || index.sets.length === 1, 'Only a single-set entry can preserve the host set parameter.');
+    check(set.preserve_mode_param !== true || index.sets.length === 1, 'Only a single-set entry can preserve the host mode parameter.');
     if (set.status === 'ready') {
       check(textValue(set.path) && checksum(set.sha256), 'A map asset lacks its path or SHA-256.');
       if (set.records !== undefined) {
@@ -86,7 +92,101 @@ function savedCoverage(coverage, size, derived) {
   return coverage;
 }
 
-function savedPoints(rows, root, frame) {
+function validateFilters(filters) {
+  check(Array.isArray(filters), 'Map filters must be a list.');
+  const keys = new Set(['q', 'set', 'mode', 'color']);
+  for (const spec of filters) {
+    check(setKey(spec?.key) && !keys.has(spec.key) && textValue(spec.label) &&
+      (spec.kind === 'unavailable' ? spec.field === undefined && spec.values === undefined :
+        setKey(spec.field) && ['text', 'terms', 'boolean'].includes(spec.kind)), 'Invalid or duplicate map filter.');
+    check(spec.all_label === undefined || textValue(spec.all_label), 'Invalid map filter caption.');
+    if (spec.values !== undefined) {
+      check(Array.isArray(spec.values) && spec.values.length && spec.values.every(textValue) &&
+        new Set(spec.values).size === spec.values.length &&
+        (spec.kind !== 'boolean' || spec.values.every(value => ['yes', 'no'].includes(value))),
+        'Invalid choices for filter ' + spec.key + '.');
+    }
+    if (spec.value_labels !== undefined) {
+      check(plainHistoryState(spec.value_labels) && Object.entries(spec.value_labels).every(
+        ([value, label]) => spec.values?.includes(value) && textValue(label)), 'Invalid map filter value captions.');
+    }
+    keys.add(spec.key);
+  }
+}
+
+function savedProfiles(set) {
+  const profiles = new Map();
+  const legacy = set.filters !== undefined || set.search_order !== undefined;
+  if (!legacy && set.view_profiles === undefined && set.reset_to_default_view === undefined &&
+      set.preserve_set_param === undefined && set.preserve_mode_param === undefined &&
+      set.preserve_cold_url === undefined && set.history_mode === undefined) return profiles;
+  check(set.status === 'ready' && set.point_format === 'saved-coordinates-v1', 'Map profiles require ready saved coordinates.');
+  check(set.reset_to_default_view === undefined || typeof set.reset_to_default_view === 'boolean',
+    'Invalid map reset preference.');
+  for (const key of ['preserve_set_param', 'preserve_mode_param', 'preserve_cold_url']) {
+    check(set[key] === undefined || typeof set[key] === 'boolean', 'Invalid map entry URL preference.');
+  }
+  check(set.history_mode === undefined || set.history_mode === 'replace', 'Invalid map history preference.');
+  if (legacy) {
+    check(set.view_profiles === undefined && Array.isArray(set.filters) && set.filters.length,
+      'Use one saved view filter profile or explicit view profiles.');
+    check(set.search_order === undefined || set.search_order === 'label-id-terms', 'Invalid search order for the map filter profile.');
+    validateFilters(set.filters);
+  }
+  if (set.view_profiles === undefined) return profiles;
+  check(plainHistoryState(set.view_profiles) && Object.keys(set.view_profiles).length, 'Invalid map view profiles.');
+  const known = new Map();
+  for (const [id, profile] of Object.entries(set.view_profiles)) {
+    check(setKey(id) && plainHistoryState(profile), 'Invalid map view profile.');
+    const filters = profile.filters === undefined ? [] : profile.filters;
+    validateFilters(filters);
+    validateColors(profile.colors);
+    for (const filter of filters) known.set(filter.key, filter.label);
+    const fields = profile.search_fields;
+    check(fields === undefined || (Array.isArray(fields) && new Set(fields).size === fields.length &&
+      fields.every(field => typeof field === 'string' && (['id', 'label', 'members', 'link_labels', 'search_terms'].includes(field) ||
+        (field.startsWith('metadata.') && setKey(field.slice(9)))))), 'Invalid map search fields.');
+    profiles.set(id, {filters: [...filters], searchFields: fields});
+  }
+  for (const profile of profiles.values()) {
+    for (const [key, label] of known) if (!profile.filters.some(filter => filter.key === key))
+      profile.filters.push({key, label, kind: 'unavailable'});
+  }
+  return profiles;
+}
+
+function valuesFor(metadata, spec) {
+  if (spec.kind === 'unavailable') return [];
+  const value = metadata && Object.hasOwn(metadata, spec.field) ? metadata[spec.field] : null;
+  if (value == null) return [];
+  if (spec.kind === 'boolean' && typeof value === 'boolean') return [value ? 'yes' : 'no'];
+  if (spec.kind === 'text' && textValue(value)) return [value];
+  if (spec.kind === 'terms' && Array.isArray(value) && value.every(textValue)) return [...new Set(value)];
+  throw new Error('Invalid record metadata for filter ' + spec.key + '.');
+}
+
+function savedSearch(row, links, terms, profile) {
+  if (profile.searchFields !== undefined) {
+    return profile.searchFields.map(field => {
+      let value;
+      if (field === 'link_labels') value = links.map(link => link.label);
+      else if (field === 'search_terms') value = terms;
+      else if (field.startsWith('metadata.')) {
+        const key = field.slice(9);
+        value = row.metadata && Object.hasOwn(row.metadata, key) ? row.metadata[key] : null;
+      } else value = row[field];
+      if (value == null) return '';
+      if (typeof value === 'string') return value;
+      check(Array.isArray(value) && value.every(item => typeof item === 'string'), 'Invalid saved search field ' + field + '.');
+      return value.join(' ');
+    }).join(' ').toLowerCase();
+  }
+  const identity = profile.labelFirst ? [row.label, row.id] : [row.id, row.label];
+  return [...identity, ...terms, ...links.map(link => link.label)].join(' ').toLowerCase();
+}
+
+function savedPoints(rows, root, frame, profile) {
+  const {filters} = profile;
   check(Array.isArray(rows), 'Saved coordinates require a point array.');
   const ids = new Set();
   return rows.map(row => {
@@ -109,8 +209,14 @@ function savedPoints(rows, root, frame) {
     }
     const searchTerms = row.search_terms === undefined ? [] : row.search_terms;
     check(Array.isArray(searchTerms) && searchTerms.every(textValue), 'Invalid point search terms.');
-    return {id: row.id, label: row.label, x: row.x, y: row.y, href, links,
-      search: [row.id, row.label, ...searchTerms, ...links.map(link => link.label)].join(' ').toLowerCase()};
+    check((!filters.length && profile.searchFields === undefined) || row.metadata == null || plainHistoryState(row.metadata),
+      'Invalid saved point metadata.');
+    const fields = filters.length ? new Map(filters.map(spec => {
+      const values = valuesFor(row.metadata, spec);
+      return [spec.key, spec.values ? values.filter(value => spec.values.includes(value)) : values];
+    })) : null;
+    return {id: row.id, label: row.label, x: row.x, y: row.y, href, links, fields,
+      search: savedSearch(row, links, searchTerms, profile)};
   });
 }
 
@@ -129,6 +235,56 @@ function agreesWithMemberMean(position, members, decimals) {
   for (let i = 1; i < scaled.length; i++) difference -= scaled[i];
   const tolerance = count * 10n ** BigInt(places - decimals);
   return 2n * difference <= tolerance && -2n * difference <= tolerance;
+}
+
+function validateColors(specs) {
+  if (specs === undefined) return;
+  check(Array.isArray(specs) && specs.length > 0, 'Color modes must be a nonempty list.');
+  const keys = new Set();
+  for (const spec of specs) {
+    check(setKey(spec?.key) && !keys.has(spec.key) && textValue(spec.label) && textValue(spec.missing) &&
+      Array.isArray(spec.fields) && spec.fields.length && spec.fields.every(setKey) &&
+      new Set(spec.fields).size === spec.fields.length, 'Invalid or repeated color mode.');
+    const bool = spec.boolean_labels;
+    check(bool === undefined || (bool && typeof bool === 'object' && !Array.isArray(bool) &&
+      textValue(bool.true) && textValue(bool.false) && bool.true !== bool.false), 'Invalid boolean color labels.');
+    keys.add(spec.key);
+  }
+}
+
+function setUsesColor(set) {
+  return Object.values(set?.view_profiles || {}).some(profile => profile.colors !== undefined);
+}
+
+function readColorModes(rows, specs) {
+  if (specs === undefined) return null;
+  const modes = new Map();
+  for (const spec of specs) {
+    const bool = spec.boolean_labels;
+    const groups = new Map(), counts = new Map();
+    for (const row of rows) {
+      const metadata = row.metadata;
+      check(metadata == null || (typeof metadata === 'object' && !Array.isArray(metadata)),
+        'Invalid saved color metadata.');
+      let group = spec.missing;
+      for (const field of spec.fields) {
+        const value = metadata && Object.hasOwn(metadata, field) ? metadata[field] : null;
+        if (value == null || (typeof value === 'string' && value.trim() === '')) continue;
+        check(bool ? typeof value === 'boolean' : textValue(value), 'Invalid color field ' + field + '.');
+        group = bool ? bool[String(value)] : value.trim();
+        break;
+      }
+      groups.set(row.id, group);
+      counts.set(group, (counts.get(group) || 0) + 1);
+    }
+    // Map insertion order breaks frequency ties the same way as the original point order.
+    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const legend = new Map(ranked.slice(0, categoryPalette.length).map(([group, count], index) =>
+      [group, {count, color: categoryPalette[index]}]));
+    const overflowCount = rows.length - [...legend.values()].reduce((sum, entry) => sum + entry.count, 0);
+    modes.set(spec.key, {label: spec.label, groups, legend, overflowCount});
+  }
+  return modes;
 }
 
 function readSavedCoordinates(set, asset, records, root) {
@@ -154,7 +310,11 @@ function readSavedCoordinates(set, asset, records, root) {
   check(frame && ['xmin', 'xmax', 'ymin', 'ymax'].every(key => Number.isFinite(frame[key])) &&
     frame.xmin < frame.xmax && frame.ymin < frame.ymax && ['up', 'down'].includes(frame.y_direction),
     'Invalid saved coordinate frame.');
-  const points = savedPoints(asset.points, root, frame);
+  const profiles = savedProfiles(set);
+  const legacy = {filters: set.filters || [], labelFirst: set.search_order === 'label-id-terms'};
+  check(!legacy.filters.length || !asset.layers?.length, 'Set-level map filters require a single coordinate view.');
+  const profile = profiles.get(asset.view_id) || legacy;
+  const points = savedPoints(asset.points, root, frame, profile);
   const coverage = savedCoverage(asset.coverage, points.length, false);
   if (set.coverage !== undefined) {
     savedCoverage(set.coverage, points.length, false);
@@ -166,7 +326,8 @@ function readSavedCoordinates(set, asset, records, root) {
   }
   const views = new Map();
   check(setKey(asset.view_id) && textValue(asset.view_label), 'The saved projection needs a view ID and label.');
-  views.set(asset.view_id, {points, coverage, label: asset.view_label, entity: set.entity_type});
+  views.set(asset.view_id, {points, coverage, label: asset.view_label, entity: set.entity_type,
+    filters: profile.filters, queryAvailable: profile.searchFields?.length !== 0});
   const parents = new Map(points.map(point => [point.id, point]));
   check(asset.layers === undefined || Array.isArray(asset.layers), 'Invalid projection layers.');
   for (const layer of asset.layers || []) {
@@ -174,7 +335,8 @@ function readSavedCoordinates(set, asset, records, root) {
       layer.parent_sha256 === asset.source.sha256 && layer.aggregation === 'mean-projected-coordinates' &&
       Number.isInteger(layer.coordinate_decimals) && layer.coordinate_decimals >= 0 && layer.coordinate_decimals <= 12,
       'Invalid derived layer or parent reference.');
-    const layerPoints = savedPoints(layer.points, root, frame);
+    const layerProfile = profiles.get(layer.id) || legacy;
+    const layerPoints = savedPoints(layer.points, root, frame, layerProfile);
     for (const row of layer.points) {
       check(Array.isArray(row.members) && row.members.length && new Set(row.members).size === row.members.length &&
         row.members.every(id => parents.has(id)), 'Invalid parent membership for ' + row.id + '.');
@@ -185,16 +347,24 @@ function readSavedCoordinates(set, asset, records, root) {
       }
     }
     views.set(layer.id, {points: layerPoints, coverage: savedCoverage(layer.coverage, layerPoints.length, true),
-      label: layer.label, entity: layer.entity_type, derived: true});
+      label: layer.label, entity: layer.entity_type, derived: true, filters: layerProfile.filters,
+      queryAvailable: layerProfile.searchFields?.length !== 0});
   }
   const defaultView = set.default_view === undefined ? asset.view_id : set.default_view;
+  check(!profiles.size || (profiles.size === views.size && [...profiles.keys()].every(id => views.has(id))),
+    'Map profiles must match all saved view IDs.');
+  for (const [id, rows] of [[asset.view_id, asset.points], ...(asset.layers || []).map(layer => [layer.id, layer.points])]) {
+    views.get(id).colors = readColorModes(rows, set.view_profiles?.[id]?.colors);
+  }
   check(views.has(defaultView), 'The default coordinate view is missing.');
+  check(!set.preserve_mode_param || views.size === 1, 'Only a single-view map can preserve the host mode parameter.');
   return {...views.get(defaultView), views, defaultView, bounds: frame, yDown: frame.y_direction === 'down',
     encoder: asset.encoder, projection: asset.projection, source: asset.source};
 }
 
 export function readSet(set, asset, records, root) {
   if (set.point_format === 'saved-coordinates-v1') return readSavedCoordinates(set, asset, records, root);
+  savedProfiles(set);
   const governed = set.point_format === 'governed-text-v1';
   check(governed || set.point_format === undefined, 'Unsupported point format.');
   if (!governed) {
@@ -296,8 +466,18 @@ function makeUI(host) {
   const queryLabel = element('label', 'Search map records');
   const query = element('input', null, {type: 'search', autocomplete: 'off'});
   queryLabel.append(query);
+  const clearSearch = element('button', 'Clear unavailable search', {type: 'button'});
+  clearSearch.hidden = true;
   const reset = element('button', 'Reset search', {type: 'button'});
-  controls.append(selectLabel, viewLabel, queryLabel, reset);
+  const facets = element('div', null, {class: 'claw-map-controls', role: 'group', 'aria-label': 'Map filters'});
+  facets.hidden = true;
+  const colorLabel = element('label', 'Color by');
+  const color = element('select', null, {'data-map-color': ''});
+  colorLabel.append(color);
+  colorLabel.hidden = true;
+  controls.append(selectLabel, viewLabel, queryLabel, clearSearch, facets, colorLabel, reset);
+  const legend = element('div', null, {'data-map-legend': ''});
+  legend.hidden = true;
   const coverage = element('p', null, {'data-map-coverage': ''});
   const status = element('p', null, {role: 'status', 'data-map-status': ''});
   const retry = element('button', 'Retry', {type: 'button'});
@@ -311,8 +491,8 @@ function makeUI(host) {
   const next = element('button', 'Next', {type: 'button'});
   nav.append(previous, next);
   const provenance = element('p', null, {'data-map-provenance': ''});
-  host.replaceChildren(controls, coverage, status, retry, canvas, selected, list, nav, provenance);
-  return {selectLabel, select, viewLabel, view, query, reset, coverage, status, retry, canvas, selected, list, nav,
+  host.replaceChildren(controls, coverage, status, legend, retry, canvas, selected, list, nav, provenance);
+  return {selectLabel, select, viewLabel, view, query, clearSearch, facets, colorLabel, color, legend, reset, coverage, status, retry, canvas, selected, list, nav,
     previous, next, provenance};
 }
 
@@ -344,6 +524,8 @@ export function mountViewer(host) {
   const pageURL = new URL(window.location.href);
   let root, indexURL, index, dataset, request, retryLoad, activeSet;
   let collection, provenanceURL;
+  const facetControls = new Map();
+  let activeColor = null, unknownColor = null;
   let returningLink = window.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'back_forward'
     ? history.state?.clawMapReturn : null;
   const forcedColors = window.matchMedia?.('(forced-colors: active)');
@@ -376,19 +558,45 @@ export function mountViewer(host) {
     }
   }
 
-  function remember(push = false, clearMode = false) {
+  function remember(push = false, clearMode = false, resetFilters = false) {
     const url = new URL(window.location.href);
+    const selectedSet = index?.sets.find(item => item.id === ui.select.value);
+    const switchingSet = activeSet && activeSet !== ui.select.value;
+    if (switchingSet && setUsesColor(selectedSet)) {
+      url.searchParams.delete('color');
+    }
+    if (index && activeSet && (resetFilters || activeSet !== ui.select.value)) {
+      const set = index.sets.find(item => item.id === activeSet);
+      for (const spec of set.filters || []) url.searchParams.delete(spec.key);
+      for (const profile of Object.values(set.view_profiles || {})) {
+        for (const spec of profile.filters || []) url.searchParams.delete(spec.key);
+        if (profile.colors !== undefined) url.searchParams.delete('color');
+      }
+    }
+    for (const [key, {control}] of facetControls) {
+      if (activeSet === ui.select.value && control.value) url.searchParams.set(key, control.value);
+      else url.searchParams.delete(key);
+    }
+    if (dataset?.colors) {
+      const defaultColor = dataset.colors.keys().next().value;
+      if (activeSet === ui.select.value && !resetFilters && ui.color.value !== defaultColor) {
+        url.searchParams.set('color', ui.color.value);
+      } else url.searchParams.delete('color');
+    }
     if (ui.query.value) url.searchParams.set('q', ui.query.value);
     else url.searchParams.delete('q');
-    if (index && ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
-    else if (index) url.searchParams.delete('set');
-    if (clearMode || (activeSet && activeSet !== ui.select.value)) url.searchParams.delete('mode');
-    else if (collection?.views?.size > 1) {
-      if (ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
-      else url.searchParams.delete('mode');
-    } else if (collection) url.searchParams.delete('mode');
+    if (index && !selectedSet?.preserve_set_param) {
+      if (ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
+      else url.searchParams.delete('set');
+    }
+    if (!selectedSet?.preserve_mode_param) {
+      if (clearMode || switchingSet) url.searchParams.delete('mode');
+      else if (collection?.views?.size > 1 && ui.view.value !== collection.defaultView) {
+        url.searchParams.set('mode', ui.view.value);
+      } else if (collection) url.searchParams.delete('mode');
+    }
     if (url.href === window.location.href) return;
-    if (push) history.pushState(withoutReturn(history.state), '', url);
+    if (push && selectedSet?.history_mode !== 'replace') history.pushState(withoutReturn(history.state), '', url);
     else history.replaceState(withoutReturn(history.state), '', url);
   }
 
@@ -397,6 +605,17 @@ export function mountViewer(host) {
     collection = null;
     ui.viewLabel.hidden = true;
     ui.view.replaceChildren();
+    facetControls.clear();
+    ui.facets.replaceChildren();
+    ui.facets.hidden = true;
+    ui.query.disabled = false;
+    ui.query.setAttribute('aria-label', 'Search map records');
+    ui.clearSearch.hidden = true;
+    activeColor = unknownColor = null;
+    ui.colorLabel.hidden = ui.legend.hidden = true;
+    ui.color.replaceChildren();
+    ui.legend.replaceChildren();
+    ui.reset.textContent = 'Reset search';
     matches = [];
     hits = [];
     page = 0;
@@ -436,7 +655,77 @@ export function mountViewer(host) {
       for (const point of dataset.points) if (!matching.has(point)) dot(point, false);
     }
     ctx.fillStyle = active;
-    for (const point of matches) dot(point, true);
+    for (const point of matches) {
+      if (activeColor && !forcedColors?.matches) {
+        ctx.fillStyle = activeColor.legend.get(activeColor.groups.get(point.id))?.color || overflowColor;
+      }
+      dot(point, true);
+    }
+  }
+
+  function updateResetLabel() {
+    const active = index.sets.find(item => item.id === activeSet);
+    ui.reset.textContent = active.reset_to_default_view || !ui.legend.hidden ? 'Reset map' :
+      ui.facets.hidden ? 'Reset search' : 'Reset search and filters';
+  }
+
+  function syncColor(requested) {
+    if (!dataset) return;
+    if (!dataset.colors) {
+      const ownsColor = setUsesColor(index.sets.find(item => item.id === activeSet));
+      ui.legend.replaceChildren();
+      ui.legend.hidden = !(ownsColor && requested);
+      updateResetLabel();
+      if (!ui.legend.hidden) {
+        ui.legend.append(element('p', 'Color choice “' + requested + '” is unavailable in this view. Points share one color.'));
+      }
+      return;
+    }
+    const colors = dataset.colors;
+    const key = requested || colors.keys().next().value;
+    activeColor = colors.get(key) || null;
+    unknownColor?.remove();
+    unknownColor = null;
+    ui.legend.replaceChildren();
+    if (!activeColor) {
+      unknownColor = element('option', 'Unavailable: ' + key, {value: key});
+      ui.color.append(unknownColor);
+      ui.legend.append(element('p', 'This color choice is unavailable. Points are shown in one color.'));
+    } else {
+      const swatch = color => element('span', null, {class: 'claw-map-swatch', 'aria-hidden': 'true',
+        style: 'background-color:' + color});
+      const list = element('ul', null, {role: 'list', 'aria-label': activeColor.label + ' across the whole view'});
+      for (const [group, entry] of activeColor.legend) {
+        const item = element('li', null);
+        item.append(swatch(entry.color), document.createTextNode(group + ' (' + entry.count.toLocaleString() + ')'));
+        list.append(item);
+      }
+      ui.legend.append(element('p', 'Categories across all ' + dataset.points.length.toLocaleString() + ' plotted records'), list);
+      if (activeColor.overflowCount) {
+        const overflow = element('p', null, {'data-map-overflow': ''});
+        overflow.append(swatch(overflowColor), document.createTextNode('Remaining categories (' + activeColor.overflowCount.toLocaleString() + ')'));
+        ui.legend.append(overflow);
+      }
+      ui.legend.append(element('p', 'In high contrast, matching points share one color. Each record lists its category.',
+        {class: 'claw-map-high-contrast-note'}));
+    }
+    ui.color.value = key;
+  }
+
+  function prepareColors(params) {
+    ui.color.replaceChildren();
+    ui.legend.replaceChildren();
+    unknownColor = activeColor = null;
+    ui.colorLabel.hidden = ui.legend.hidden = !dataset.colors;
+    if (dataset.colors) {
+      for (const [key, choice] of dataset.colors) ui.color.append(element('option', choice.label, {value: key}));
+    }
+    syncColor(params.get('color'));
+  }
+
+  function recordLabel(item, point) {
+    appendRecordLinks(item, point);
+    if (activeColor) item.append(element('span', ' · ' + activeColor.label + ': ' + activeColor.groups.get(point.id)));
   }
 
   function showPage() {
@@ -444,7 +733,7 @@ export function mountViewer(host) {
     ui.list.replaceChildren();
     for (const point of matches.slice(start, start + pageSize)) {
       const item = element('li', null, {'data-map-point': point.id});
-      appendRecordLinks(item, point);
+      recordLabel(item, point);
       ui.list.append(item);
     }
     const focused = document.activeElement;
@@ -458,7 +747,13 @@ export function mountViewer(host) {
     const range = matches.length > pageSize
       ? ' Showing ' + (start + 1).toLocaleString() + '–' + Math.min(start + pageSize, matches.length).toLocaleString() + '.'
       : '';
-    announce(matches.length.toLocaleString() + ' matching records.' + range, matches.length);
+    const unavailable = [];
+    if (ui.query.value.trim() && dataset.queryAvailable === false) unavailable.push('Search');
+    for (const {control, spec} of facetControls.values()) {
+      if (control.value && spec.kind === 'unavailable') unavailable.push(spec.label);
+    }
+    const notice = unavailable.length ? ' Unavailable in this view: ' + unavailable.join(', ') + '. Clear the selection to see records.' : '';
+    announce(matches.length.toLocaleString() + ' matching records.' + range + notice, matches.length);
   }
 
   function filter() {
@@ -467,7 +762,14 @@ export function mountViewer(host) {
       return;
     }
     const query = ui.query.value.toLowerCase().trim();
-    matches = dataset.points.filter(point => point.search.includes(query));
+    const constraints = [...facetControls].filter(([, {control}]) => control.value);
+    const unavailableQuery = dataset.queryAvailable === false && Boolean(query);
+    if (!unavailableQuery && document.activeElement === ui.clearSearch) (ui.viewLabel.hidden ? ui.reset : ui.view).focus();
+    ui.clearSearch.hidden = !unavailableQuery;
+    ui.facets.hidden = ![...facetControls.values()].some(({spec, control}) => spec.kind !== 'unavailable' || control.value);
+    updateResetLabel();
+    matches = unavailableQuery ? [] : dataset.points.filter(point => point.search.includes(query) &&
+      constraints.every(([key, {control}]) => point.fields.get(key).includes(control.value)));
     page = 0;
     ui.selected.replaceChildren();
     showPage();
@@ -476,7 +778,7 @@ export function mountViewer(host) {
 
   function selectPoint(point) {
     const item = element(point.links?.length > 1 ? 'div' : 'p', null, {'data-map-point': point.id});
-    appendRecordLinks(item, point);
+    recordLabel(item, point);
     ui.selected.append(item);
   }
 
@@ -514,6 +816,51 @@ export function mountViewer(host) {
     ui.retry.hidden = false;
   }
 
+  function prepareFilters(params) {
+    ui.facets.replaceChildren();
+    facetControls.clear();
+    for (const spec of dataset.filters || []) {
+      const unavailable = spec.kind === 'unavailable';
+      const label = element('label', unavailable ? spec.label + ' (unavailable in this view)' : spec.label);
+      const control = element('select', null, {'data-map-filter': spec.key});
+      const choices = spec.values || (spec.kind === 'boolean' ? ['no', 'yes'] : []);
+      const counts = new Map(choices.map(value => [value, 0]));
+      for (const point of dataset.points) {
+        for (const value of point.fields.get(spec.key)) counts.set(value, (counts.get(value) || 0) + 1);
+      }
+      const all = (spec.all_label || 'All') + ' (' + dataset.points.length.toLocaleString() + ')';
+      control.append(element('option', unavailable ? 'Clear unavailable filter' : all, {value: ''}));
+      for (const value of spec.values || [...counts.keys()].sort()) {
+        const title = spec.value_labels && Object.hasOwn(spec.value_labels, value) ? spec.value_labels[value] :
+          spec.kind === 'boolean' ? (value === 'yes' ? 'Yes' : 'No') : value;
+        control.append(element('option', title + ' (' + counts.get(value).toLocaleString() + ')', {value}));
+      }
+      let temporary;
+      function setValue(value) {
+        if (temporary && temporary.value !== value) {
+          temporary.remove();
+          temporary = null;
+        }
+        if (value && !counts.has(value) && !temporary) {
+          temporary = element('option', value + (unavailable ? ' (unavailable)' : ' (0)'), {value});
+          control.append(temporary);
+        }
+        control.value = value;
+        if (unavailable) {
+          if (!value && document.activeElement === control) ui.reset.focus();
+          label.hidden = !value;
+        }
+      }
+      setValue(params.get(spec.key) || '');
+      control.addEventListener('change', () => { setValue(control.value); remember(true); filter(); });
+      label.append(control);
+      ui.facets.append(label);
+      facetControls.set(spec.key, {control, spec, setValue});
+    }
+    ui.query.disabled = dataset.queryAvailable === false;
+    ui.query.setAttribute('aria-label', ui.query.disabled ? 'Search map records (unavailable in this view)' : 'Search map records');
+  }
+
   function showView(id) {
     if (!collection) return;
     const set = index.sets.find(item => item.id === activeSet);
@@ -522,6 +869,8 @@ export function mountViewer(host) {
       const selected = collection.views.get(ui.view.value);
       dataset = {...collection, ...selected, derived: Boolean(selected.derived)};
     } else dataset = collection;
+    prepareFilters(new URL(window.location.href).searchParams);
+    prepareColors(new URL(window.location.href).searchParams);
     const {coverage, projection, encoder} = dataset;
     const format = number => number.toLocaleString();
     const counts = [coverage.total === null ? format(coverage.shown) + ' shown' :
@@ -577,8 +926,8 @@ export function mountViewer(host) {
         for (const [id, view] of collection.views) ui.view.append(element('option', view.label, {value: id}));
         ui.viewLabel.hidden = collection.views.size < 2;
       }
-      showView(new URL(window.location.href).searchParams.get('mode'));
-      remember();
+      showView(set.preserve_mode_param ? null : new URL(window.location.href).searchParams.get('mode'));
+      if (!set.preserve_cold_url) remember();
       restoreLink();
     } catch (error) {
       if (request === controller) {
@@ -610,23 +959,36 @@ export function mountViewer(host) {
     if (!index) return;
     const params = new URL(window.location.href).searchParams;
     const id = params.get('set');
-    const nextSet = index.sets.some(item => item.id === id) ? id : index.default_set;
+    const set = index.sets.find(item => item.id === id) || index.sets.find(item => item.id === index.default_set);
+    const nextSet = set.id;
     const query = params.get('q') || '';
     if (nextSet === activeSet) {
       if (collection?.views) {
-        const mode = collection.views.has(params.get('mode')) ? params.get('mode') : collection.defaultView;
+        const mode = !set.preserve_mode_param && collection.views.has(params.get('mode')) ? params.get('mode') : collection.defaultView;
         if (ui.view.value !== mode) {
           ui.query.value = query;
           showView(mode);
-          remember();
+          if (!set.preserve_cold_url) remember();
           return;
         }
       }
-      if (ui.query.value !== query) {
+      let filtersChanged = false;
+      for (const [key, {control, setValue}] of facetControls) {
+        const value = params.get(key) || '';
+        if (control.value !== value) {
+          setValue(value);
+          filtersChanged = true;
+        }
+      }
+      const newColor = dataset?.colors && (params.get('color') || dataset.colors.keys().next().value);
+      const colorChanged = newColor && newColor !== ui.color.value;
+      if (colorChanged) syncColor(newColor);
+      else if (dataset && !dataset.colors) syncColor(params.get('color'));
+      if (ui.query.value !== query || filtersChanged || colorChanged) {
         ui.query.value = query;
         filter();
       }
-      if (collection) remember();
+      if (collection && !set.preserve_cold_url) remember();
       return;
     }
     ui.select.value = nextSet;
@@ -660,11 +1022,32 @@ export function mountViewer(host) {
     catch { /* The record link still works when browser history writes are unavailable. */ }
   });
   ui.query.addEventListener('input', () => { remember(); filter(); });
-  ui.reset.addEventListener('click', () => {
+  ui.clearSearch.addEventListener('click', () => {
     ui.query.value = '';
     remember();
     filter();
-    ui.query.focus();
+    (ui.viewLabel.hidden ? ui.reset : ui.view).focus();
+  });
+  ui.color.addEventListener('change', () => {
+    syncColor(ui.color.value);
+    remember();
+    ui.selected.replaceChildren();
+    showPage();
+    draw();
+  });
+  ui.reset.addEventListener('click', () => {
+    ui.query.value = '';
+    syncColor(null);
+    const hadFilter = [...facetControls.values()].some(({control}) => control.value);
+    for (const facet of facetControls.values()) facet.setValue('');
+    const set = index?.sets.find(item => item.id === activeSet);
+    const resetView = set?.reset_to_default_view === true;
+    const changeView = resetView && collection?.views && ui.view.value !== collection.defaultView;
+    if (changeView) ui.view.value = collection.defaultView;
+    remember(Boolean(hadFilter || changeView), resetView, true);
+    if (changeView) showView(collection.defaultView);
+    else filter();
+    (ui.query.disabled ? ui.reset : ui.query).focus();
   });
   host.addEventListener('claw-map-query', event => {
     if (typeof event.detail?.query !== 'string') return;

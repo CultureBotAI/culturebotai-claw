@@ -141,6 +141,118 @@ PathwayMech’s first multi-view pilot uses the text and sequence coordinates
 independently. Test the native filter and colour bookmarks, zoom and drag, and
 the old entry URLs before changing its default public viewer. [Migration baseline](https://github.com/CultureBotAI/PathwayMech/pull/906)
 
+### Filtering a saved single-view projection
+
+A host can declare ordered `filters` on a ready `saved-coordinates-v1` index
+entry for a single view. Each filter names a top-level field of the point’s
+`metadata` object. Its key is also the URL parameter. Use a distinct lowercase
+key for each control and reserve `q`, `mode`, `set` and `color` for the viewer.
+
+```json
+{
+  "filters": [
+    {"key": "format", "field": "format", "label": "Format", "kind": "text"},
+    {"key": "tag", "field": "tags", "label": "Tag", "kind": "terms"},
+    {"key": "cited", "field": "has_citations", "label": "Has citations", "kind": "boolean"}
+  ]
+}
+```
+
+Use `text` for a nonempty string, `terms` for an array of strings, and
+`boolean` for JSON true or false (URL values `yes` and `no`). A missing or
+null value contributes to the whole projection and matches neither boolean
+state. Repeated terms count once per record. Optional `values` limits a
+control to those exact strings, in the declared order, including choices
+with zero records. `all_label` names the unrestricted choice and
+`value_labels` maps declared values to their original display labels.
+An unrecognized bookmarked value remains
+selected with a zero count. Each control shows counts over the complete
+projection. The status and paginated links count the intersection of all
+selected controls and the text query. The coverage line always reports the
+whole projection and the catalogue total when known.
+
+Free text normally searches ID, label, search terms and link labels in that
+order. A filtered set can declare `"search_order": "label-id-terms"` to
+preserve an existing host’s label-first phrase search. Controls support
+cold bookmarks, Back, Forward and a keyboard reset. Unrelated query
+parameters and URL fragments survive edits to the map controls.
+
+The PathwayMech pilot compares staged controls with the native text map. Run
+`scripts/adhoc/check_pathway_text_filters.py` with `--bundle` pointing to the
+PathwayMech #914 saved coordinates, `--pages` to the corresponding release
+pages, and `--output` to a new directory. First run with `--canary` for the
+11-record yeast sample. The full run verifies matching IDs and links against
+the native browser on the original 270 points across desktop and mobile.
+The preview exposes selected catalogue terms and the recorded boolean flag.
+It uses the existing project-relative record links, source coordinates,
+projection, encoder and per-point metadata.
+
+### Controls that differ by projection view
+
+A saved set can declare `view_profiles` keyed by the exact parent and layer
+IDs in its coordinate asset. Include one profile per view. Each profile owns
+its ordered `filters` and optional `search_fields`. A single-view host can
+use the same interface. Keep the older flat `filters` syntax on existing
+single-view entries that already use it.
+
+```json
+{
+  "view_profiles": {
+    "items": {
+      "filters": [{"key": "tag", "label": "Tag", "field": "tags", "kind": "terms"}],
+      "search_fields": ["label", "id", "metadata.alternate_titles", "link_labels"]
+    },
+    "groups": {"filters": [], "search_fields": ["label", "id", "members"]}
+  }
+}
+```
+
+Each search field contributes one position in the search string. Allowed
+sources are `label`, `id`, `members`, `link_labels`, `search_terms` or a
+single `metadata.<field>`. Lists retain their order and join with spaces.
+A missing field contributes an empty string, preserving phrase boundaries.
+An omitted search profile uses the reader's usual identity and term search.
+A profile with `search_fields: []` disables text search for that view.
+
+A filter that belongs to another view in the same set is automatically
+unavailable. To recognize an inapplicable key from a separate route, add
+`{"key":"format","label":"Format","kind":"unavailable"}`. Opening a
+bookmark with an unavailable filter or nonempty search displays its saved
+constraint and reports zero matches. Choose Clear unavailable search or
+the filter's clear option to remove just that constraint and keep the
+current view. A whitespace-only search has the same effect as an empty one.
+
+A native route can use `preserve_set_param: true` on a one-set index to
+leave a host-owned `set` parameter intact. `history_mode: "replace"`
+applies native-style history replacement to control edits. The normal
+reader adds history for set, view and filter changes. For a route with
+`reset_to_default_view: true`, Reset map clears the selection and query
+and restores the set's default view in a single history edit.
+
+On a route with one set and one view, `preserve_mode_param: true` leaves
+`mode` under host control throughout load, edits and reset. A native route may also
+use `preserve_cold_url: true` to retain an explicitly written default
+when loading a bookmark or restoring history. The next control edit
+serializes map-owned state using the usual default omissions.
+
+### Categorical colors and legends
+
+A view profile can declare an ordered `colors` array. For example,
+`{"key":"period","label":"Publication period","fields":["decade","era"],"missing":"Unspecified"}`
+names a color choice and its fallback metadata fields. The reader uses the
+first populated field for each plotted record. For boolean fields, supply
+`boolean_labels` with distinct labels for `true` and `false`. The first
+choice is the default. A different choice can be bookmarked with `color`.
+
+The legend ranks categories across the entire active projection view. It
+shows up to ten, using the original row order to break frequency ties.
+Additional categories share a neutral marker color, with their combined
+record count shown below the ranked list. Each result also names its
+category in text. In forced-colors mode the matching markers share a color
+and the legend explains how to read the text labels. Searching and
+filtering leave the legend counts unchanged. If the set owns color and a
+saved choice is unavailable in the current view, the legend explains it.
+
 ### Shared viewer controls
 
 The viewer fits the complete coordinate extent to the available rectangle with equal pixels per coordinate unit on both axes. It centers the unused space and uses those same screen positions for pointer selection. Named projections retain their positive-Y-up display and the governed text format retains positive Y down. The provenance line identifies the projection input metric when the release supplies one. On-screen separation is a two-dimensional approximation of relationships in the original feature space.
