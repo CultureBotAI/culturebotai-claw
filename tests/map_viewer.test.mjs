@@ -227,10 +227,11 @@ function layeredFilterFixture() {
   return {entry, asset};
 }
 
-for (const scenario of ['failed asset', 'colorless view', 'host-owned color']) {
+for (const scenario of ['failed asset', 'colorless view', 'colorless view with local reset', 'host-owned color']) {
   test('Reset respects color bookmark ownership in a ' + scenario, async t => {
     const {entry, asset} = colorFixture();
-    entry.reset_to_default_view = true;
+    const localReset = scenario === 'colorless view with local reset';
+    entry.reset_to_default_view = !localReset;
     delete entry.view_profiles.groups.colors;
     if (scenario === 'host-owned color') delete entry.view_profiles.observations.colors;
     const bytes = JSON.stringify(asset);
@@ -248,19 +249,24 @@ for (const scenario of ['failed asset', 'colorless view', 'host-owned color']) {
     mountViewer(host);
     await first;
     const legend = locate(node => 'data-map-legend' in node.attrs);
-    if (scenario === 'colorless view') {
+    const reset = locate(node => /^Reset (map|search)/.test(node.textContent));
+    if (scenario.startsWith('colorless view')) {
       assert.equal(legend.hidden, false);
+      assert.equal(reset.textContent, 'Reset map');
       assert.match(legend.children[0].textContent, /“flag” is unavailable/);
       win.location.searchParams.delete('color');
       win.dispatchEvent(new Event('popstate'));
       assert.equal(legend.hidden, true);
+      if (localReset) assert.equal(reset.textContent, 'Reset search');
       win.location.searchParams.set('color', 'new');
       win.dispatchEvent(new Event('popstate'));
       assert.match(legend.children[0].textContent, /“new” is unavailable/);
+      assert.equal(reset.textContent, 'Reset map');
     } else {
       assert.equal(legend.hidden, true);
     }
-    locate(node => /^Reset (map|search)/.test(node.textContent)).dispatchEvent(new Event('click'));
+    reset.dispatchEvent(new Event('click'));
+    if (localReset) assert.equal(reset.textContent, 'Reset search');
     assert.equal(win.location.searchParams.get('color'), scenario === 'host-owned color' ? 'flag' : null);
     assert.equal(win.location.searchParams.get('other'), 'keep');
     assert.equal(win.location.hash, '#plot');
@@ -331,6 +337,8 @@ test('native routes keep explicit cold defaults and a one-view host owns arbitra
   const bytes = JSON.stringify(asset);
   entry.sha256 = createHash('sha256').update(bytes).digest('hex');
   const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const mixed = {...index, sets: [entry, {...entry, id: 'second', preserve_mode_param: false}]};
+  assert.throws(() => readIndex(mixed), /single-set.*mode/);
   const {host, win, locate, status} = mockBrowser(t);
   t.mock.method(globalThis, 'fetch', async url =>
     new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));

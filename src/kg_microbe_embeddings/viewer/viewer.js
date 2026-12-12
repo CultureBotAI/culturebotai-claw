@@ -41,6 +41,7 @@ export function readIndex(index) {
     ids.add(set.id);
     savedProfiles(set);
     check(set.preserve_set_param !== true || index.sets.length === 1, 'Only a single-set entry can preserve the host set parameter.');
+    check(set.preserve_mode_param !== true || index.sets.length === 1, 'Only a single-set entry can preserve the host mode parameter.');
     if (set.status === 'ready') {
       check(textValue(set.path) && checksum(set.sha256), 'A map asset lacks its path or SHA-256.');
       if (set.records !== undefined) {
@@ -662,12 +663,19 @@ export function mountViewer(host) {
     }
   }
 
+  function updateResetLabel() {
+    const active = index.sets.find(item => item.id === activeSet);
+    ui.reset.textContent = active.reset_to_default_view || !ui.legend.hidden ? 'Reset map' :
+      ui.facets.hidden ? 'Reset search' : 'Reset search and filters';
+  }
+
   function syncColor(requested) {
     if (!dataset) return;
     if (!dataset.colors) {
       const ownsColor = setUsesColor(index.sets.find(item => item.id === activeSet));
       ui.legend.replaceChildren();
       ui.legend.hidden = !(ownsColor && requested);
+      updateResetLabel();
       if (!ui.legend.hidden) {
         ui.legend.append(element('p', 'Color choice “' + requested + '” is unavailable in this view. Points share one color.'));
       }
@@ -759,9 +767,7 @@ export function mountViewer(host) {
     if (!unavailableQuery && document.activeElement === ui.clearSearch) (ui.viewLabel.hidden ? ui.reset : ui.view).focus();
     ui.clearSearch.hidden = !unavailableQuery;
     ui.facets.hidden = ![...facetControls.values()].some(({spec, control}) => spec.kind !== 'unavailable' || control.value);
-    const active = index.sets.find(item => item.id === activeSet);
-    ui.reset.textContent = active.reset_to_default_view || dataset.colors ? 'Reset map' :
-      ui.facets.hidden ? 'Reset search' : 'Reset search and filters';
+    updateResetLabel();
     matches = unavailableQuery ? [] : dataset.points.filter(point => point.search.includes(query) &&
       constraints.every(([key, {control}]) => point.fields.get(key).includes(control.value)));
     page = 0;
