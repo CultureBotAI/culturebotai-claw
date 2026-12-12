@@ -18,6 +18,82 @@ const payload = {format_version: 1, set_id: 'text', modality: 'text', entity_typ
 const records = [{id: 'R:1', label: 'First', page: 'record.html?id=1'},
   {id: 'R:2', label: 'Second', page: 'catalogue/R2.html'}];
 
+function savedFixture() {
+  const entry = {id: 'saved', label: 'Observations', status: 'ready', modality: 'text', entity_type: 'observation',
+    point_format: 'saved-coordinates-v1', path: 'saved.json', default_view: 'groups'};
+  const digest = 'a'.repeat(64);
+  const asset = {format_version: 1, set_id: 'saved', modality: 'text', entity_type: 'observation',
+    view_id: 'observations', view_label: 'Observations', source: {revision: '2026-12', sha256: digest},
+    frame: {xmin: 0, xmax: 1, ymin: 0, ymax: 1, y_direction: 'up'},
+    coverage: {shown: 2, embedded: null, eligible: null, total: null,
+      reasons: {embedded: 'Original vectors unavailable', eligible: 'No eligibility roster', total: 'Population unreported'}},
+    points: [
+      {id: 'a', x: 0.1, y: 0.5, label: 'First', page: 'g1.html', search_terms: ['alternate name'],
+        links: [{label: 'Group two', page: 'g2.html'}, {label: 'Group one', page: 'g1.html'}]},
+      {id: 'b', x: 0.3001, y: 0.9, label: 'Second', page: 'g1.html'}],
+    layers: [{id: 'groups', label: 'Group centres', entity_type: 'group', parent_sha256: digest,
+      aggregation: 'mean-projected-coordinates', coordinate_decimals: 4, coverage: {shown: 1, total: 3},
+      points: [{id: 'g1', label: 'Group one', page: 'g1.html', x: 0.2, y: 0.7, members: ['a', 'b']}]}]};
+  return {entry, asset};
+}
+
+test('saved coordinate views share a frame and keep source counts and ordered destinations', () => {
+  const {entry, asset} = savedFixture();
+  const saved = readSet(entry, asset, null, root);
+  assert.equal(saved.defaultView, 'groups');
+  assert.deepEqual(saved.bounds, asset.frame);
+  assert.equal(saved.yDown, false);
+  assert.equal(saved.views.get('groups').coverage.total, 3);
+  const raw = saved.views.get('observations');
+  assert.equal(raw.coverage.total, null);
+  assert.equal(raw.points[0].href, new URL('g1.html', root).href);
+  assert.deepEqual(raw.points[0].links.map(link => link.href), ['g2.html', 'g1.html'].map(path => new URL(path, root).href));
+  assert.match(raw.points[0].search, /alternate name/);
+
+  for (const mutate of [
+    a => { delete a.coverage.reasons.eligible; }, a => { a.coverage.total = 1; },
+    a => { a.layers[0].points[0].x = 0.2002; }, a => { a.layers[0].points[0].members = ['a', 'missing']; },
+    a => { a.layers[0].points[0].members = ['a', 'a']; }, a => { a.layers[0].parent_sha256 = 'b'.repeat(64); },
+    a => { a.frame.xmax = 0.05; }, a => { a.layers[0].coverage.embedded = 1; },
+    a => { a.points[0].links.pop(); }, a => { a.points[0].links.push(a.points[0].links[0]); },
+    a => { a.source.sha256 = 'invalid'; }
+  ]) {
+    const invalid = structuredClone(asset);
+    mutate(invalid);
+    assert.throws(() => readSet(entry, invalid, null, root));
+  }
+});
+
+test('switching saved modes restores the bookmark and leaves the parent asset cached', async t => {
+  const {entry, asset} = savedFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url.pathname);
+    return new Response(url.pathname.endsWith('/index.json') ? JSON.stringify(index) : bytes);
+  });
+  const loaded = status(detail => detail.count === 1);
+  mountViewer(host);
+  await loaded;
+  const label = locate(node => node.textContent === 'Projection view');
+  const mode = label.children[0];
+  assert.equal(label.hidden, false);
+  assert.equal(mode.value, 'groups');
+  assert.match(locate(node => 'data-map-coverage' in node.attrs).textContent, /1 of 3 shown/);
+  mode.value = 'observations';
+  mode.dispatchEvent(new Event('change'));
+  assert.equal(win.location.searchParams.get('mode'), 'observations');
+  assert.match(locate(node => 'data-map-coverage' in node.attrs).textContent, /total unknown.*Population unreported/);
+  assert.equal(locate(node => node.tag === 'summary').textContent, '2 linked records');
+  win.location.searchParams.delete('mode');
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(mode.value, 'groups');
+  assert.equal(requests.length, 2);
+});
+
 test('set identity, availability, and defaults obey the v1 index contract', () => {
   const planned = {id: 'later', label: 'Future set', modality: 'text', entity_type: 'record',
     status: 'planned', reason: 'No curated cohort yet.'};
