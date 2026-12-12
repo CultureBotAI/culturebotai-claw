@@ -176,8 +176,9 @@ def check_gestures(page, canvas, reset, initial):
     # One 60 px wheel delta and fifteen 4 px deltas have the same magnitude.
     # Use the browser event path for fractional/line/page units; Playwright's
     # physical mouse wheel accepts only CSS-pixel deltas.
-    point = event_position(canvas, initial[0])
     for count, mode in [(1, 0), (15, 0), (1, 1), (1, 2)]:
+        point = event_position(canvas, initial[0])
+        before = canvas.bounding_box()
         canvas.evaluate(
             """(c, [n, mode, x, y]) => {
           const unit = mode === 1 ? parseFloat(getComputedStyle(c).fontSize) : mode === 2 ? c.clientHeight : 1;
@@ -187,7 +188,20 @@ def check_gestures(page, canvas, reset, initial):
             [count, mode, *point],
         )
         expect(page.locator("[data-map-zoom]")).to_have_text("Zoom 115%")
-        assert math.dist(marks(page)[0], initial[0]) < 1
+        after = canvas.bounding_box()
+        assert before == after, (page.viewport_size, count, mode, before, after)
+        distance = math.dist(marks(page)[0], initial[0])
+        assert distance < 1, (
+            page.viewport_size,
+            count,
+            mode,
+            distance,
+            point,
+            before,
+            after,
+            initial[0],
+            marks(page)[0],
+        )
         reset.press("Enter")
     # Use a real drag, but a neutral enclosing page prevents the secondary
     # button from opening an operating-system context menu during the chord.
