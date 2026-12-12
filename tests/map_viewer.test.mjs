@@ -30,7 +30,7 @@ function savedFixture() {
     points: [
       {id: 'a', x: 0.1, y: 0.5, label: 'First', page: 'g1.html', search_terms: ['alternate name'],
         links: [{label: 'Group two', page: 'g2.html'}, {label: 'Group one', page: 'g1.html'}]},
-      {id: 'b', x: 0.3001, y: 0.9, label: 'Second', page: 'g1.html'}],
+      {id: 'b', x: 0.3001, y: 0.9, label: 'Second', page: 'g1.html', links: [{label: 'Group one', page: 'g1.html'}]}],
     layers: [{id: 'groups', label: 'Group centres', entity_type: 'group', parent_sha256: digest,
       aggregation: 'mean-projected-coordinates', coordinate_decimals: 4, coverage: {shown: 1, total: 3},
       points: [{id: 'g1', label: 'Group one', page: 'g1.html', x: 0.2, y: 0.7, members: ['a', 'b']}]}]};
@@ -64,6 +64,30 @@ test('saved coordinate views share a frame and keep source counts and ordered de
   }
 });
 
+test('member means respect decimal precision across finite frames', () => {
+  const {entry, asset} = savedFixture();
+  asset.frame.xmin = -Number.MAX_VALUE;
+  asset.frame.xmax = Number.MAX_VALUE;
+  const group = asset.layers[0].points[0];
+  group.members = ['a'];
+  group.y = asset.points[0].y;
+  asset.points[0].x = 1e16;
+  group.x = 1e16 + 2;
+  assert.throws(() => readSet(entry, asset, null, root), /differs from its members/);
+  group.x = 1e16;
+  assert.doesNotThrow(() => readSet(entry, asset, null, root));
+  group.members.push('b');
+  group.y = 0.7;
+  asset.points[0].x = asset.points[1].x = Number.MAX_VALUE;
+  group.x = Number.MAX_VALUE;
+  assert.doesNotThrow(() => readSet(entry, asset, null, root));
+  asset.points[1].x = -Number.MAX_VALUE;
+  group.x = 0.00005;
+  assert.doesNotThrow(() => readSet(entry, asset, null, root));
+  group.x = 0.00005000000000001;
+  assert.throws(() => readSet(entry, asset, null, root), /differs from its members/);
+});
+
 test('switching saved modes restores the bookmark and leaves the parent asset cached', async t => {
   const {entry, asset} = savedFixture();
   const {host, win, locate, status} = mockBrowser(t);
@@ -82,16 +106,66 @@ test('switching saved modes restores the bookmark and leaves the parent asset ca
   const mode = label.children[0];
   assert.equal(label.hidden, false);
   assert.equal(mode.value, 'groups');
+  const provenance = locate(node => 'data-map-provenance' in node.attrs);
+  assert.match(provenance.children[0].textContent, /mean member positions.*no original-space distance/);
   assert.match(locate(node => 'data-map-coverage' in node.attrs).textContent, /1 of 3 shown/);
   mode.value = 'observations';
   mode.dispatchEvent(new Event('change'));
   assert.equal(win.location.searchParams.get('mode'), 'observations');
   assert.match(locate(node => 'data-map-coverage' in node.attrs).textContent, /total unknown.*Population unreported/);
   assert.equal(locate(node => node.tag === 'summary').textContent, '2 linked records');
+  assert.match(provenance.children[0].textContent, /two-dimensional map approximate/);
+  const single = locate(node => 'data-map-results' in node.attrs).children[1];
+  assert.match(single.children[0].textContent, /Second \(b\)/);
+  assert.equal(single.children[1].textContent, 'Group one');
+  assert.equal(single.children[1].attrs.href, new URL('g1.html', root).href);
+  const canvas = locate(node => 'data-map-canvas' in node.attrs);
+  canvas.clientWidth = 240; canvas.clientHeight = 240;
+  canvas.getBoundingClientRect = () => ({left: 0, top: 0});
+  const drawn = [];
+  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
+  win.dispatchEvent(new Event('resize'));
+  const click = new Event('click');
+  Object.assign(click, {clientX: drawn[1][0] + canvas.clientLeft, clientY: drawn[1][1] + canvas.clientTop});
+  canvas.dispatchEvent(click);
+  const chosen = locate(node => 'data-map-selected' in node.attrs).children[0];
+  assert.equal(chosen.children[1].textContent, 'Group one');
   win.location.searchParams.delete('mode');
   win.dispatchEvent(new Event('popstate'));
   assert.equal(mode.value, 'groups');
   assert.equal(requests.length, 2);
+});
+
+test('switching away from a loading set clears its bookmarked view', async t => {
+  const {entry, asset} = savedFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  const otherBytes = JSON.stringify({...asset, set_id: 'other'});
+  const digest = text => createHash('sha256').update(text).digest('hex');
+  entry.sha256 = digest(bytes);
+  const other = {...entry, id: 'other', path: 'other.json', default_view: 'observations', sha256: digest(otherBytes)};
+  const index = {format_version: 1, default_set: entry.id, sets: [entry, other]};
+  let started, release;
+  const fetching = new Promise(resolve => { started = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname.endsWith('/index.json')) return new Response(JSON.stringify(index));
+    if (url.pathname.endsWith('/other.json')) return new Response(otherBytes);
+    started();
+    await blocked;
+    return new Response(bytes);
+  });
+  win.location.searchParams.set('mode', 'groups');
+  mountViewer(host);
+  await fetching;
+  const loaded = status(detail => detail.count === 2);
+  const select = locate(node => node.textContent === 'Map set').children[0];
+  select.value = other.id;
+  select.dispatchEvent(new Event('change'));
+  release();
+  await loaded;
+  assert.equal(win.location.searchParams.has('mode'), false);
+  assert.equal(locate(node => node.textContent === 'Projection view').children[0].value, 'observations');
 });
 
 test('set identity, availability, and defaults obey the v1 index contract', () => {

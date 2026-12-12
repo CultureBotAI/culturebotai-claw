@@ -110,6 +110,23 @@ function savedPoints(rows, root, frame) {
   });
 }
 
+// Compare the decimal values on a common integer scale. Clearing the denominator
+// keeps the half-unit rounding boundary exact even if the sum would overflow.
+function agreesWithMemberMean(position, members, decimals) {
+  const terms = [position, ...members].map(value => {
+    const [mantissa, exponent = '0'] = String(value).split('e');
+    const [whole, fraction = ''] = mantissa.split('.');
+    return {coefficient: BigInt(whole + fraction), places: fraction.length - Number(exponent)};
+  });
+  const places = terms.reduce((maximum, term) => Math.max(maximum, term.places), decimals);
+  const scaled = terms.map(term => term.coefficient * 10n ** BigInt(places - term.places));
+  const count = BigInt(members.length);
+  let difference = scaled[0] * count;
+  for (let i = 1; i < scaled.length; i++) difference -= scaled[i];
+  const tolerance = count * 10n ** BigInt(places - decimals);
+  return 2n * difference <= tolerance && -2n * difference <= tolerance;
+}
+
 function readSavedCoordinates(set, asset, records, root) {
   check(records === null && set.records === undefined && asset?.format_version === 1 &&
     asset.set_id === set.id && asset.entity_type === set.entity_type && asset.modality === set.modality &&
@@ -145,16 +162,9 @@ function readSavedCoordinates(set, asset, records, root) {
       check(Array.isArray(row.members) && row.members.length && new Set(row.members).size === row.members.length &&
         row.members.every(id => parents.has(id)), 'Invalid parent membership for ' + row.id + '.');
       for (const axis of ['x', 'y']) {
-        // Accumulate scaled terms to allow large coordinates and a midpoint at rounding precision.
-        let mean = 0, compensation = 0;
-        for (const member of row.members) {
-          const term = parents.get(member)[axis] / row.members.length - compensation;
-          const next = mean + term;
-          compensation = (next - mean) - term;
-          mean = next;
-        }
-        const tolerance = 0.5 * 10 ** -layer.coordinate_decimals + Number.EPSILON * Math.max(1, Math.abs(mean));
-        check(Math.abs(row[axis] - mean) <= tolerance, 'Derived position differs from its members for ' + row.id + '.');
+        const coordinates = row.members.map(member => parents.get(member)[axis]);
+        check(agreesWithMemberMean(row[axis], coordinates, layer.coordinate_decimals),
+          'Derived position differs from its members for ' + row.id + '.');
       }
     }
     views.set(layer.id, {points: layerPoints, coverage: savedCoverage(layer.coverage, layerPoints.length, true),
@@ -233,6 +243,14 @@ function recordLink(point) {
 }
 
 function appendRecordLinks(container, point) {
+  if (point.links?.length === 1) {
+    const destination = point.links[0];
+    if (destination.label !== point.label) {
+      const identity = point.label === point.id ? point.id : point.label + ' (' + point.id + ')';
+      container.append(element('span', identity + ' → '), element('a', destination.label, {href: destination.href}));
+      return;
+    }
+  }
   container.append(recordLink(point));
   if (!point.links || point.links.length < 2) return;
   const details = element('details', null);
@@ -328,8 +346,9 @@ export function mountViewer(host) {
     else url.searchParams.delete('q');
     if (index && ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
     else if (index) url.searchParams.delete('set');
-    if (collection?.views?.size > 1) {
-      if (activeSet === ui.select.value && ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
+    if (activeSet && activeSet !== ui.select.value) url.searchParams.delete('mode');
+    else if (collection?.views?.size > 1) {
+      if (ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
       else url.searchParams.delete('mode');
     }
     if (url.href === window.location.href) return;
@@ -447,8 +466,10 @@ export function mountViewer(host) {
     const metricName = dataset.derived ? ' Parent projection input metric is ' : ' Projection input metric is ';
     const metric = textValue(projection?.distance) ? metricName + projection.distance + '.' : '';
     const source = collection.source ? ' Source release ' + collection.source.revision + '.' : '';
-    ui.provenance.replaceChildren(document.createTextNode(fields.join(' · ') + '.' + metric + source +
-      ' Distances in this two-dimensional map approximate relationships in the source data. '));
+    const distances = dataset.derived
+      ? ' Distances compare mean member positions in the parent map. This view supplies no original-space distance or nearest-neighbour index for the groups. '
+      : ' Distances in this two-dimensional map approximate relationships in the source data. ';
+    ui.provenance.replaceChildren(document.createTextNode(fields.join(' · ') + '.' + metric + source + distances));
     const label = textValue(set.provenance?.label) ? set.provenance.label : 'Projection data';
     ui.provenance.append(element('a', label, {href: provenanceURL.href}));
     ui.canvas.hidden = false;
