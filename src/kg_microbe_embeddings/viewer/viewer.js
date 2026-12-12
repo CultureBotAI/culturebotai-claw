@@ -451,6 +451,8 @@ function makeUI(host) {
   const queryLabel = element('label', 'Search map records');
   const query = element('input', null, {type: 'search', autocomplete: 'off'});
   queryLabel.append(query);
+  const clearSearch = element('button', 'Clear unavailable search', {type: 'button'});
+  clearSearch.hidden = true;
   const reset = element('button', 'Reset search', {type: 'button'});
   const facets = element('div', null, {class: 'claw-map-controls', role: 'group', 'aria-label': 'Map filters'});
   facets.hidden = true;
@@ -458,7 +460,7 @@ function makeUI(host) {
   const color = element('select', null, {'data-map-color': ''});
   colorLabel.append(color);
   colorLabel.hidden = true;
-  controls.append(selectLabel, viewLabel, queryLabel, facets, colorLabel, reset);
+  controls.append(selectLabel, viewLabel, queryLabel, clearSearch, facets, colorLabel, reset);
   const legend = element('div', null, {'data-map-legend': ''});
   legend.hidden = true;
   const coverage = element('p', null, {'data-map-coverage': ''});
@@ -475,7 +477,7 @@ function makeUI(host) {
   nav.append(previous, next);
   const provenance = element('p', null, {'data-map-provenance': ''});
   host.replaceChildren(controls, coverage, status, legend, retry, canvas, selected, list, nav, provenance);
-  return {selectLabel, select, viewLabel, view, query, facets, colorLabel, color, legend, reset, coverage, status, retry, canvas, selected, list, nav,
+  return {selectLabel, select, viewLabel, view, query, clearSearch, facets, colorLabel, color, legend, reset, coverage, status, retry, canvas, selected, list, nav,
     previous, next, provenance};
 }
 
@@ -592,6 +594,8 @@ export function mountViewer(host) {
     ui.facets.replaceChildren();
     ui.facets.hidden = true;
     ui.query.disabled = false;
+    ui.query.setAttribute('aria-label', 'Search map records');
+    ui.clearSearch.hidden = true;
     activeColor = unknownColor = null;
     ui.colorLabel.hidden = ui.legend.hidden = true;
     ui.color.replaceChildren();
@@ -713,7 +717,7 @@ export function mountViewer(host) {
       ? ' Showing ' + (start + 1).toLocaleString() + '–' + Math.min(start + pageSize, matches.length).toLocaleString() + '.'
       : '';
     const unavailable = [];
-    if (ui.query.value && dataset.queryAvailable === false) unavailable.push('Search');
+    if (ui.query.value.trim() && dataset.queryAvailable === false) unavailable.push('Search');
     for (const {control, spec} of facetControls.values()) {
       if (control.value && spec.kind === 'unavailable') unavailable.push(spec.label);
     }
@@ -728,7 +732,14 @@ export function mountViewer(host) {
     }
     const query = ui.query.value.toLowerCase().trim();
     const constraints = [...facetControls].filter(([, {control}]) => control.value);
-    matches = dataset.queryAvailable === false && ui.query.value ? [] : dataset.points.filter(point => point.search.includes(query) &&
+    const unavailableQuery = dataset.queryAvailable === false && Boolean(query);
+    if (!unavailableQuery && document.activeElement === ui.clearSearch) (ui.viewLabel.hidden ? ui.reset : ui.view).focus();
+    ui.clearSearch.hidden = !unavailableQuery;
+    ui.facets.hidden = ![...facetControls.values()].some(({spec, control}) => spec.kind !== 'unavailable' || control.value);
+    const active = index.sets.find(item => item.id === activeSet);
+    ui.reset.textContent = active.reset_to_default_view || dataset.colors ? 'Reset map' :
+      ui.facets.hidden ? 'Reset search' : 'Reset search and filters';
+    matches = unavailableQuery ? [] : dataset.points.filter(point => point.search.includes(query) &&
       constraints.every(([key, {control}]) => point.fields.get(key).includes(control.value)));
     page = 0;
     ui.selected.replaceChildren();
@@ -817,11 +828,8 @@ export function mountViewer(host) {
       ui.facets.append(label);
       facetControls.set(spec.key, {control, spec, setValue});
     }
-    ui.facets.hidden = !facetControls.size;
     ui.query.disabled = dataset.queryAvailable === false;
-    const set = index.sets.find(item => item.id === activeSet);
-    ui.reset.textContent = set.reset_to_default_view ? 'Reset map' :
-      facetControls.size ? 'Reset search and filters' : 'Reset search';
+    ui.query.setAttribute('aria-label', ui.query.disabled ? 'Search map records (unavailable in this view)' : 'Search map records');
   }
 
   function showView(id) {
@@ -984,6 +992,12 @@ export function mountViewer(host) {
     catch { /* The record link still works when browser history writes are unavailable. */ }
   });
   ui.query.addEventListener('input', () => { remember(); filter(); });
+  ui.clearSearch.addEventListener('click', () => {
+    ui.query.value = '';
+    remember();
+    filter();
+    (ui.viewLabel.hidden ? ui.reset : ui.view).focus();
+  });
   ui.color.addEventListener('change', () => {
     syncColor(ui.color.value);
     remember();
@@ -994,12 +1008,14 @@ export function mountViewer(host) {
   ui.reset.addEventListener('click', () => {
     ui.query.value = '';
     syncColor(null);
+    const hadFilter = [...facetControls.values()].some(({control}) => control.value);
     for (const facet of facetControls.values()) facet.setValue('');
     const set = index?.sets.find(item => item.id === activeSet);
     const resetView = set?.reset_to_default_view === true;
-    if (resetView && collection?.views) ui.view.value = collection.defaultView;
-    remember(Boolean(facetControls.size || resetView), resetView, true);
-    if (resetView && collection?.views) showView(collection.defaultView);
+    const changeView = resetView && collection?.views && ui.view.value !== collection.defaultView;
+    if (changeView) ui.view.value = collection.defaultView;
+    remember(Boolean(hadFilter || changeView), resetView, true);
+    if (changeView) showView(collection.defaultView);
     else filter();
     (ui.query.disabled ? ui.reset : ui.query).focus();
   });

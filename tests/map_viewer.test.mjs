@@ -163,6 +163,17 @@ test('color legends count the entire view and keep the bookmark and text alterna
     ['Unassessed (10)', 'Unflagged (1)', 'Flagged (1)']);
   assert.equal(results.children.length, 1);
   assert.equal(results.children[0].children.at(-1).textContent, ' · Flag: Flagged');
+  const canvas = locate(node => 'data-map-canvas' in node.attrs);
+  canvas.clientWidth = canvas.clientHeight = 240;
+  canvas.getBoundingClientRect = () => ({left: 0, top: 0});
+  const drawn = [];
+  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
+  win.dispatchEvent(new Event('resize'));
+  const click = new Event('click');
+  Object.assign(click, {clientX: drawn.at(-1)[0] + canvas.clientLeft, clientY: drawn.at(-1)[1] + canvas.clientTop});
+  canvas.dispatchEvent(click);
+  const selected = locate(node => 'data-map-selected' in node.attrs);
+  assert.equal(selected.children[0].children.at(-1).textContent, ' · Flag: Flagged');
   win.location.searchParams.set('color', 'retired');
   win.dispatchEvent(new Event('popstate'));
   assert.equal(color.value, 'retired');
@@ -316,6 +327,9 @@ test('each saved view can declare its own exact ordered substring fields and men
   assert.equal(group.filters.find(spec => spec.key === 'cited').kind, 'unavailable');
   assert.deepEqual(group.points[0].fields.get('cited'), []);
   const profile = entry.view_profiles.groups;
+  profile.search_fields = ['search_terms'];
+  asset.layers[0].points[0].search_terms = ['Existing', 'source terms'];
+  assert.equal(readSet(entry, asset, null, root).views.get('groups').points[0].search, 'existing source terms');
   for (const fields of [['metadata.x.y'], ['label', 'label'], ['undeclared'], 'label']) {
     profile.search_fields = fields;
     assert.throws(() => readSet(entry, asset, null, root), /search fields/);
@@ -368,6 +382,37 @@ test('route histories preserve host keys, native menu order and signed unavailab
   assert.match(locate(node => 'data-map-status' in node.attrs).textContent, /^1 matching records/);
   const other = {...entry, id: 'other'};
   assert.throws(() => readIndex({...index, sets: [entry, other]}), /single-set/);
+});
+
+test('normal reset history follows actual filter or view changes and keeps default-view controls', async t => {
+  const {entry, asset} = layeredFilterFixture();
+  delete entry.history_mode;
+  entry.view_profiles.groups.filters = [];
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const {host, win, locate, pushed, status} = mockBrowser(t);
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?q=group';
+  const ready = status(detail => detail.count === 1);
+  mountViewer(host);
+  await ready;
+  const facetGroup = locate(node => node.attrs['aria-label'] === 'Map filters');
+  assert.equal(facetGroup.hidden, true);
+  const originalControl = locate(node => node.attrs['data-map-filter'] === 'tag');
+  const reset = locate(node => node.textContent === 'Reset map');
+  reset.dispatchEvent(new Event('click'));
+  assert.equal(pushed.length, 0);
+  assert.equal(locate(node => node.attrs['data-map-filter'] === 'tag'), originalControl);
+  const mode = locate(node => node.textContent === 'Projection view').children[0];
+  mode.value = 'observations';
+  mode.dispatchEvent(new Event('change'));
+  assert.equal(facetGroup.hidden, false);
+  reset.dispatchEvent(new Event('click'));
+  assert.equal(pushed.length, 2);
+  assert.equal(mode.value, 'groups');
+  assert.equal(facetGroup.hidden, true);
 });
 
 test('single-view metadata distinguishes repeated, missing, unavailable and false values', () => {
