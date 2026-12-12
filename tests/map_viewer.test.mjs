@@ -18,6 +18,259 @@ const payload = {format_version: 1, set_id: 'text', modality: 'text', entity_typ
 const records = [{id: 'R:1', label: 'First', page: 'record.html?id=1'},
   {id: 'R:2', label: 'Second', page: 'catalogue/R2.html'}];
 
+function savedFixture() {
+  const entry = {id: 'saved', label: 'Observations', status: 'ready', modality: 'text', entity_type: 'observation',
+    point_format: 'saved-coordinates-v1', path: 'saved.json', default_view: 'groups'};
+  const digest = 'a'.repeat(64);
+  const asset = {format_version: 1, set_id: 'saved', modality: 'text', entity_type: 'observation',
+    view_id: 'observations', view_label: 'Observations', source: {revision: '2026-12', sha256: digest},
+    frame: {xmin: 0, xmax: 1, ymin: 0, ymax: 1, y_direction: 'up'},
+    coverage: {shown: 2, embedded: null, eligible: null, total: null,
+      reasons: {embedded: 'Original vectors unavailable', eligible: 'No eligibility roster', total: 'Population unreported'}},
+    points: [
+      {id: 'a', x: 0.1, y: 0.5, label: 'First', page: 'g1.html', search_terms: ['alternate name'],
+        links: [{label: 'Group two', page: 'g2.html'}, {label: 'Group one', page: 'g1.html'}]},
+      {id: 'b', x: 0.3001, y: 0.9, label: 'Second', page: 'g1.html', links: [{label: 'Group one', page: 'g1.html'}]}],
+    layers: [{id: 'groups', label: 'Group centres', entity_type: 'group', parent_sha256: digest,
+      aggregation: 'mean-projected-coordinates', coordinate_decimals: 4, coverage: {shown: 1, total: 3},
+      points: [{id: 'g1', label: 'Group one', page: 'g1.html', x: 0.2, y: 0.7, members: ['a', 'b']}]}]};
+  return {entry, asset};
+}
+
+test('saved coordinate views share a frame and keep source counts and ordered destinations', () => {
+  const {entry, asset} = savedFixture();
+  const saved = readSet(entry, asset, null, root);
+  assert.equal(saved.defaultView, 'groups');
+  assert.deepEqual(saved.bounds, asset.frame);
+  assert.equal(saved.yDown, false);
+  assert.equal(saved.views.get('groups').coverage.total, 3);
+  const raw = saved.views.get('observations');
+  assert.equal(raw.coverage.total, null);
+  assert.equal(raw.points[0].href, new URL('g1.html', root).href);
+  assert.deepEqual(raw.points[0].links.map(link => link.href), ['g2.html', 'g1.html'].map(path => new URL(path, root).href));
+  assert.match(raw.points[0].search, /alternate name/);
+
+  for (const mutate of [
+    a => { delete a.coverage.reasons.eligible; }, a => { a.coverage.total = 1; },
+    a => { a.layers[0].points[0].x = 0.2002; }, a => { a.layers[0].points[0].members = ['a', 'missing']; },
+    a => { a.layers[0].points[0].members = ['a', 'a']; }, a => { a.layers[0].parent_sha256 = 'b'.repeat(64); },
+    a => { a.frame.xmax = 0.05; }, a => { a.layers[0].coverage.embedded = 1; },
+    a => { a.points[0].links.pop(); }, a => { a.points[0].links.push(a.points[0].links[0]); },
+    a => { a.source.sha256 = 'invalid'; }, a => { delete a.layers; a.source.sha256 = [a.source.sha256]; },
+    a => { a.points[0].links = []; }, a => { a.points[0].search_terms = null; },
+    a => { a.projection = 'umap'; }, a => { a.projection = {implementation: '  '}; },
+    a => { a.projection = {method: 123}; }, a => { a.projection = {method: 'PaCMAP', distance: true}; },
+    a => { a.encoder = {name: 2}; }, a => { a.encoder = null; }
+  ]) {
+    const invalid = structuredClone(asset);
+    mutate(invalid);
+    assert.throws(() => readSet(entry, invalid, null, root));
+  }
+  assert.doesNotThrow(() => readSet({...entry, coverage: asset.coverage}, asset, null, root));
+  for (const change of [{records: {}}, {default_view: null}, {coverage: null}, {coverage: asset.layers[0].coverage}]) {
+    assert.throws(() => readSet({...entry, ...change}, asset, null, root));
+  }
+  const empty = {...asset, points: [], layers: [], coverage: {...asset.coverage, shown: 0}};
+  assert.equal(readSet({...entry, default_view: asset.view_id}, empty, null, root).points.length, 0);
+});
+
+test('member means respect decimal precision across finite frames', () => {
+  const {entry, asset} = savedFixture();
+  asset.frame.xmin = -Number.MAX_VALUE;
+  asset.frame.xmax = Number.MAX_VALUE;
+  const group = asset.layers[0].points[0];
+  group.members = ['a'];
+  group.y = asset.points[0].y;
+  asset.points[0].x = 1e16;
+  group.x = 1e16 + 2;
+  assert.throws(() => readSet(entry, asset, null, root), /differs from its members/);
+  group.x = 1e16;
+  assert.doesNotThrow(() => readSet(entry, asset, null, root));
+  group.members.push('b');
+  group.y = 0.7;
+  asset.points[0].x = asset.points[1].x = Number.MAX_VALUE;
+  group.x = Number.MAX_VALUE;
+  assert.doesNotThrow(() => readSet(entry, asset, null, root));
+  asset.points[1].x = -Number.MAX_VALUE;
+  group.x = 0.00005;
+  const saved = readSet(entry, asset, null, root);
+  const position = fitMap(saved.bounds, 300, 200, saved.yDown);
+  assert.deepEqual(saved.views.get('observations').points.map(p => position(p)[0]), [282, 18]);
+  assert.ok(saved.views.get('groups').points.every(p => position(p).every(Number.isFinite)));
+  group.x = 0.00005000000000001;
+  assert.throws(() => readSet(entry, asset, null, root), /differs from its members/);
+});
+
+test('switching saved modes restores the bookmark and leaves the parent asset cached', async t => {
+  const {entry, asset} = savedFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url.pathname);
+    return new Response(url.pathname.endsWith('/index.json') ? JSON.stringify(index) : bytes);
+  });
+  const loaded = status(detail => detail.count === 1);
+  win.location.searchParams.set('mode', 'invalid');
+  mountViewer(host);
+  await loaded;
+  const label = locate(node => node.textContent === 'Projection view');
+  const mode = label.children[0];
+  assert.equal(label.hidden, false);
+  assert.equal(mode.value, 'groups');
+  assert.equal(win.location.searchParams.has('mode'), false);
+  const provenance = locate(node => 'data-map-provenance' in node.attrs);
+  assert.match(provenance.children[0].textContent, /mean member positions.*no original-space distance/);
+  assert.match(locate(node => 'data-map-coverage' in node.attrs).textContent, /1 of 3 shown/);
+  mode.value = 'observations';
+  mode.dispatchEvent(new Event('change'));
+  assert.equal(win.location.searchParams.get('mode'), 'observations');
+  assert.match(locate(node => 'data-map-coverage' in node.attrs).textContent, /total unknown.*Population unreported/);
+  assert.equal(locate(node => node.tag === 'summary').textContent, '2 linked records');
+  assert.match(locate(node => node.tag === 'summary').attrs['aria-label'], /First \(a\)/);
+  const multi = locate(node => 'data-map-results' in node.attrs).children[0];
+  assert.deepEqual(multi.walk().filter(n => n.tag === 'a').map(n => n.textContent), ['Group two', 'Group one']);
+  assert.ok(multi.walk().filter(n => n.tag === 'a').every(n => n.attrs['aria-label'].includes('First (a)')));
+  assert.match(multi.walk().find(n => n.tag === 'a' && n.textContent === 'Group one').attrs['aria-label'], /primary/);
+  assert.equal(multi.walk().find(n => n.textContent === ' (primary)').attrs['aria-hidden'], 'true');
+  assert.match(provenance.children[0].textContent, /two-dimensional map approximate/);
+  const single = locate(node => 'data-map-results' in node.attrs).children[1];
+  assert.match(single.children[0].textContent, /Second \(b\)/);
+  assert.equal(single.children[1].attrs['aria-hidden'], 'true');
+  assert.equal(single.children[2].textContent, 'Group one');
+  assert.equal(single.children[2].attrs.href, new URL('g1.html', root).href);
+  assert.match(single.children[2].attrs['aria-label'], /Second \(b\)/);
+  const canvas = locate(node => 'data-map-canvas' in node.attrs);
+  canvas.clientWidth = 240; canvas.clientHeight = 240;
+  canvas.getBoundingClientRect = () => ({left: 0, top: 0});
+  const drawn = [];
+  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
+  win.dispatchEvent(new Event('resize'));
+  const click = new Event('click');
+  Object.assign(click, {clientX: drawn[1][0] + canvas.clientLeft, clientY: drawn[1][1] + canvas.clientTop});
+  canvas.dispatchEvent(click);
+  const chosen = locate(node => 'data-map-selected' in node.attrs).children[0];
+  assert.equal(chosen.children[2].textContent, 'Group one');
+  assert.equal(chosen.children[2].attrs['aria-label'], single.children[2].attrs['aria-label']);
+  win.location.searchParams.delete('mode');
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(mode.value, 'groups');
+  assert.equal(locate(node => 'data-map-selected' in node.attrs).children.length, 0);
+  assert.equal(requests.length, 2);
+});
+
+test('switching away from a loading set clears its bookmarked view', async t => {
+  const {entry, asset} = savedFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  const otherBytes = JSON.stringify({...asset, set_id: 'other'});
+  const digest = text => createHash('sha256').update(text).digest('hex');
+  entry.sha256 = digest(bytes);
+  const other = {...entry, id: 'other', path: 'other.json', default_view: 'observations', sha256: digest(otherBytes)};
+  const index = {format_version: 1, default_set: entry.id, sets: [entry, other]};
+  let started, release;
+  const fetching = new Promise(resolve => { started = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname.endsWith('/index.json')) return new Response(JSON.stringify(index));
+    if (url.pathname.endsWith('/other.json')) return new Response(otherBytes);
+    started();
+    await blocked;
+    return new Response(bytes);
+  });
+  win.location.searchParams.set('mode', 'groups');
+  mountViewer(host);
+  await fetching;
+  const mode = locate(node => node.textContent === 'Projection view').children[0];
+  mode.dispatchEvent(new Event('change'));
+  assert.equal(win.location.searchParams.get('mode'), 'groups');
+  const loaded = status(detail => detail.count === 2);
+  const select = locate(node => node.textContent === 'Map set').children[0];
+  select.value = other.id;
+  select.dispatchEvent(new Event('change'));
+  release();
+  await loaded;
+  assert.equal(win.location.searchParams.has('mode'), false);
+  assert.equal(locate(node => node.textContent === 'Projection view').children[0].value, 'observations');
+});
+
+test('single-view maps remove stale bookmarks and prior view options', async t => {
+  const {entry, asset} = savedFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const single = {...asset, layers: [], set_id: 'single'};
+  const governed = [{identifier: 'h', label: 'One habitat', x: 0, y: 1, page: 'h.html'}];
+  const counts = {total: 1, eligible: 1, embedded: 1, shown: 1};
+  const data = new Map([['saved.json', asset], ['single.json', single], ['habitat.json', governed]]);
+  const sets = [entry, {...entry, id: 'single', path: 'single.json', default_view: 'observations'},
+    {...set, id: 'habitat', path: 'habitat.json', point_format: 'governed-text-v1', coverage: counts}];
+  for (const item of sets) item.sha256 = createHash('sha256').update(JSON.stringify(data.get(item.path))).digest('hex');
+  data.set('index.json', {format_version: 1, default_set: entry.id, sets});
+  t.mock.method(globalThis, 'fetch', async url => new Response(JSON.stringify(data.get(url.pathname.split('/').pop()))));
+  const initial = status(detail => detail.count === 1);
+  mountViewer(host);
+  await initial;
+  const mode = locate(node => node.textContent === 'Projection view').children[0];
+  assert.equal(mode.children.length, 2);
+  for (const [id, count, options] of [['single', 2, 1], ['habitat', 1, 0]]) {
+    win.location.searchParams.set('set', id);
+    win.location.searchParams.set('mode', 'stale');
+    const loaded = status(detail => detail.count === count);
+    win.dispatchEvent(new Event('popstate'));
+    await loaded;
+    assert.equal(win.location.searchParams.has('mode'), false);
+    assert.equal(mode.children.length, options);
+  }
+});
+
+test('Back restores one exact record link and preserves the host history state', async t => {
+  for (const selected of [false, true]) {
+    await t.test(selected ? 'canvas selection' : 'second result page', async t => {
+      const {entry, asset} = savedFixture();
+      const {host, win, doc, locate, status} = mockBrowser(t);
+      entry.default_view = 'observations';
+      const extra = Array.from({length: 20}, (_, i) => ({...asset.points[1], id: 'row-' + i}));
+      asset.points.unshift(...extra);
+      asset.coverage.shown = asset.points.length;
+      const bytes = JSON.stringify(asset);
+      entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+      const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+      t.mock.method(globalThis, 'fetch', async url => new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+      const marker = {index: indexURL.href, pageURL: win.location.href, point: 'a', href: new URL('g2.html', root).href, selected};
+      win.performance = {getEntriesByType: () => [{type: 'back_forward'}]};
+      history.state = {hostValue: 7, clawMapReturn: marker};
+      const loaded = status(detail => detail.count === asset.points.length);
+      mountViewer(host);
+      await loaded;
+      const link = doc.activeElement;
+      assert.equal(link.href, marker.href);
+      assert.equal(link.closest('details').open, true);
+      assert.equal(link.closest('[data-map-point]').dataset.mapPoint, 'a');
+      assert.equal(locate(node => 'data-map-selected' in node.attrs).contains(link), selected);
+      assert.deepEqual(history.state, {hostValue: 7});
+
+      const click = new Event('click');
+      Object.defineProperties(click, {target: {value: link}, button: {value: 0}});
+      host.dispatchEvent(click);
+      assert.deepEqual(history.state, {hostValue: 7, clawMapReturn: marker});
+      const resumed = new Event('pageshow');
+      Object.defineProperty(resumed, 'persisted', {value: true});
+      win.dispatchEvent(resumed);
+      assert.deepEqual(history.state, {hostValue: 7});
+      const hostArray = ['existing state'];
+      history.state = hostArray;
+      host.dispatchEvent(click);
+      assert.equal(history.state, hostArray);
+      history.state = {hostValue: 7, clawMapReturn: marker};
+      const mode = locate(node => node.textContent === 'Projection view').children[0];
+      mode.value = 'groups';
+      mode.dispatchEvent(new Event('change'));
+      assert.deepEqual(history.state, {hostValue: 7});
+    });
+  }
+});
+
 test('set identity, availability, and defaults obey the v1 index contract', () => {
   const planned = {id: 'later', label: 'Future set', modality: 'text', entity_type: 'record',
     status: 'planned', reason: 'No curated cohort yet.'};
@@ -127,11 +380,22 @@ test('integrity checks use actual bytes for both map and metadata assets', async
 function mockBrowser(t) {
   // This DOM models controls, URLs and text. The pilot exercises actual canvas, CSS and focus in Chrome.
   class Node extends EventTarget {
-    constructor(tag) { super(); this.tag = tag; this.children = []; this.attrs = {}; this.clientWidth = 0; this.clientLeft = 0; this.clientTop = 0; }
-    setAttribute(key, value) { this.attrs[key] = value; }
-    append(...children) { this.children.push(...children); }
-    replaceChildren(...children) { this.children = children; this.textContent = ''; }
+    constructor(tag) { super(); this.tag = tag; this.children = []; this.attrs = {}; this.dataset = {}; this.clientWidth = 0; this.clientLeft = 0; this.clientTop = 0; }
+    setAttribute(key, value) {
+      this.attrs[key] = value;
+      if (key === 'data-map-point') this.dataset.mapPoint = value;
+      if (key === 'href') this.href = value;
+    }
+    append(...children) { for (const child of children) child.parentElement = this; this.children.push(...children); }
+    replaceChildren(...children) { this.children = []; this.append(...children); this.textContent = ''; }
     walk() { return [this, ...this.children.flatMap(child => child.walk())]; }
+    querySelectorAll(tag) { return this.walk().filter(child => child.tag === tag); }
+    contains(node) { return this.walk().includes(node); }
+    closest(selector) {
+      if ((selector === 'a[href]' && this.href) || (selector === '[data-map-point]' && this.dataset.mapPoint) ||
+          selector === this.tag) return this;
+      return this.parentElement?.closest(selector);
+    }
     focus() { doc.activeElement = this; }
   }
   const host = new Node('section');
@@ -143,8 +407,8 @@ function mockBrowser(t) {
   win.location = new URL('https://example.org/Mech/pages/text-map/?other=keep');
   const pushed = [];
   const globals = {document: doc, window: win, history: {
-    state: null, replaceState(_state, _title, url) { win.location = new URL(url); },
-    pushState(_state, _title, url) { pushed.push(url.href); win.location = new URL(url); }
+    state: null, replaceState(state, _title, url) { this.state = state; win.location = new URL(url); },
+    pushState(state, _title, url) { this.state = state; pushed.push(url.href); win.location = new URL(url); }
   }, getComputedStyle: () => ({getPropertyValue: () => ''}), CustomEvent: class extends Event {
     constructor(name, args) { super(name, args); this.detail = args.detail; }
   }};

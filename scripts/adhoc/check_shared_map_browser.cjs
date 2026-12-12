@@ -43,8 +43,9 @@ async function run() {
     fs.createReadStream(source).pipe(res);
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined});
+  let browser;
   try {
+    browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined});
     const phone = device === "phone";
     const page = await browser.newPage({viewport: phone ? {width: 390, height: 844} : {width: 1280, height: 850},
       isMobile: phone, hasTouch: phone, serviceWorkers: "block", colorScheme: "dark"});
@@ -113,6 +114,9 @@ async function run() {
     assert.deepEqual(new Set(colors.drawn), new Set([colors.active, colors.muted]));
     console.log(JSON.stringify({device, browser: browser.version(), points: 3220, pointHash, assets, pointRequests,
       pointDigestCalls: await digests(), hashNavigationRetained: "21–38 of 38", scale, ...colors}));
-  } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+  } finally {
+    try { await browser?.close(); }
+    finally { await new Promise(resolve => server.close(resolve)); }
+  }
 }
 run().catch(error => {console.error(error); process.exitCode = 1;});

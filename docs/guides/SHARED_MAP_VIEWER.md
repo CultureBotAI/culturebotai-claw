@@ -71,6 +71,78 @@ This example shows the subset used for display. Generate the production entry fr
 
 ## Navigation and verification
 
+### Importing saved coordinates and derived views
+
+Use `point_format: saved-coordinates-v1` for a previously published projection.
+The index hashes the complete asset in the same way as a named projection. The
+asset carries the source release and SHA-256 of the original coordinate file,
+the actual encoder and projection when recorded, and the display bounds and
+Y orientation of the original frame. A viewer migration can verify IDs and
+positions against the original files without loading vectors or refitting a model.
+
+The asset declares `format_version: 1`, `set_id`, `modality`, `entity_type`
+and any `representation` from the index. Supply a `view_id` and `view_label`
+for the point population. Each point has `id`, `x`, `y`, `label` and the
+primary relative record `page`. Optional `search_terms` extend the searchable
+text. When a point leads to multiple records, `links` lists all destinations
+in source order as `{label, page}` objects, including the primary one.
+
+A view or layer ID starts with a lowercase ASCII letter and contains up to
+80 lowercase letters, digits, underscores or hyphens. The saved format takes
+labels and destinations directly from each point. Omit the separate index
+`records` field. A supplied `links` list must contain at least one distinct,
+labelled destination and identify the primary page among them. A single link
+opens directly. Multiple links appear once each in source order under a
+disclosure, with the primary destination marked. Back restores the activated
+link when the browser rebuilds the map.
+
+```json
+{
+  "source": {"revision": "2026-12", "sha256": "<SHA-256 of the original coordinate file>"},
+  "frame": {"xmin": 0, "xmax": 1, "ymin": 0, "ymax": 1, "y_direction": "up"},
+  "coverage": {
+    "shown": 994, "embedded": null, "eligible": null, "total": null,
+    "reasons": {
+      "embedded": "The original vector inventory was not published",
+      "eligible": "The source gives no eligibility inventory",
+      "total": "The source enumerates the plotted proteins"
+    }
+  }
+}
+```
+
+Use integer coverage counts when known. Each unknown count needs its own
+reason. A known count must include every population below it. The reader
+continues to require integer coverage on existing named and governed maps.
+If the index entry includes `coverage`, its counts and reasons must agree
+with the parent asset, including when a layer is the default view. A ready
+view can report zero plotted points with explicit coverage. Use a blocked or
+planned set, with its reason, for a population whose coordinates are unavailable.
+Omit optional fields when the source has no value. For a saved encoder, use
+a nonempty name or an object with a nonempty `model` or `name`. A supplied
+projection object includes `implementation` or `method` and may include a
+recorded `distance`.
+
+An optional `layers` array in the same asset presents derived populations on
+the original bounds and axes. Each layer declares its own `id`, `label`,
+`entity_type`, `coverage` with `shown` and `total`, the original
+`parent_sha256`, `aggregation: mean-projected-coordinates`, and
+`coordinate_decimals`. A layer point has the same navigation fields as a
+parent point and a nonempty `members` array of unique parent IDs. The reader
+checks the saved position against its member mean within half a unit at the
+given decimal precision (0 through 12). It compares the decimal values of
+the serialized numbers exactly, including the half-unit boundary. The
+index may set `default_view` to either the
+parent or a derived layer. Switching views updates `?mode=` and reuses the
+verified parent asset. The offline contract tests contain a complete two-view
+fixture. [Reader tests](../../tests/map_viewer.test.mjs)
+
+PathwayMech’s first multi-view pilot uses the text and sequence coordinates
+independently. Test the native filter and colour bookmarks, zoom and drag, and
+the old entry URLs before changing its default public viewer. [Migration baseline](https://github.com/CultureBotAI/PathwayMech/pull/906)
+
+### Shared viewer controls
+
 The viewer fits the complete coordinate extent to the available rectangle with equal pixels per coordinate unit on both axes. It centers the unused space and uses those same screen positions for pointer selection. Named projections retain their positive-Y-up display and the governed text format retains positive Y down. The provenance line identifies the projection input metric when the release supplies one. On-screen separation is a two-dimensional approximation of relationships in the original feature space.
 
 Set IDs, modalities and optional representations follow the v1 registry’s lowercase identifier rules. The entry supplies its entity type, and a hashed named projection must agree with it on modality, entity type and representation. When ready sets exist, choose a ready default. A planned or blocked set needs a reason, including in an all-planned catalogue. A declared record sidecar must decode to an array with metadata for every plotted ID. Invalid metadata enters the load-error and Retry flow.
