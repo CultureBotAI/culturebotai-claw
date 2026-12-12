@@ -93,11 +93,18 @@ def stage(bundle, pages, root, canary):
     (preview / "index.json").write_text(
         json.dumps({"format_version": 1, "sets": [entry], "default_set": entry["id"]})
     )
+    population = (
+        "This canary shows the 11 baker’s yeast records from the 270-point projection."
+        if canary
+        else "This preview shows the full 270-point text projection."
+    )
     (preview / "index.html").write_text(
         '<!doctype html><html lang="en"><meta charset="utf-8"><title>Pathway text map preview</title>'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<link rel="stylesheet" href="viewer.css"><main><h1>Pathway text map preview</h1>'
-        "<p>Filter counts refer to records in this projection. The catalogue contains 330 pathways.</p>"
+        f"<p>{population} The catalogue contains 330 pathways. The pilot offers two pathway "
+        "types, two yeast taxon terms and recorded protein grounding. Option counts use the "
+        "whole displayed projection.</p>"
         '<section aria-label="Pathway text map" data-claw-map data-index="index.json" '
         'data-record-root="../"></section></main><script type="module" src="viewer.js"></script>'
     )
@@ -186,6 +193,7 @@ def compare(browser, origin, width, canary):
             )
             shared.go_back()
             expect(shared.locator("[data-map-status]")).to_have_text("0 matching records.")
+            expect(control).to_be_focused()
             shared.get_by_role("button", name="Reset search and filters").press("Enter")
             expect(shared.locator("[data-map-status]")).to_contain_text(
                 f"{shown} matching records."

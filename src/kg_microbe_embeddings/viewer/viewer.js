@@ -574,6 +574,7 @@ export function mountViewer(host) {
   }
 
   function prepareFilters(params) {
+    const focusedKey = [...facetControls].find(([, control]) => control === document.activeElement)?.[0];
     ui.facets.replaceChildren();
     facetControls.clear();
     for (const spec of dataset.filters || []) {
@@ -600,6 +601,7 @@ export function mountViewer(host) {
     }
     ui.facets.hidden = !facetControls.size;
     ui.reset.textContent = facetControls.size ? 'Reset search and filters' : 'Reset search';
+    facetControls.get(focusedKey)?.focus({preventScroll: true});
   }
 
   function showView(id) {
@@ -711,10 +713,10 @@ export function mountViewer(host) {
           return;
         }
       }
-      if (ui.query.value !== query ||
-          [...facetControls].some(([key, control]) => control.value !== (params.get(key) || ''))) {
+      const filtersChanged = [...facetControls].some(([key, control]) => control.value !== (params.get(key) || ''));
+      if (ui.query.value !== query || filtersChanged) {
         ui.query.value = query;
-        if (dataset && facetControls.size) prepareFilters(params);
+        if (filtersChanged) prepareFilters(params);
         filter();
       }
       if (collection) remember();
