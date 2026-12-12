@@ -162,6 +162,8 @@ test('a compound bookmark uses the same records for counts and links and preserv
   locate(node => node.textContent === 'Reset search and filters').dispatchEvent(new Event('click'));
   assert.equal(win.location.search, '?other=keep');
   assert.deepEqual(resultIds(), ['a', 'b']);
+  assert.equal(locate(node => node.textContent === 'other (0)'), undefined);
+  assert.ok(locate(node => node.textContent === 'report (0)'));
 });
 
 test('switching saved modes restores the bookmark and leaves the parent asset cached', async t => {
@@ -448,9 +450,11 @@ function mockBrowser(t) {
       this.attrs[key] = value;
       if (key === 'data-map-point') this.dataset.mapPoint = value;
       if (key === 'href') this.href = value;
+      if (key === 'value') this.value = value;
     }
     append(...children) { for (const child of children) child.parentElement = this; this.children.push(...children); }
     replaceChildren(...children) { this.children = []; this.append(...children); this.textContent = ''; }
+    remove() { this.parentElement.children = this.parentElement.children.filter(node => node !== this); }
     walk() { return [this, ...this.children.flatMap(child => child.walk())]; }
     querySelectorAll(tag) { return this.walk().filter(child => child.tag === tag); }
     contains(node) { return this.walk().includes(node); }

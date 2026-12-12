@@ -186,15 +186,20 @@ def compare(browser, origin, width, canary):
             shared.goto(f"{origin}/preview/?type=retired&campaign=preview#map")
             expect(shared.locator("[data-map-status]")).to_have_text("0 matching records.")
             control = shared.get_by_role("combobox", name="Pathway type")
+            retired = control.locator('option[value="retired"]')
+            expect(retired).to_have_count(1)
             control.focus()
             control.press("a")
+            expect(retired).to_have_count(0)
             expect(shared.locator("[data-map-status]")).to_contain_text(
                 f"{shown} matching records."
             )
             shared.go_back()
             expect(shared.locator("[data-map-status]")).to_have_text("0 matching records.")
             expect(control).to_be_focused()
+            expect(retired).to_have_count(1)
             shared.get_by_role("button", name="Reset search and filters").press("Enter")
+            expect(retired).to_have_count(0)
             expect(shared.locator("[data-map-status]")).to_contain_text(
                 f"{shown} matching records."
             )

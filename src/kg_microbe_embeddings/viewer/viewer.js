@@ -427,7 +427,7 @@ export function mountViewer(host) {
       const set = index.sets.find(item => item.id === activeSet);
       for (const spec of set.filters || []) url.searchParams.delete(spec.key);
     }
-    for (const [key, control] of facetControls) {
+    for (const [key, {control}] of facetControls) {
       if (activeSet === ui.select.value && control.value) url.searchParams.set(key, control.value);
       else url.searchParams.delete(key);
     }
@@ -524,9 +524,9 @@ export function mountViewer(host) {
       return;
     }
     const query = ui.query.value.toLowerCase().trim();
-    const constraints = [...facetControls].filter(([, control]) => control.value);
+    const constraints = [...facetControls].filter(([, {control}]) => control.value);
     matches = dataset.points.filter(point => point.search.includes(query) &&
-      constraints.every(([key, control]) => point.fields.get(key).includes(control.value)));
+      constraints.every(([key, {control}]) => point.fields.get(key).includes(control.value)));
     page = 0;
     ui.selected.replaceChildren();
     showPage();
@@ -574,7 +574,6 @@ export function mountViewer(host) {
   }
 
   function prepareFilters(params) {
-    const focusedKey = [...facetControls].find(([, control]) => control === document.activeElement)?.[0];
     ui.facets.replaceChildren();
     facetControls.clear();
     for (const spec of dataset.filters || []) {
@@ -585,23 +584,32 @@ export function mountViewer(host) {
       for (const point of dataset.points) {
         for (const value of point.fields.get(spec.key)) counts.set(value, (counts.get(value) || 0) + 1);
       }
-      const selected = params.get(spec.key) || '';
-      if (selected && !counts.has(selected)) counts.set(selected, 0);
       control.append(element('option', 'All (' + dataset.points.length.toLocaleString() + ')', {value: ''}));
       for (const value of [...counts.keys()].sort()) {
         const title = spec.kind === 'boolean' && ['yes', 'no'].includes(value)
           ? (value === 'yes' ? 'Yes' : 'No') : value;
         control.append(element('option', title + ' (' + counts.get(value).toLocaleString() + ')', {value}));
       }
-      control.value = selected;
-      control.addEventListener('change', () => { remember(true); filter(); });
+      let temporary;
+      function setValue(value) {
+        if (temporary && temporary.value !== value) {
+          temporary.remove();
+          temporary = null;
+        }
+        if (value && !counts.has(value) && !temporary) {
+          temporary = element('option', value + ' (0)', {value});
+          control.append(temporary);
+        }
+        control.value = value;
+      }
+      setValue(params.get(spec.key) || '');
+      control.addEventListener('change', () => { setValue(control.value); remember(true); filter(); });
       label.append(control);
       ui.facets.append(label);
-      facetControls.set(spec.key, control);
+      facetControls.set(spec.key, {control, setValue});
     }
     ui.facets.hidden = !facetControls.size;
     ui.reset.textContent = facetControls.size ? 'Reset search and filters' : 'Reset search';
-    facetControls.get(focusedKey)?.focus({preventScroll: true});
   }
 
   function showView(id) {
@@ -713,10 +721,16 @@ export function mountViewer(host) {
           return;
         }
       }
-      const filtersChanged = [...facetControls].some(([key, control]) => control.value !== (params.get(key) || ''));
+      let filtersChanged = false;
+      for (const [key, {control, setValue}] of facetControls) {
+        const value = params.get(key) || '';
+        if (control.value !== value) {
+          setValue(value);
+          filtersChanged = true;
+        }
+      }
       if (ui.query.value !== query || filtersChanged) {
         ui.query.value = query;
-        if (filtersChanged) prepareFilters(params);
         filter();
       }
       if (collection) remember();
@@ -755,7 +769,7 @@ export function mountViewer(host) {
   ui.query.addEventListener('input', () => { remember(); filter(); });
   ui.reset.addEventListener('click', () => {
     ui.query.value = '';
-    for (const control of facetControls.values()) control.value = '';
+    for (const facet of facetControls.values()) facet.setValue('');
     remember(Boolean(facetControls.size), false, true);
     filter();
     ui.query.focus();
