@@ -101,6 +101,81 @@ test('member means respect decimal precision across finite frames', () => {
   assert.throws(() => readSet(entry, asset, null, root), /differs from its members/);
 });
 
+function colorFixture() {
+  const {entry, asset} = savedFixture();
+  entry.default_view = asset.view_id;
+  const colors = [
+    {key: 'class', label: 'Class', fields: ['class', 'alternate'], missing: 'Unclassified'},
+    {key: 'flag', label: 'Flag', fields: ['flag'], missing: 'Unassessed',
+      boolean_labels: {true: 'Flagged', false: 'Unflagged'}},
+  ];
+  entry.view_profiles = {
+    observations: {colors}, groups: {colors: [colors[0]]},
+  };
+  asset.points[0].metadata = {class: 'First', flag: false};
+  asset.points[1].metadata = {alternate: 'Second', flag: true};
+  const additional = Array.from({length: 10}, (_, i) => ({
+    ...asset.points[0], id: 'extra-' + i, metadata: {class: i === 9 ? 'Second' : 'Other ' + i},
+  }));
+  asset.points.push(...additional);
+  asset.coverage.shown = asset.points.length;
+  return {entry, asset};
+}
+
+test('categorical colors preserve mode-specific populations, source-order ties and the top-ten cutoff', () => {
+  const {entry, asset} = colorFixture();
+  const collection = readSet(entry, asset, null, root);
+  const colors = collection.views.get('observations').colors;
+  const categories = colors.get('class');
+  assert.deepEqual([...categories.legend.keys()], ['Second', 'First', ...Array.from({length: 8}, (_, i) => 'Other ' + i)]);
+  assert.deepEqual(categories.legend.get('Second'), {count: 2, color: '#0f766e'});
+  assert.equal(categories.groups.get('extra-8'), 'Other 8');
+  assert.equal(categories.overflow, true);
+  assert.deepEqual([...colors.get('flag').legend.keys()], ['Unassessed', 'Unflagged', 'Flagged']);
+  assert.deepEqual([...collection.views.get('groups').colors.get('class').legend.keys()], ['Unclassified']);
+  for (const invalid of [[], [{}], [{...entry.view_profiles.observations.colors[0], fields: 'class'}]]) {
+    const copy = structuredClone(entry);
+    copy.view_profiles.observations.colors = invalid;
+    assert.throws(() => readSet(copy, asset, null, root), /color/i);
+  }
+  asset.points[0].metadata.flag = 'false';
+  assert.throws(() => readSet(entry, asset, null, root), /color field/i);
+});
+
+test('color legends count the entire view and keep the bookmark and text alternative in sync', async t => {
+  const {entry, asset} = colorFixture();
+  const {host, win, locate, status} = mockBrowser(t);
+  const bytes = JSON.stringify(asset);
+  entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+  const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+  t.mock.method(globalThis, 'fetch', async url =>
+    new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+  win.location.search = '?q=second&color=flag&other=keep';
+  win.location.hash = '#plot';
+  const ready = status(detail => detail.count !== null);
+  mountViewer(host);
+  await ready;
+  const color = locate(node => 'data-map-color' in node.attrs);
+  const legend = locate(node => 'data-map-legend' in node.attrs);
+  const results = locate(node => 'data-map-results' in node.attrs);
+  assert.equal(color.value, 'flag');
+  assert.deepEqual(legend.querySelectorAll('li').map(item => item.children[1].textContent),
+    ['Unassessed (10)', 'Unflagged (1)', 'Flagged (1)']);
+  assert.equal(results.children.length, 1);
+  assert.equal(results.children[0].children.at(-1).textContent, ' · Flag: Flagged');
+  win.location.searchParams.set('color', 'retired');
+  win.dispatchEvent(new Event('popstate'));
+  assert.equal(color.value, 'retired');
+  assert.match(legend.children[0].textContent, /unavailable/);
+  color.value = 'class';
+  color.dispatchEvent(new Event('change'));
+  assert.equal(win.location.searchParams.has('color'), false);
+  assert.equal(win.location.searchParams.get('other'), 'keep');
+  assert.equal(win.location.hash, '#plot');
+  assert.equal(color.children.some(option => option.value === 'retired'), false);
+  assert.equal(legend.querySelectorAll('li').length, 10);
+});
+
 function filteredFixture() {
   const {entry, asset} = savedFixture();
   delete entry.default_view;

@@ -1,6 +1,9 @@
 // CLAW's browser reader for previously computed projections. Each host owns its catalogue.
 const pageSize = 20;
 const plotInset = 18;
+const categoryPalette = ['#0f766e', '#2563eb', '#d97706', '#9333ea', '#dc2626',
+  '#059669', '#4f46e5', '#db2777', '#0284c7', '#65a30d'];
+const overflowColor = '#64748b';
 const checksumPattern = /^[a-f0-9]{64}$/;
 const checksum = value => typeof value === 'string' && checksumPattern.test(value);
 const textValue = value => typeof value === 'string' && value.trim() !== '';
@@ -230,6 +233,42 @@ function agreesWithMemberMean(position, members, decimals) {
   return 2n * difference <= tolerance && -2n * difference <= tolerance;
 }
 
+function readColorModes(rows, specs) {
+  if (specs === undefined) return null;
+  check(Array.isArray(specs) && specs.length > 0, 'Color modes must be a nonempty list.');
+  const modes = new Map();
+  for (const spec of specs) {
+    check(setKey(spec?.key) && !modes.has(spec.key) && textValue(spec.label) && textValue(spec.missing) &&
+      Array.isArray(spec.fields) && spec.fields.length && spec.fields.every(setKey) &&
+      new Set(spec.fields).size === spec.fields.length, 'Invalid or repeated color mode.');
+    const bool = spec.boolean_labels;
+    check(bool === undefined || (bool && typeof bool === 'object' && !Array.isArray(bool) &&
+      textValue(bool.true) && textValue(bool.false) && bool.true !== bool.false), 'Invalid boolean color labels.');
+    const groups = new Map(), counts = new Map();
+    for (const row of rows) {
+      const metadata = row.metadata;
+      check(metadata == null || (typeof metadata === 'object' && !Array.isArray(metadata)),
+        'Invalid saved color metadata.');
+      let group = spec.missing;
+      for (const field of spec.fields) {
+        const value = metadata && Object.hasOwn(metadata, field) ? metadata[field] : null;
+        if (value == null || value === '') continue;
+        check(bool ? typeof value === 'boolean' : textValue(value), 'Invalid color field ' + field + '.');
+        group = bool ? bool[String(value)] : value;
+        break;
+      }
+      groups.set(row.id, group);
+      counts.set(group, (counts.get(group) || 0) + 1);
+    }
+    // Map insertion order breaks frequency ties the same way as the original point order.
+    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    const legend = new Map(ranked.slice(0, categoryPalette.length).map(([group, count], index) =>
+      [group, {count, color: categoryPalette[index]}]));
+    modes.set(spec.key, {label: spec.label, groups, legend, overflow: ranked.length > legend.size});
+  }
+  return modes;
+}
+
 function readSavedCoordinates(set, asset, records, root) {
   check(records === null && set.records === undefined && asset?.format_version === 1 &&
     asset.set_id === set.id && asset.entity_type === set.entity_type && asset.modality === set.modality &&
@@ -296,6 +335,9 @@ function readSavedCoordinates(set, asset, records, root) {
   const defaultView = set.default_view === undefined ? asset.view_id : set.default_view;
   check(!profiles.size || (profiles.size === views.size && [...profiles.keys()].every(id => views.has(id))),
     'Map profiles must match all saved view IDs.');
+  for (const [id, rows] of [[asset.view_id, asset.points], ...(asset.layers || []).map(layer => [layer.id, layer.points])]) {
+    views.get(id).colors = readColorModes(rows, set.view_profiles?.[id]?.colors);
+  }
   check(views.has(defaultView), 'The default coordinate view is missing.');
   return {...views.get(defaultView), views, defaultView, bounds: frame, yDown: frame.y_direction === 'down',
     encoder: asset.encoder, projection: asset.projection, source: asset.source};
@@ -408,7 +450,13 @@ function makeUI(host) {
   const reset = element('button', 'Reset search', {type: 'button'});
   const facets = element('div', null, {class: 'claw-map-controls', role: 'group', 'aria-label': 'Map filters'});
   facets.hidden = true;
-  controls.append(selectLabel, viewLabel, queryLabel, facets, reset);
+  const colorLabel = element('label', 'Color by');
+  const color = element('select', null, {'data-map-color': ''});
+  colorLabel.append(color);
+  colorLabel.hidden = true;
+  controls.append(selectLabel, viewLabel, queryLabel, facets, colorLabel, reset);
+  const legend = element('div', null, {'data-map-legend': ''});
+  legend.hidden = true;
   const coverage = element('p', null, {'data-map-coverage': ''});
   const status = element('p', null, {role: 'status', 'data-map-status': ''});
   const retry = element('button', 'Retry', {type: 'button'});
@@ -422,8 +470,8 @@ function makeUI(host) {
   const next = element('button', 'Next', {type: 'button'});
   nav.append(previous, next);
   const provenance = element('p', null, {'data-map-provenance': ''});
-  host.replaceChildren(controls, coverage, status, retry, canvas, selected, list, nav, provenance);
-  return {selectLabel, select, viewLabel, view, query, facets, reset, coverage, status, retry, canvas, selected, list, nav,
+  host.replaceChildren(controls, coverage, status, legend, retry, canvas, selected, list, nav, provenance);
+  return {selectLabel, select, viewLabel, view, query, facets, colorLabel, color, legend, reset, coverage, status, retry, canvas, selected, list, nav,
     previous, next, provenance};
 }
 
@@ -456,6 +504,7 @@ export function mountViewer(host) {
   let root, indexURL, index, dataset, request, retryLoad, activeSet;
   let collection, provenanceURL;
   const facetControls = new Map();
+  let activeColor = null, unknownColor = null;
   let returningLink = window.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'back_forward'
     ? history.state?.clawMapReturn : null;
   const forcedColors = window.matchMedia?.('(forced-colors: active)');
@@ -502,6 +551,12 @@ export function mountViewer(host) {
       if (activeSet === ui.select.value && control.value) url.searchParams.set(key, control.value);
       else url.searchParams.delete(key);
     }
+    if (dataset?.colors) {
+      const defaultColor = dataset.colors.keys().next().value;
+      if (activeSet === ui.select.value && !resetFilters && ui.color.value !== defaultColor) {
+        url.searchParams.set('color', ui.color.value);
+      } else url.searchParams.delete('color');
+    }
     if (ui.query.value) url.searchParams.set('q', ui.query.value);
     else url.searchParams.delete('q');
     if (index && !selectedSet?.preserve_set_param) {
@@ -527,6 +582,10 @@ export function mountViewer(host) {
     ui.facets.replaceChildren();
     ui.facets.hidden = true;
     ui.query.disabled = false;
+    activeColor = unknownColor = null;
+    ui.colorLabel.hidden = ui.legend.hidden = true;
+    ui.color.replaceChildren();
+    ui.legend.replaceChildren();
     ui.reset.textContent = 'Reset search';
     matches = [];
     hits = [];
@@ -567,7 +626,55 @@ export function mountViewer(host) {
       for (const point of dataset.points) if (!matching.has(point)) dot(point, false);
     }
     ctx.fillStyle = active;
-    for (const point of matches) dot(point, true);
+    for (const point of matches) {
+      if (activeColor && !forcedColors?.matches) {
+        ctx.fillStyle = activeColor.legend.get(activeColor.groups.get(point.id))?.color || overflowColor;
+      }
+      dot(point, true);
+    }
+  }
+
+  function syncColor(requested) {
+    if (!dataset?.colors) return;
+    const colors = dataset.colors;
+    const key = requested || colors.keys().next().value;
+    activeColor = colors.get(key) || null;
+    unknownColor?.remove();
+    unknownColor = null;
+    ui.legend.replaceChildren();
+    if (!activeColor) {
+      unknownColor = element('option', 'Unavailable: ' + key, {value: key});
+      ui.color.append(unknownColor);
+      ui.legend.append(element('p', 'This color choice is unavailable. Points are shown in one color.'));
+    } else {
+      const list = element('ul', null, {'aria-label': activeColor.label + ' across the whole view'});
+      for (const [group, entry] of activeColor.legend) {
+        const item = element('li', null);
+        const swatch = element('span', null, {class: 'claw-map-swatch', 'aria-hidden': 'true',
+          style: 'background-color:' + entry.color});
+        item.append(swatch, document.createTextNode(group + ' (' + entry.count + ')'));
+        list.append(item);
+      }
+      ui.legend.append(element('p', 'Colors across all ' + dataset.points.length.toLocaleString() + ' plotted records'), list);
+      if (activeColor.overflow) ui.legend.append(element('p', 'Additional categories appear in the record list.'));
+    }
+    ui.color.value = key;
+  }
+
+  function prepareColors(params) {
+    ui.color.replaceChildren();
+    ui.legend.replaceChildren();
+    unknownColor = activeColor = null;
+    ui.colorLabel.hidden = ui.legend.hidden = !dataset.colors;
+    if (!dataset.colors) return;
+    ui.reset.textContent = 'Reset map';
+    for (const [key, choice] of dataset.colors) ui.color.append(element('option', choice.label, {value: key}));
+    syncColor(params.get('color'));
+  }
+
+  function recordLabel(item, point) {
+    appendRecordLinks(item, point);
+    if (activeColor) item.append(element('span', ' · ' + activeColor.label + ': ' + activeColor.groups.get(point.id)));
   }
 
   function showPage() {
@@ -575,7 +682,7 @@ export function mountViewer(host) {
     ui.list.replaceChildren();
     for (const point of matches.slice(start, start + pageSize)) {
       const item = element('li', null, {'data-map-point': point.id});
-      appendRecordLinks(item, point);
+      recordLabel(item, point);
       ui.list.append(item);
     }
     const focused = document.activeElement;
@@ -615,7 +722,7 @@ export function mountViewer(host) {
 
   function selectPoint(point) {
     const item = element(point.links?.length > 1 ? 'div' : 'p', null, {'data-map-point': point.id});
-    appendRecordLinks(item, point);
+    recordLabel(item, point);
     ui.selected.append(item);
   }
 
@@ -710,6 +817,7 @@ export function mountViewer(host) {
       dataset = {...collection, ...selected, derived: Boolean(selected.derived)};
     } else dataset = collection;
     prepareFilters(new URL(window.location.href).searchParams);
+    prepareColors(new URL(window.location.href).searchParams);
     const {coverage, projection, encoder} = dataset;
     const format = number => number.toLocaleString();
     const counts = [coverage.total === null ? format(coverage.shown) + ' shown' :
@@ -818,7 +926,10 @@ export function mountViewer(host) {
           filtersChanged = true;
         }
       }
-      if (ui.query.value !== query || filtersChanged) {
+      const newColor = dataset?.colors && (params.get('color') || dataset.colors.keys().next().value);
+      const colorChanged = newColor && newColor !== ui.color.value;
+      if (colorChanged) syncColor(newColor);
+      if (ui.query.value !== query || filtersChanged || colorChanged) {
         ui.query.value = query;
         filter();
       }
@@ -856,8 +967,16 @@ export function mountViewer(host) {
     catch { /* The record link still works when browser history writes are unavailable. */ }
   });
   ui.query.addEventListener('input', () => { remember(); filter(); });
+  ui.color.addEventListener('change', () => {
+    syncColor(ui.color.value);
+    remember();
+    ui.selected.replaceChildren();
+    showPage();
+    draw();
+  });
   ui.reset.addEventListener('click', () => {
     ui.query.value = '';
+    syncColor(null);
     for (const facet of facetControls.values()) facet.setValue('');
     const set = index?.sets.find(item => item.id === activeSet);
     const resetView = set?.reset_to_default_view === true;
