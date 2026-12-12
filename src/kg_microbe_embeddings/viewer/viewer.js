@@ -527,23 +527,33 @@ function canvasPosition(canvas, event) {
 // the viewport so zoom does not jump when a responsive canvas changes size.
 function createViewport(canvas, draw, pointsAt) {
   const controls = element('div', null, {class: 'claw-map-controls', role: 'group', 'aria-label': 'Map viewport'});
-  const scaleLabel = element('span', null, {'aria-live': 'polite', 'data-map-zoom': ''});
+  const scaleLabel = element('span', null, {'data-map-zoom': ''});
+  const feedback = element('span', null, {role: 'status', 'data-map-viewport-status': ''});
   const hover = element('p', null, {'data-map-hover': '', 'aria-hidden': 'true'});
   canvas.before(controls);
   canvas.after(hover);
   let enabled = false, zoom = 1, offsetX = 0, offsetY = 0;
-  let drag = null, suppressClick = false;
+  let drag = null, suppressedPointer = null;
 
   function updateScale() {
     scaleLabel.textContent = 'Zoom ' + Math.round(zoom * 100) + '%';
+    zoomIn.setAttribute('aria-disabled', String(zoom === 8));
+    zoomOut.setAttribute('aria-disabled', String(zoom === 0.5));
+  }
+  function announcePosition() {
+    const horizontal = Math.round(Math.abs(offsetX) * 100), vertical = Math.round(Math.abs(offsetY) * 100);
+    const x = horizontal + '% ' + (offsetX > 0 ? 'left' : 'right');
+    const y = vertical + '% ' + (offsetY > 0 ? 'up' : 'down');
+    feedback.textContent = 'View center ' + ([horizontal && x, vertical && y].filter(Boolean).join(', ') || 'at origin') + '.';
   }
   function reset() {
     zoom = 1;
     offsetX = offsetY = 0;
     hover.textContent = '';
+    feedback.textContent = '';
     updateScale();
   }
-  function zoomBy(factor, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
+  function zoomBy(factor, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2, announce = true) {
     const next = Math.min(8, Math.max(0.5, zoom * factor));
     if (next === zoom || !canvas.clientWidth || !canvas.clientHeight) return;
     const ratio = next / zoom;
@@ -552,31 +562,40 @@ function createViewport(canvas, draw, pointsAt) {
     zoom = next;
     hover.textContent = '';
     updateScale();
+    feedback.textContent = announce ? scaleLabel.textContent +
+      (zoom === 8 ? '. Maximum zoom.' : zoom === 0.5 ? '. Minimum zoom.' : '.') : '';
     draw();
   }
   function button(label, action) {
     const node = element('button', label, {type: 'button'});
     node.addEventListener('click', action);
     controls.append(node);
+    return node;
   }
-  button('Zoom in', () => zoomBy(1.5));
-  button('Zoom out', () => zoomBy(1 / 1.5));
+  const zoomIn = button('Zoom in', () => zoomBy(1.5));
+  const zoomOut = button('Zoom out', () => zoomBy(1 / 1.5));
   for (const [label, dx, dy] of [['left', -1, 0], ['right', 1, 0], ['up', 0, -1], ['down', 0, 1]]) {
     button('Pan ' + label, () => {
       // Direction names describe movement of the viewport over the map.
       offsetX -= dx / 5;
       offsetY -= dy / 5;
       hover.textContent = '';
+      announcePosition();
       draw();
     });
   }
-  button('Reset viewport', () => { reset(); draw(); });
-  controls.append(scaleLabel);
+  button('Reset viewport', () => { reset(); feedback.textContent = 'Viewport centered. Zoom 100%.'; draw(); });
+  controls.append(scaleLabel, feedback);
   canvas.addEventListener('wheel', event => {
     if (!enabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         !event.deltaY || !event.cancelable) return;
     event.preventDefault();
-    zoomBy(event.deltaY < 0 ? 1.15 : 1 / 1.15, ...canvasPosition(canvas, event));
+    // Normalize device units before scaling. Splitting one trackpad gesture
+    // into many small pixel deltas leaves its total zoom unchanged.
+    const unit = event.deltaMode === 1 ? parseFloat(getComputedStyle(canvas).fontSize) || 16 :
+      event.deltaMode === 2 ? canvas.clientHeight : 1;
+    const pixels = Math.min(2000, Math.max(-2000, event.deltaY * unit));
+    zoomBy(1.15 ** (-pixels / 60), ...canvasPosition(canvas, event), false);
   }, {passive: false});
   function finishDrag() {
     const previous = drag;
@@ -584,19 +603,28 @@ function createViewport(canvas, draw, pointsAt) {
     if (previous && canvas.hasPointerCapture(previous.id)) canvas.releasePointerCapture(previous.id);
   }
   canvas.addEventListener('pointerdown', event => {
-    suppressClick = false;
     if (!enabled || event.pointerType !== 'mouse' || event.button !== 0 || !event.isPrimary) return;
-    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, offsetX, offsetY};
+    event.preventDefault();
+    suppressedPointer = null;
+    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, moved: false};
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', event => {
     if (!enabled || event.pointerType !== 'mouse') return;
     if (drag && drag.id === event.pointerId) {
+      if (!(event.buttons & 1) || !canvas.clientWidth || !canvas.clientHeight) {
+        if (drag.moved) announcePosition();
+        finishDrag();
+        return;
+      }
       const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-      drag.moved = suppressClick = true;
-      offsetX = drag.offsetX + dx / canvas.clientWidth;
-      offsetY = drag.offsetY + dy / canvas.clientHeight;
+      drag.moved = true;
+      suppressedPointer = drag.id;
+      offsetX += dx / canvas.clientWidth;
+      offsetY += dy / canvas.clientHeight;
+      drag.x = event.clientX;
+      drag.y = event.clientY;
       hover.textContent = '';
       draw();
     } else {
@@ -607,22 +635,38 @@ function createViewport(canvas, draw, pointsAt) {
     }
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    canvas.addEventListener(type, event => { if (drag?.id === event.pointerId) finishDrag(); });
+    canvas.addEventListener(type, event => {
+      if (drag?.id !== event.pointerId) return;
+      if (type !== 'pointerup') suppressedPointer = null;
+      if (drag.moved) announcePosition();
+      finishDrag();
+    });
   }
   canvas.addEventListener('pointerleave', () => { hover.textContent = ''; });
+  window.addEventListener('pagehide', () => {
+    hover.textContent = '';
+    suppressedPointer = null;
+    finishDrag();
+  });
   controls.hidden = hover.hidden = true;
   return {
     get enabled() { return enabled; },
     enable(value) {
       enabled = value;
       controls.hidden = hover.hidden = !enabled;
+      canvas.toggleAttribute('data-map-pannable', enabled);
       finishDrag();
-      suppressClick = false;
+      suppressedPointer = null;
       reset();
     },
     reset,
     clearHover() { hover.textContent = ''; },
-    allowClick() { const allow = !suppressClick; suppressClick = false; return allow; },
+    allowClick(event) {
+      if (suppressedPointer === null ||
+          !(event.pointerId === suppressedPointer || (event.pointerId == null && event.detail > 0))) return true;
+      suppressedPointer = null;
+      return false;
+    },
     project(x, y, w, h) {
       return [(x - w / 2) * zoom + (0.5 + offsetX) * w, (y - h / 2) * zoom + (0.5 + offsetY) * h];
     },
@@ -1132,7 +1176,7 @@ export function mountViewer(host) {
     return selected;
   }
   ui.canvas.addEventListener('click', event => {
-    if (viewport?.enabled && !viewport.allowClick()) return;
+    if (viewport?.enabled && !viewport.allowClick(event)) return;
     const selected = pointsAt(event);
     ui.selected.replaceChildren();
     for (const point of selected) selectPoint(point);

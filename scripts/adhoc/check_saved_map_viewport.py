@@ -48,7 +48,14 @@ def stage(root, text_pages):
     a, b = data["points"]
     data["points"].extend(
         [
-            {**b, "id": "b2", "label": "Appendix", "page": "b2.html"},
+            {
+                **b,
+                "id": "b2",
+                "x": 0.76,
+                "label": "Appendix",
+                "page": "b2.html",
+                "metadata": {**b["metadata"], "theme": "Light"},
+            },
             {
                 **a,
                 "id": "many",
@@ -69,6 +76,49 @@ def stage(root, text_pages):
     entries = json.loads(index.read_bytes())
     entries["sets"][0]["sha256"] = hashlib.sha256(asset.read_bytes()).hexdigest()
     index.write_text(json.dumps(entries))
+    # Keep the direct/crowded canary small. A second route exercises a return
+    # to page two of a longer native list with the same viewer and source frame.
+    paged = pages / "paged"
+    shutil.copytree(directory, paged)
+    expanded = data["points"] + [
+        {**a, "id": f"entry-{i}", "page": "a.html", "x": 0.05, "y": 0.05} for i in range(22)
+    ]
+    payload = {
+        **data,
+        "points": expanded,
+        "coverage": dict.fromkeys(data["coverage"], len(expanded)),
+    }
+    raw = json.dumps(payload).encode()
+    (paged / "coordinates.json").write_bytes(raw)
+    entry = {**entries["sets"][0], "sha256": hashlib.sha256(raw).hexdigest()}
+    (paged / "index.json").write_text(json.dumps({**entries, "sets": [entry]}))
+    legacy = pages / "legacy"
+    legacy.mkdir()
+    (legacy / "index.html").write_text(host.read_text())
+    coverage = dict.fromkeys(data["coverage"], 1)
+    raw = json.dumps(
+        {
+            "format_version": 1,
+            "set_id": "legacy",
+            "modality": "text",
+            "entity_type": "record",
+            "coverage": coverage,
+            "points": [["r", 0, 0]],
+        }
+    ).encode()
+    (legacy / "coordinates.json").write_bytes(raw)
+    legacy_set = {
+        "id": "legacy",
+        "label": "Legacy",
+        "status": "ready",
+        "entity_type": "record",
+        "modality": "text",
+        "path": "coordinates.json",
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    (legacy / "index.json").write_text(
+        json.dumps({"format_version": 1, "sets": [legacy_set], "default_set": "legacy"})
+    )
     if text_pages:
         # Use the original text release, host adapter, and route. Only its viewer
         # files and the explicit opt-in attribute differ inside this local copy.
@@ -97,7 +147,80 @@ def event_position(canvas, point):
     return [box["x"] + borders[0] + point[0], box["y"] + borders[1] + point[1]]
 
 
-def verify(browser, origin, width, dpr, text, canary):
+def check_return(page, link, cached):
+    destination = link.get_attribute("href")
+    link.press("Enter")
+    expect(page).to_have_url(destination)
+    page.go_back()
+    expect(link).to_be_focused()
+    assert page.evaluate("window.mapPersisted") is cached
+    assert page.evaluate("history.state?.clawMapReturn == null")
+    expect(page.locator("[data-map-hover]")).to_be_empty()
+
+
+def wheel_up(page, canvas):
+    # CDP reports different CSS pixel deltas at high device scale. Compare
+    # against the event actually delivered by Chromium on this surface.
+    canvas.evaluate("""c => {window.receivedWheel = null; c.addEventListener('wheel',
+      e => window.receivedWheel = [e.deltaY, e.deltaMode], {once:true, passive:true});}""")
+    page.mouse.wheel(0, -60)
+    page.wait_for_function("Array.isArray(window.receivedWheel)")
+    delta, mode = page.evaluate("window.receivedWheel")
+    assert delta < 0 and mode == 0
+    value = f"Zoom {round(100 * 1.15 ** (-delta / 60))}%"
+    expect(page.locator("[data-map-zoom]")).to_have_text(value)
+    return value
+
+
+def check_gestures(page, canvas, reset, initial):
+    # One 60 px wheel delta and fifteen 4 px deltas have the same magnitude.
+    # Use the browser event path for fractional/line/page units; Playwright's
+    # physical mouse wheel accepts only CSS-pixel deltas.
+    point = event_position(canvas, initial[0])
+    for count, mode in [(1, 0), (15, 0), (1, 1), (1, 2)]:
+        canvas.evaluate(
+            """(c, [n, mode, x, y]) => {
+          const unit = mode === 1 ? parseFloat(getComputedStyle(c).fontSize) : mode === 2 ? c.clientHeight : 1;
+          for(let i=0;i<n;i++) c.dispatchEvent(new WheelEvent('wheel', {cancelable:true,
+            clientX:x, clientY:y, deltaY:-60/(n*unit), deltaMode:mode}));
+        }""",
+            [count, mode, *point],
+        )
+        expect(page.locator("[data-map-zoom]")).to_have_text("Zoom 115%")
+        assert math.dist(marks(page)[0], initial[0]) < 1
+        reset.press("Enter")
+    # Use a real drag, but a neutral enclosing page prevents the secondary
+    # button from opening an operating-system context menu during the chord.
+    canvas.evaluate("c=>c.addEventListener('contextmenu', e=>e.preventDefault(), {once:true})")
+    point = event_position(canvas, initial[0])
+    page.mouse.move(*point)
+    page.mouse.down()
+    page.mouse.move(point[0] + 8, point[1] + 6)
+    wheel_up(page, canvas)
+    before = marks(page)[0]
+    page.mouse.move(point[0] + 12, point[1] + 8)
+    assert math.dist(marks(page)[0], [before[0] + 4, before[1] + 2]) < 1
+    page.mouse.down(button="right")
+    page.mouse.up(button="left")
+    held = marks(page)
+    page.mouse.move(point[0] + 28, point[1] + 16)
+    assert marks(page) == held
+    page.mouse.up(button="right")
+    reset.press("Enter")
+    point = event_position(canvas, initial[0])
+    page.mouse.move(*point)
+    page.mouse.down()
+    page.mouse.move(point[0] + 20, point[1] + 7)
+    canvas.dispatch_event(
+        "pointerdown", {"pointerType": "touch", "pointerId": 29, "isPrimary": False}
+    )
+    page.mouse.up()
+    assert page.url.split("?")[0].endswith("index.html")
+    reset.press("Enter")
+    assert canvas.evaluate("c=>getComputedStyle(c).userSelect") == "none"
+
+
+def verify(browser, origin, width, dpr, text, canary, cached=False):
     phone = width < 500
     with browser.new_context(
         viewport={"width": width, "height": 844},
@@ -109,6 +232,7 @@ def verify(browser, origin, width, dpr, text, canary):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.add_init_script("""window.visibleMarks = [];
+          addEventListener('pageshow', e => window.mapPersisted = e.persisted);
           const transform = CanvasRenderingContext2D.prototype.setTransform;
           CanvasRenderingContext2D.prototype.setTransform = function(...args) {
             if (this.canvas.hasAttribute('data-map-canvas')) window.visibleMarks = [];
@@ -132,7 +256,7 @@ def verify(browser, origin, width, dpr, text, canary):
             "els => els.map(e=>e.dataset.mapPoint)"
         )
         initial = marks(page)
-        assert len(initial) == 4 and initial[1] == initial[2]
+        assert len(initial) == 4 and 0 < math.dist(initial[1], initial[2]) < 12
         assert page.evaluate(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         )
@@ -147,8 +271,7 @@ def verify(browser, origin, width, dpr, text, canary):
                 key,
             ), key
         expect(zoom).to_have_text("Zoom 100%")
-        page.mouse.wheel(0, -60)
-        expect(zoom).to_have_text("Zoom 115%")
+        zoom_at_open = wheel_up(page, canvas)
         assert math.dist(marks(page)[0], initial[0]) < 1
         page.mouse.down()
         page.mouse.move(pointer[0] + 25, pointer[1] + 13, steps=5)
@@ -161,13 +284,25 @@ def verify(browser, origin, width, dpr, text, canary):
         expect(page.locator("p")).to_have_text("a")
         page.go_back()
         expect(selected.locator("a")).to_be_focused()
-        expect(zoom).to_have_text("Zoom 115%")
+        assert page.evaluate("window.mapPersisted") is cached
+        assert page.evaluate("history.state?.clawMapReturn == null")
+        expect(hover).to_be_empty()
+        expect(zoom).to_have_text(zoom_at_open)
         assert math.dist(marks(page)[0], moved) < 1
         reset = controls.get_by_role("button", name="Reset viewport")
         reset.press("Enter")
         expect(reset).to_be_focused()
         assert marks(page) == initial and page.url == route
         if not canary:
+            check_gestures(page, canvas, reset, initial)
+            page.locator("[data-map-color]").select_option("theme")
+            expect(page.locator("[data-map-legend]")).to_contain_text("Light")
+            page.mouse.move(*event_position(canvas, initial[1]))
+            expect(hover).to_have_text("2 nearby points. Click to choose.")
+            # Move farther than the 12 px tolerance from both crowded centers.
+            x, y = event_position(canvas, initial[1])
+            page.mouse.move(x, y - 14)
+            expect(hover).to_be_empty()
             for index, expected in [(1, ["b", "b2"]), (3, ["many"])]:
                 page.mouse.click(*event_position(canvas, initial[index]))
                 assert (
@@ -176,31 +311,70 @@ def verify(browser, origin, width, dpr, text, canary):
                     )
                     == expected
                 )
-                assert page.url == route
+                assert page.url.split("?")[0] == route.split("?")[0]
+                if index == 1:
+                    check_return(page, selected.locator('[data-map-point="b2"] a'), cached)
             selected.locator("summary").press("Enter")
             assert selected.locator("a").evaluate_all(
                 "els=>els.map(e=>new URL(e.href).pathname.split('/').at(-1))"
             ) == ["a.html", "b.html"]
+            check_return(page, selected.locator("a").last, cached)
             for label, expected in [("Zoom in", "Zoom 800%"), ("Zoom out", "Zoom 50%")]:
                 button = controls.get_by_role("button", name=label)
-                for _ in range(11):
+                for _ in range(12):
+                    if button.get_attribute("aria-disabled") == "true":
+                        break
                     button.press("Enter")
                 expect(zoom).to_have_text(expected)
+                expect(button).to_have_attribute("aria-disabled", "true")
+                expect(page.locator("[data-map-viewport-status]")).to_contain_text("imum zoom")
             reset.press("Enter")
-            controls.get_by_role("button", name="Pan right").press("Enter")
-            assert marks(page)[0][0] < initial[0][0]
+            for direction, axis, sign in [
+                ("right", 0, -1),
+                ("left", 0, 1),
+                ("up", 1, 1),
+                ("down", 1, -1),
+            ]:
+                controls.get_by_role("button", name="Pan " + direction).press("Enter")
+                assert (marks(page)[0][axis] - initial[0][axis]) * sign > 0
+                expect(page.locator("[data-map-viewport-status]")).to_contain_text(
+                    "20% " + direction
+                )
+                reset.press("Enter")
+                expect(page.locator("[data-map-viewport-status]")).to_have_text(
+                    "Viewport centered. Zoom 100%."
+                )
+            controls.get_by_role("button", name="Zoom in").press("Enter")
+            page.get_by_role("searchbox").fill("Intro")
+            expect(status).to_contain_text("1 matching record")
+            expect(zoom).to_have_text("Zoom 150%")
             reset.press("Enter")
+            expect(status).to_contain_text("1 matching record")
+            page.get_by_role("searchbox").fill("")
             assert source_order == page.locator("[data-map-results] > li").evaluate_all(
                 "els => els.map(e=>e.dataset.mapPoint)"
             )
             if phone:
+                page.touchscreen.tap(*event_position(canvas, initial[0]))
+                page.wait_for_url("**/a.html")
+                page.go_back()
+                expect(selected.locator("a")).to_be_focused()
                 assert canvas.evaluate("c=>getComputedStyle(c).touchAction") == "auto"
                 point = event_position(canvas, initial[0])
                 client = context.new_cdp_session(page)
                 before_scroll = page.evaluate("scrollY")
+                remaining = page.evaluate(
+                    "document.scrollingElement.scrollHeight - innerHeight - scrollY"
+                )
+                assert max(before_scroll, remaining) > 10
                 client.send(
                     "Input.synthesizeScrollGesture",
-                    {"x": point[0], "y": point[1], "yDistance": -95, "gestureSourceType": "touch"},
+                    {
+                        "x": point[0],
+                        "y": point[1],
+                        "yDistance": 95 if before_scroll > remaining else -95,
+                        "gestureSourceType": "touch",
+                    },
                 )
                 page.wait_for_function("previous => scrollY !== previous", arg=before_scroll)
                 expect(zoom).to_have_text("Zoom 100%")
@@ -223,6 +397,18 @@ def verify(browser, origin, width, dpr, text, canary):
             page.mouse.click(*event_position(canvas, marks(page)[0]))
             expect(selected.locator("a")).to_be_visible()
             assert "original.html" in page.url
+            page.goto(origin + "/Mech/pages/legacy/index.html")
+            expect(status).to_contain_text("1 matching record")
+            expect(controls).to_be_hidden()
+            page.goto(route.replace("/documents/index", "/paged/index"))
+            expect(status).to_contain_text("26 matching records")
+            controls.get_by_role("button", name="Zoom in").press("Enter")
+            page.get_by_role("button", name="Next").press("Enter")
+            second_page = page.locator("[data-map-results] > li").first
+            row_id = second_page.get_attribute("data-map-point")
+            check_return(page, second_page.locator("a"), cached)
+            expect(second_page).to_have_attribute("data-map-point", row_id)
+            expect(zoom).to_have_text("Zoom 150%")
         if text:
             page.goto(
                 origin + "/PathwayMech/pages/map.html?grounding=no&from=viewport#main-content"
@@ -242,6 +428,7 @@ def verify(browser, origin, width, dpr, text, canary):
             "neutral_records": len(initial),
             "text_records": 9 if text else None,
             "mode": "canary" if canary else "matrix",
+            "bfcache": cached,
             "browser": browser.version,
         }
 
@@ -270,6 +457,11 @@ def main():
                     verify(browser, origin, w, dpr, bool(args.text_pages), args.canary)
                     for w, dpr in widths
                 ]
+                if not args.canary:
+                    with playwright.chromium.launch(
+                        channel="chrome", ignore_default_args=["--disable-back-forward-cache"]
+                    ) as cached:
+                        results.append(verify(cached, origin, 1280, 1, False, False, cached=True))
         finally:
             server.shutdown()
             worker.join()
