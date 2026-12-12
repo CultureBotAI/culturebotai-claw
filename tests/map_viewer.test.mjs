@@ -6,7 +6,7 @@ import {test} from 'node:test';
 // The deployed .js file is a browser ES module. Import it with identical semantics on Node 18+.
 const location = new URL('../src/kg_microbe_embeddings/viewer/viewer.js', import.meta.url);
 const source = await readFile(location);
-const {mountViewer, readIndex, readSet, readJSON, sitePath} = await import('data:text/javascript;base64,' + source.toString('base64'));
+const {fitMap, mountViewer, readIndex, readSet, readJSON, sitePath} = await import('data:text/javascript;base64,' + source.toString('base64'));
 const root = new URL('https://example.org/Mech/pages/');
 const indexURL = new URL('text-map/index.json', root);
 const coverage = {total: 4, eligible: 3, embedded: 3, shown: 2};
@@ -17,15 +17,26 @@ const payload = {format_version: 1, set_id: 'text', modality: 'text', entity_typ
 const records = [{id: 'R:1', label: 'First', page: 'record.html?id=1'},
   {id: 'R:2', label: 'Second', page: 'catalogue/R2.html'}];
 
-test('two independent sets and a blocked entry obey the v1 index contract', () => {
+test('set identity, availability, and defaults obey the v1 index contract', () => {
+  const planned = {id: 'later', label: 'Future set', modality: 'text', entity_type: 'record',
+    status: 'planned', reason: 'No curated cohort yet.'};
   const index = {format_version: 1, default_set: 'text', sets: [
-    set, {...set, id: 'second', label: 'Second set'},
-    {id: 'later', label: 'Future set', status: 'planned', reason: 'No curated cohort yet.'}]};
+    set, {...set, id: 'second', label: 'Second set'}, planned]};
   assert.equal(readIndex(index), index);
   assert.throws(() => readIndex({...index, sets: [set, set]}), /duplicate/i);
   assert.throws(() => readIndex({...index, default_set: 'unknown'}), /default/);
   assert.throws(() => readIndex({...index, sets: [{...set, sha256: 'not a hash'}]}), /SHA-256/);
   assert.throws(() => readIndex({...index, sets: [{...set, records: {path: 'labels.json', sha256: null}}]}), /SHA-256/);
+  for (const invalid of [{modality: null}, {modality: 'UpperCase'}, {entity_type: ' '},
+    {id: 'bad/id'}, {id: 'x'.repeat(81)}, {representation: ' '}, {representation: null}]) {
+    assert.throws(() => readIndex({...index, sets: [{...set, ...invalid}]}), /Invalid/);
+  }
+  assert.throws(() => readIndex({...index, default_set: 'later'}), /ready/);
+  for (const status of ['planned', 'blocked']) {
+    assert.throws(() => readIndex({...index, sets: [set, {...planned, status, reason: ' '}]}), /reason/);
+  }
+  const allPlanned = {...index, default_set: 'later', sets: [planned]};
+  assert.equal(readIndex(allPlanned), allPlanned);
 });
 
 test('named projection joins by exact ID and preserves source coordinates and co-located points', () => {
@@ -40,6 +51,12 @@ test('named projection joins by exact ID and preserves source coordinates and co
   assert.throws(() => readSet(set, payload, records.slice(0, 1), root), /metadata is incomplete/);
   assert.throws(() => readSet(set, payload, [records[0], records[0]], root), /duplicate record metadata/);
   assert.throws(() => readSet(set, {...payload, set_id: 'second'}, records, root), /does not match/);
+  for (const field of ['modality', 'entity_type', 'representation']) {
+    assert.throws(() => readSet(set, {...payload, [field]: 'different'}, records, root), /does not match/);
+    assert.throws(() => readSet({...set, [field]: 'different'}, payload, records, root), /does not match/);
+  }
+  assert.deepEqual(readSet({...set, representation: 'definition'}, {...payload, representation: 'definition'},
+    records, root).points, result.points);
   assert.throws(() => readSet(set, {...payload, points: [points[0], points[0]]}, records, root), /duplicate/);
   assert.throws(() => readSet(set, {...payload, points: [[points[0][0], Infinity, 0], points[1]]}, records, root), /point/);
   assert.throws(() => readSet(set, {...payload, coverage: {...coverage, shown: 3}}, records, root), /coverage/);
@@ -68,6 +85,33 @@ test('map assets may share a sibling directory inside the host site', () => {
     assert.throws(() => sitePath(unsafe, indexURL, root));
   }
   assert.throws(() => readSet(set, payload, [records[0], {...records[1], page: '../outside'}], root));
+});
+
+test('fitted coordinates preserve shape, centering and native Y direction in each viewport', () => {
+  const bounds = {xmin: 3, xmax: 9, ymin: -4, ymax: 8};
+  for (const [width, height] of [[900, 300], [320, 600], [24, 28]]) {
+    for (const yDown of [true, false]) {
+      const at = fitMap(bounds, width, height, yDown);
+      const mid = at({x: 6, y: 2});
+      assert.deepEqual(mid, [width / 2, height / 2]);
+      const dx = at({x: 7, y: 2})[0] - mid[0];
+      const dy = at({x: 6, y: 3})[1] - mid[1];
+      assert.ok(dx > 0 && (yDown ? dy > 0 : dy < 0));
+      assert.ok(Math.abs(dx - Math.abs(dy)) < 1e-10);
+      const corner = at({x: 3, y: -4});
+      assert.ok(corner[0] >= 0 && corner[0] <= width && corner[1] >= 0 && corner[1] <= height);
+    }
+  }
+  const vertical = fitMap({xmin: 4, xmax: 4, ymin: -1, ymax: 1}, 300, 200, true);
+  assert.deepEqual(vertical({x: 4, y: 1}), [150, 182]);
+  const horizontal = fitMap({xmin: 1, xmax: 7, ymin: 4, ymax: 4}, 300, 200, false);
+  assert.deepEqual(horizontal({x: 1, y: 4}), [18, 100]);
+  const single = fitMap({xmin: 6, xmax: 6, ymin: -5, ymax: -5}, 300, 200, true);
+  assert.deepEqual(single({x: 6, y: -5}), [150, 100]);
+  for (const extreme of [Number.MIN_VALUE, Number.MAX_VALUE]) {
+    const at = fitMap({xmin: -extreme, xmax: extreme, ymin: 0, ymax: 0}, 300, 200, true);
+    assert.deepEqual(at({x: extreme, y: 0}), [282, 100]);
+  }
 });
 
 test('integrity checks use actual bytes for both map and metadata assets', async t => {
@@ -99,7 +143,7 @@ test('mounted reader fetches only the chosen set and rejects stale or corrupt re
   win.location = new URL('https://example.org/Mech/pages/text-map/?other=keep');
   const globals = {document: doc, window: win, history: {
     state: null, replaceState(_state, _title, url) { win.location = new URL(url); }
-  }, CustomEvent: class extends Event {
+  }, getComputedStyle: () => ({getPropertyValue: () => ''}), CustomEvent: class extends Event {
     constructor(name, args) { super(name, args); this.detail = args.detail; }
   }};
   for (const [name, value] of Object.entries(globals)) {
@@ -109,7 +153,8 @@ test('mounted reader fetches only the chosen set and rejects stale or corrupt re
   }
   const many = Array.from({length: 24}, (_, i) => ['ID:' + i, i, i]);
   const counts = {shown: 24, eligible: 24, embedded: 24, total: 24};
-  const first = {...payload, set_id: 'first', points: many, coverage: counts};
+  const first = {...payload, set_id: 'first', points: many, coverage: counts,
+    projection: {implementation: 'pacmap.PaCMAP', distance: 'euclidean'}};
   const second = {...payload, set_id: 'second'};
   const files = new Map();
   const calls = [];
@@ -120,6 +165,13 @@ test('mounted reader fetches only the chosen set and rejects stale or corrupt re
     files.set(path, body);
     return {...set, id: data.set_id, label: data.set_id, path, sha256: checksum(body), coverage: data.coverage};
   });
+  const sidecar = {path: 'bad-records.json', sha256: checksum('null')};
+  files.set(sidecar.path, 'null');
+  const third = {...second, set_id: 'third'};
+  const thirdBytes = JSON.stringify(third);
+  files.set('third.json', thirdBytes);
+  entries.push({...entries[1], id: 'third', label: 'Invalid sidecar', path: 'third.json',
+    sha256: checksum(thirdBytes), records: sidecar});
   files.set('index.json', JSON.stringify({format_version: 1, default_set: 'first', sets: entries}));
   let releaseSecond;
   let secondStarted;
@@ -150,6 +202,22 @@ test('mounted reader fetches only the chosen set and rejects stale or corrupt re
   const locate = predicate => host.walk().find(predicate);
   const select = locate(node => node.tag === 'select');
   const resultList = locate(node => 'data-map-results' in node.attrs);
+  const provenance = locate(node => 'data-map-provenance' in node.attrs);
+  assert.match(provenance.children[0].textContent, /Projection input metric is euclidean/);
+  assert.match(provenance.children[0].textContent, /two-dimensional map approximate/);
+  const canvas = locate(node => 'data-map-canvas' in node.attrs);
+  canvas.clientWidth = 360;
+  canvas.clientHeight = 120;
+  canvas.getBoundingClientRect = () => ({left: 12, top: 5});
+  let drawn = [];
+  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
+  win.dispatchEvent(new Event('resize'));
+  assert.deepEqual(drawn[0], [138, 102]);
+  const click = new Event('click');
+  Object.assign(click, {clientX: 12 + 138, clientY: 5 + 102});
+  canvas.dispatchEvent(click);
+  const selected = locate(node => 'data-map-selected' in node.attrs);
+  assert.equal(selected.children[0].children[0].textContent, 'ID:0');
   const next = locate(node => node.textContent === 'Next');
   assert.equal(resultList.children.length, 20);
   next.dispatchEvent(new Event('click'));
@@ -186,4 +254,12 @@ test('mounted reader fetches only the chosen set and rejects stale or corrupt re
   locate(node => node.textContent === 'Retry').dispatchEvent(new Event('click'));
   await recovered;
   assert.equal(win.location.searchParams.get('set'), 'second');
+  assert.doesNotMatch(provenance.children[0].textContent, /metric|euclidean/i);
+  assert.match(provenance.children[0].textContent, /two-dimensional map approximate/);
+  const badMetadata = status(detail => detail.text.includes('Invalid record metadata'));
+  select.value = 'third';
+  select.dispatchEvent(new Event('change'));
+  await badMetadata;
+  assert.equal(resultList.children.length, 0);
+  assert.equal(locate(node => node.textContent === 'Retry').hidden, false);
 });

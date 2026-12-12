@@ -3,6 +3,7 @@ const pageSize = 20;
 const plotInset = 18;
 const checksumPattern = /^[a-f0-9]{64}$/;
 const textValue = value => typeof value === 'string' && value.trim() !== '';
+const setKey = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,79}$/.test(value);
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -27,7 +28,9 @@ export function readIndex(index) {
     'The map index has an unsupported format or no sets.');
   const ids = new Set();
   for (const set of index.sets) {
-    check(textValue(set?.id) && !ids.has(set.id) && textValue(set.label) &&
+    check(setKey(set?.id) && !ids.has(set.id) && textValue(set.label) &&
+      setKey(set.modality) && textValue(set.entity_type) &&
+      (set.representation === undefined || setKey(set.representation)) &&
       ['ready', 'blocked', 'planned'].includes(set.status), 'Invalid or duplicate map set.');
     ids.add(set.id);
     if (set.status === 'ready') {
@@ -36,9 +39,15 @@ export function readIndex(index) {
         check(set.records && textValue(set.records.path) && checksumPattern.test(set.records.sha256),
           'Record metadata lacks its path or SHA-256.');
       }
+    } else {
+      check(textValue(set.reason), 'An unavailable map set must give a reason.');
     }
   }
   check(ids.has(index.default_set), 'The default map set is missing.');
+  if (index.sets.some(set => set.status === 'ready')) {
+    check(index.sets.find(set => set.id === index.default_set).status === 'ready',
+      'The default map set must be ready when a ready set exists.');
+  }
   return index;
 }
 
@@ -61,7 +70,8 @@ export function readSet(set, asset, records, root) {
   check(governed || set.point_format === undefined, 'Unsupported point format.');
   if (!governed) {
     check(asset?.format_version === 1 && asset.set_id === set.id &&
-      asset.entity_type === set.entity_type && asset.modality === set.modality,
+      asset.entity_type === set.entity_type && asset.modality === set.modality &&
+      asset.representation === set.representation,
       'The projection does not match its map set.');
   }
   const source = governed ? asset : asset.points;
@@ -77,7 +87,7 @@ export function readSet(set, asset, records, root) {
     }
   }
   const metadata = new Map();
-  if (records !== null) {
+  if (set.records !== undefined || records !== null) {
     check(!governed && Array.isArray(records), 'Invalid record metadata.');
     for (const record of records) {
       check(textValue(record?.id) && !metadata.has(record.id) && textValue(record.label),
@@ -153,6 +163,24 @@ function shortName(profile) {
   return profile?.model || profile?.name || '';
 }
 
+export function fitMap(bounds, width, height, yDown) {
+  const {xmin, xmax, ymin, ymax} = bounds;
+  // Halve only when the distance between two finite extrema would overflow.
+  const divisor = Number.isFinite(xmax - xmin) && Number.isFinite(ymax - ymin) ? 1 : 2;
+  const delta = (end, start) => end / divisor - start / divisor;
+  const spanX = delta(xmax, xmin), spanY = delta(ymax, ymin);
+  const longest = Math.max(spanX, spanY);
+  if (!(longest > 0)) return () => [width / 2, height / 2];
+  // A common world unit preserves angles even when a viewport is very narrow.
+  const unitsX = spanX / longest, unitsY = spanY / longest;
+  const inset = Math.min(plotInset, width / 4, height / 4);
+  const scale = Math.min(unitsX ? (width - 2 * inset) / unitsX : Infinity,
+    unitsY ? (height - 2 * inset) / unitsY : Infinity);
+  const left = (width - unitsX * scale) / 2, top = (height - unitsY * scale) / 2;
+  return point => [left + delta(point.x, xmin) / longest * scale,
+    top + (yDown ? delta(point.y, ymin) : delta(ymax, point.y)) / longest * scale];
+}
+
 export function mountViewer(host) {
   const ui = makeUI(host);
   const pageURL = new URL(window.location.href);
@@ -198,17 +226,11 @@ export function mountViewer(host) {
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(c.width / w, 0, 0, c.height / h, 0, 0);
-    const {xmin, xmax, ymin, ymax} = dataset.bounds;
+    const position = fitMap(dataset.bounds, w, h, dataset.governed);
     const matching = new Set(matches);
     const palette = getComputedStyle(host);
     const active = palette.getPropertyValue('--claw-map-point').trim() || '#106879';
     const muted = palette.getPropertyValue('--claw-map-muted-point').trim() || '#b7c6cc';
-    const position = point => {
-      const fx = xmax === xmin ? 0.5 : (point.x - xmin) / (xmax - xmin);
-      let fy = ymax === ymin ? 0.5 : (point.y - ymin) / (ymax - ymin);
-      if (!dataset.governed) fy = 1 - fy;
-      return [plotInset + fx * (w - 2 * plotInset), plotInset + fy * (h - 2 * plotInset)];
-    };
     function dot(point, hit) {
       const [x, y] = position(point);
       ctx.beginPath();
@@ -281,9 +303,11 @@ export function mountViewer(host) {
       const c = number => number.toLocaleString();
       ui.coverage.textContent = c(coverage.shown) + ' of ' + c(coverage.total) + ' shown · ' +
         c(coverage.eligible) + ' eligible · ' + c(coverage.embedded) + ' embedded.';
-      const fields = [set.label, set.entity_type, set.modality, shortName(encoder), projection?.implementation || projection?.method,
-        projection?.distance ? projection.distance + ' distance' : ''].filter(Boolean);
-      ui.provenance.append(document.createTextNode(fields.join(' · ') + ' '));
+      const fields = [set.label, set.entity_type, set.modality, set.representation, shortName(encoder),
+        projection?.implementation || projection?.method].filter(Boolean);
+      const metric = textValue(projection?.distance) ? ' Projection input metric is ' + projection.distance + '.' : '';
+      ui.provenance.append(document.createTextNode(fields.join(' · ') + '.' + metric +
+        ' Distances in this two-dimensional map approximate relationships in the source data. '));
       const provenance = set.provenance ? sitePath(set.provenance.path, indexURL, root) : assetURL;
       ui.provenance.append(element('a', set.provenance?.label || 'Projection data', {href: provenance.href}));
       ui.canvas.hidden = false;

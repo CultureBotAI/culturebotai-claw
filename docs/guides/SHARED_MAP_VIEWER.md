@@ -71,6 +71,10 @@ This example shows the subset used for display. Generate the production entry fr
 
 ## Navigation and verification
 
+The viewer fits the complete coordinate extent to the available rectangle with equal pixels per coordinate unit on both axes. It centers the unused space and uses those same screen positions for pointer selection. Named projections retain their positive-Y-up display and the governed text format retains positive Y down. The provenance line identifies the projection input metric when the release supplies one. On-screen separation is a two-dimensional approximation of relationships in the original feature space.
+
+Set IDs, modalities and optional representations follow the v1 registry’s lowercase identifier rules. The entry supplies its entity type, and a hashed named projection must agree with it on modality, entity type and representation. When ready sets exist, choose a ready default. A planned or blocked set needs a reason, including in an all-planned catalogue. A declared record sidecar must decode to an array with metadata for every plotted ID. Invalid metadata enters the load-error and Retry flow.
+
 Queries use `?q=` and non-default sets use `?set=`. Reset search clears the query and returns focus. The canvas and keyboard-accessible list use the same matching points; the list pages in groups of 20. Selecting a point shows the corresponding record link or ID. A checksum or metadata error clears the plot and offers Retry.
 
 To connect local prefix controls, dispatch a `claw-map-query` event on the mount with `detail: {query}`. The reader emits a bubbling `claw-map-status` with `detail: {query, count, text}`. A numeric count represents a loaded result, including zero; loading and error messages carry `null`. Host code may use these events to reflect prefix selection without reading the reader’s internal DOM.
