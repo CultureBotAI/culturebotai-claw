@@ -133,6 +133,7 @@ function recordLink(point) {
 function makeUI(host) {
   const controls = element('div', null, {class: 'claw-map-controls'});
   const selectLabel = element('label', 'Map set');
+  selectLabel.hidden = true;
   const select = element('select', null);
   selectLabel.append(select);
   const queryLabel = element('label', 'Search map records');
@@ -184,23 +185,30 @@ export function fitMap(bounds, width, height, yDown) {
 export function mountViewer(host) {
   const ui = makeUI(host);
   const pageURL = new URL(window.location.href);
-  let root, indexURL, index, dataset, request, retryLoad;
+  let root, indexURL, index, dataset, request, retryLoad, activeSet;
+  const forcedColors = window.matchMedia?.('(forced-colors: active)');
   let matches = [], hits = [], page = 0;
   ui.query.value = pageURL.searchParams.get('q') || '';
 
-  function announce(message, count = null) {
-    ui.status.textContent = message;
+  function sendStatus(message, count) {
     host.dispatchEvent(new CustomEvent('claw-map-status', {bubbles: true,
       detail: {query: ui.query.value, count, text: message}}));
   }
 
-  function remember() {
+  function announce(message, count = null) {
+    ui.status.textContent = message;
+    sendStatus(message, count);
+  }
+
+  function remember(push = false) {
     const url = new URL(window.location.href);
     if (ui.query.value) url.searchParams.set('q', ui.query.value);
     else url.searchParams.delete('q');
     if (index && ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
     else if (index) url.searchParams.delete('set');
-    history.replaceState(history.state, '', url);
+    if (url.href === window.location.href) return;
+    if (push) history.pushState(history.state, '', url);
+    else history.replaceState(history.state, '', url);
   }
 
   function clear() {
@@ -228,9 +236,10 @@ export function mountViewer(host) {
     ctx.setTransform(c.width / w, 0, 0, c.height / h, 0, 0);
     const position = fitMap(dataset.bounds, w, h, dataset.governed);
     const matching = new Set(matches);
-    const palette = getComputedStyle(host);
-    const active = palette.getPropertyValue('--claw-map-point').trim() || '#106879';
-    const muted = palette.getPropertyValue('--claw-map-muted-point').trim() || '#b7c6cc';
+    // CSS system colors resolve to the user's palette on the canvas element.
+    const palette = getComputedStyle(forcedColors?.matches ? c : host);
+    const active = forcedColors?.matches ? palette.color : palette.getPropertyValue('--claw-map-point').trim() || '#106879';
+    const muted = forcedColors?.matches ? palette.borderTopColor : palette.getPropertyValue('--claw-map-muted-point').trim() || '#b7c6cc';
     function dot(point, hit) {
       const [x, y] = position(point);
       ctx.beginPath();
@@ -254,9 +263,14 @@ export function mountViewer(host) {
       item.append(recordLink(point));
       ui.list.append(item);
     }
+    const focused = document.activeElement;
     ui.previous.disabled = page === 0;
     ui.next.disabled = start + pageSize >= matches.length;
     ui.nav.hidden = matches.length <= pageSize;
+    if (!ui.nav.hidden) {
+      if (focused === ui.next && ui.next.disabled) ui.previous.focus();
+      if (focused === ui.previous && ui.previous.disabled) ui.next.focus();
+    }
     const range = matches.length > pageSize
       ? ' Showing ' + (start + 1).toLocaleString() + '–' + Math.min(start + pageSize, matches.length).toLocaleString() + '.'
       : '';
@@ -264,7 +278,10 @@ export function mountViewer(host) {
   }
 
   function filter() {
-    if (!dataset) return;
+    if (!dataset) {
+      sendStatus(ui.status.textContent, null);
+      return;
+    }
     const query = ui.query.value.toLowerCase().trim();
     matches = dataset.points.filter(point => point.search.includes(query));
     page = 0;
@@ -284,6 +301,7 @@ export function mountViewer(host) {
     const controller = new AbortController();
     request = controller;
     const set = index.sets.find(item => item.id === ui.select.value);
+    activeSet = set.id;
     clear();
     retryLoad = loadSet;
     if (set.status !== 'ready') {
@@ -293,9 +311,11 @@ export function mountViewer(host) {
     announce('Loading ' + set.label + '…');
     try {
       const assetURL = sitePath(set.path, indexURL, root);
+      const recordsURL = set.records ? sitePath(set.records.path, indexURL, root) : null;
+      const provenance = set.provenance ? sitePath(set.provenance.path, indexURL, root) : assetURL;
       const [asset, records] = await Promise.all([
         readJSON(assetURL, set.sha256, controller.signal),
-        set.records ? readJSON(sitePath(set.records.path, indexURL, root), set.records.sha256, controller.signal) : null,
+        recordsURL ? readJSON(recordsURL, set.records.sha256, controller.signal) : null,
       ]);
       if (request !== controller) return;
       dataset = readSet(set, asset, records, root);
@@ -308,12 +328,15 @@ export function mountViewer(host) {
       const metric = textValue(projection?.distance) ? ' Projection input metric is ' + projection.distance + '.' : '';
       ui.provenance.append(document.createTextNode(fields.join(' · ') + '.' + metric +
         ' Distances in this two-dimensional map approximate relationships in the source data. '));
-      const provenance = set.provenance ? sitePath(set.provenance.path, indexURL, root) : assetURL;
-      ui.provenance.append(element('a', set.provenance?.label || 'Projection data', {href: provenance.href}));
+      const linkLabel = textValue(set.provenance?.label) ? set.provenance.label : 'Projection data';
+      ui.provenance.append(element('a', linkLabel, {href: provenance.href}));
       ui.canvas.hidden = false;
       filter();
     } catch (error) {
-      if (request === controller) failure(error);
+      if (request === controller) {
+        controller.abort();
+        failure(error);
+      }
     }
   }
 
@@ -339,14 +362,23 @@ export function mountViewer(host) {
     if (!index) return;
     const params = new URL(window.location.href).searchParams;
     const id = params.get('set');
-    ui.select.value = index.sets.some(item => item.id === id) ? id : index.default_set;
-    ui.query.value = params.get('q') || '';
+    const nextSet = index.sets.some(item => item.id === id) ? id : index.default_set;
+    const query = params.get('q') || '';
+    if (nextSet === activeSet) {
+      if (ui.query.value !== query) {
+        ui.query.value = query;
+        filter();
+      }
+      return;
+    }
+    ui.select.value = nextSet;
+    ui.query.value = query;
     loadSet();
   }
 
   ui.canvas.addEventListener('click', event => {
     const box = ui.canvas.getBoundingClientRect();
-    const x = event.clientX - box.left, y = event.clientY - box.top;
+    const x = event.clientX - box.left - ui.canvas.clientLeft, y = event.clientY - box.top - ui.canvas.clientTop;
     let best = 12 * 12;
     let selected = [];
     for (const hit of hits) {
@@ -374,11 +406,12 @@ export function mountViewer(host) {
     remember();
     filter();
   });
-  ui.select.addEventListener('change', () => { remember(); loadSet(); });
-  ui.previous.addEventListener('click', () => { page--; showPage(); });
-  ui.next.addEventListener('click', () => { page++; showPage(); });
+  ui.select.addEventListener('change', () => { remember(true); loadSet(); });
+  ui.previous.addEventListener('click', () => { if (page > 0) { page--; showPage(); } });
+  ui.next.addEventListener('click', () => { if ((page + 1) * pageSize < matches.length) { page++; showPage(); } });
   ui.retry.addEventListener('click', () => retryLoad());
   window.addEventListener('popstate', restore);
+  forcedColors?.addEventListener('change', draw);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(draw).observe(ui.canvas);
   else window.addEventListener('resize', draw);
   loadIndex();

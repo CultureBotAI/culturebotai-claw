@@ -45,7 +45,6 @@
   border-radius: .35rem;
   background: #f6fafb;
   box-shadow: 0 0 0 1px #b2c3c9;
-  touch-action: pan-y;
 }
 
 [data-claw-map] [data-map-results] { padding-inline-start: 1.4rem; }
@@ -54,5 +53,10 @@
 [data-claw-map] [data-map-provenance] { font-size: .9em; }
 
 @media (forced-colors: active) {
-  [data-claw-map] [data-map-canvas] { border: 1px solid CanvasText; }
+  [data-claw-map] [data-map-canvas] {
+    forced-color-adjust: none;
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid GrayText;
+  }
 }
