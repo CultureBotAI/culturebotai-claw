@@ -133,6 +133,7 @@ test('switching saved modes restores the bookmark and leaves the parent asset ca
   const multi = locate(node => 'data-map-results' in node.attrs).children[0];
   assert.deepEqual(multi.walk().filter(n => n.tag === 'a').map(n => n.textContent), ['Group two', 'Group one']);
   assert.ok(multi.walk().filter(n => n.tag === 'a').every(n => n.attrs['aria-label'].includes('First (a)')));
+  assert.match(multi.walk().find(n => n.tag === 'a' && n.textContent === 'Group one').attrs['aria-label'], /primary/);
   assert.match(provenance.children[0].textContent, /two-dimensional map approximate/);
   const single = locate(node => 'data-map-results' in node.attrs).children[1];
   assert.match(single.children[0].textContent, /Second \(b\)/);
@@ -219,6 +220,53 @@ test('single-view maps remove stale bookmarks and prior view options', async t =
     await loaded;
     assert.equal(win.location.searchParams.has('mode'), false);
     assert.equal(mode.children.length, options);
+  }
+});
+
+test('Back restores one exact record link and preserves the host history state', async t => {
+  for (const selected of [false, true]) {
+    await t.test(selected ? 'canvas selection' : 'second result page', async t => {
+      const {entry, asset} = savedFixture();
+      const {host, win, doc, locate, status} = mockBrowser(t);
+      entry.default_view = 'observations';
+      const extra = Array.from({length: 20}, (_, i) => ({...asset.points[1], id: 'row-' + i}));
+      asset.points.unshift(...extra);
+      asset.coverage.shown = asset.points.length;
+      const bytes = JSON.stringify(asset);
+      entry.sha256 = createHash('sha256').update(bytes).digest('hex');
+      const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+      t.mock.method(globalThis, 'fetch', async url => new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : bytes));
+      const marker = {index: indexURL.href, pageURL: win.location.href, point: 'a', href: new URL('g2.html', root).href, selected};
+      win.performance = {getEntriesByType: () => [{type: 'back_forward'}]};
+      history.state = {hostValue: 7, clawMapReturn: marker};
+      const loaded = status(detail => detail.count === asset.points.length);
+      mountViewer(host);
+      await loaded;
+      const link = doc.activeElement;
+      assert.equal(link.href, marker.href);
+      assert.equal(link.closest('details').open, true);
+      assert.equal(link.closest('[data-map-point]').dataset.mapPoint, 'a');
+      assert.equal(locate(node => 'data-map-selected' in node.attrs).contains(link), selected);
+      assert.deepEqual(history.state, {hostValue: 7});
+
+      const click = new Event('click');
+      Object.defineProperties(click, {target: {value: link}, button: {value: 0}});
+      host.dispatchEvent(click);
+      assert.deepEqual(history.state, {hostValue: 7, clawMapReturn: marker});
+      const resumed = new Event('pageshow');
+      Object.defineProperty(resumed, 'persisted', {value: true});
+      win.dispatchEvent(resumed);
+      assert.deepEqual(history.state, {hostValue: 7});
+      const hostArray = ['existing state'];
+      history.state = hostArray;
+      host.dispatchEvent(click);
+      assert.equal(history.state, hostArray);
+      history.state = {hostValue: 7, clawMapReturn: marker};
+      const mode = locate(node => node.textContent === 'Projection view').children[0];
+      mode.value = 'groups';
+      mode.dispatchEvent(new Event('change'));
+      assert.deepEqual(history.state, {hostValue: 7});
+    });
   }
 });
 
@@ -331,11 +379,22 @@ test('integrity checks use actual bytes for both map and metadata assets', async
 function mockBrowser(t) {
   // This DOM models controls, URLs and text. The pilot exercises actual canvas, CSS and focus in Chrome.
   class Node extends EventTarget {
-    constructor(tag) { super(); this.tag = tag; this.children = []; this.attrs = {}; this.clientWidth = 0; this.clientLeft = 0; this.clientTop = 0; }
-    setAttribute(key, value) { this.attrs[key] = value; }
-    append(...children) { this.children.push(...children); }
-    replaceChildren(...children) { this.children = children; this.textContent = ''; }
+    constructor(tag) { super(); this.tag = tag; this.children = []; this.attrs = {}; this.dataset = {}; this.clientWidth = 0; this.clientLeft = 0; this.clientTop = 0; }
+    setAttribute(key, value) {
+      this.attrs[key] = value;
+      if (key === 'data-map-point') this.dataset.mapPoint = value;
+      if (key === 'href') this.href = value;
+    }
+    append(...children) { for (const child of children) child.parentElement = this; this.children.push(...children); }
+    replaceChildren(...children) { this.children = []; this.append(...children); this.textContent = ''; }
     walk() { return [this, ...this.children.flatMap(child => child.walk())]; }
+    querySelectorAll(tag) { return this.walk().filter(child => child.tag === tag); }
+    contains(node) { return this.walk().includes(node); }
+    closest(selector) {
+      if ((selector === 'a[href]' && this.href) || (selector === '[data-map-point]' && this.dataset.mapPoint) ||
+          selector === this.tag) return this;
+      return this.parentElement?.closest(selector);
+    }
     focus() { doc.activeElement = this; }
   }
   const host = new Node('section');
@@ -347,8 +406,8 @@ function mockBrowser(t) {
   win.location = new URL('https://example.org/Mech/pages/text-map/?other=keep');
   const pushed = [];
   const globals = {document: doc, window: win, history: {
-    state: null, replaceState(_state, _title, url) { win.location = new URL(url); },
-    pushState(_state, _title, url) { pushed.push(url.href); win.location = new URL(url); }
+    state: null, replaceState(state, _title, url) { this.state = state; win.location = new URL(url); },
+    pushState(state, _title, url) { this.state = state; pushed.push(url.href); win.location = new URL(url); }
   }, getComputedStyle: () => ({getPropertyValue: () => ''}), CustomEvent: class extends Event {
     constructor(name, args) { super(name, args); this.detail = args.detail; }
   }};

@@ -5,6 +5,8 @@ const checksumPattern = /^[a-f0-9]{64}$/;
 const checksum = value => typeof value === 'string' && checksumPattern.test(value);
 const textValue = value => typeof value === 'string' && value.trim() !== '';
 const setKey = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,79}$/.test(value);
+const plainHistoryState = value => value !== null && typeof value === 'object' &&
+  Object.getPrototypeOf(value) === Object.prototype;
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -138,7 +140,7 @@ function readSavedCoordinates(set, asset, records, root) {
   if (asset.encoder !== undefined) {
     const encoder = asset.encoder;
     check(textValue(encoder) || (encoder && typeof encoder === 'object' && !Array.isArray(encoder) &&
-      textValue(shortName(encoder)) && ['name', 'model'].every(k => encoder[k] === undefined || textValue(encoder[k]))),
+      ['name', 'model'].every(k => encoder[k] === undefined || textValue(encoder[k])) && textValue(shortName(encoder))),
       'Invalid saved encoder.');
   }
   if (asset.projection !== undefined) {
@@ -259,7 +261,8 @@ function appendRecordLinks(container, point) {
     return;
   }
   function destinationLink(link) {
-    return element('a', link.label, {href: link.href, 'aria-label': link.label + ' for ' + identity});
+    const primary = point.links.length > 1 && link.href === point.href ? ' (primary)' : '';
+    return element('a', link.label, {href: link.href, 'aria-label': link.label + ' for ' + identity + primary});
   }
   container.append(element('span', identity));
   if (point.links.length === 1) {
@@ -341,7 +344,7 @@ export function mountViewer(host) {
   const pageURL = new URL(window.location.href);
   let root, indexURL, index, dataset, request, retryLoad, activeSet;
   let collection, provenanceURL;
-  let returningLink = globalThis.performance?.getEntriesByType('navigation')[0]?.type === 'back_forward'
+  let returningLink = window.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'back_forward'
     ? history.state?.clawMapReturn : null;
   const forcedColors = window.matchMedia?.('(forced-colors: active)');
   let matches = [], hits = [], page = 0;
@@ -357,20 +360,36 @@ export function mountViewer(host) {
     sendStatus(message, count);
   }
 
-  function remember(push = false) {
+  function withoutReturn(state) {
+    if (!plainHistoryState(state) || !state.clawMapReturn || state.clawMapReturn.index !== indexURL?.href) return state;
+    const next = {...state};
+    delete next.clawMapReturn;
+    return next;
+  }
+
+  function consumeReturn() {
+    const state = history.state;
+    const next = withoutReturn(state);
+    if (next !== state) {
+      try { history.replaceState(next, '', window.location.href); }
+      catch { /* Some hosts disable optional history writes. */ }
+    }
+  }
+
+  function remember(push = false, clearMode = false) {
     const url = new URL(window.location.href);
     if (ui.query.value) url.searchParams.set('q', ui.query.value);
     else url.searchParams.delete('q');
     if (index && ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
     else if (index) url.searchParams.delete('set');
-    if (activeSet && activeSet !== ui.select.value) url.searchParams.delete('mode');
+    if (clearMode || (activeSet && activeSet !== ui.select.value)) url.searchParams.delete('mode');
     else if (collection?.views?.size > 1) {
       if (ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
       else url.searchParams.delete('mode');
     } else if (collection) url.searchParams.delete('mode');
     if (url.href === window.location.href) return;
-    if (push) history.pushState(history.state, '', url);
-    else history.replaceState(history.state, '', url);
+    if (push) history.pushState(withoutReturn(history.state), '', url);
+    else history.replaceState(withoutReturn(history.state), '', url);
   }
 
   function clear() {
@@ -464,14 +483,20 @@ export function mountViewer(host) {
   function restoreLink() {
     const target = returningLink;
     returningLink = null;
-    if (!target || target.pageURL !== window.location.href || target.index !== indexURL.href ||
+    if (!target || target.index !== indexURL.href) return;
+    consumeReturn();
+    if (target.pageURL !== window.location.href ||
         (document.activeElement && document.activeElement !== document.body)) return;
-    const i = matches.findIndex(point => point.id === target.point);
-    if (i < 0) return;
-    if (target.selected) selectPoint(matches[i]);
-    else if (page !== Math.floor(i / pageSize)) {
-      page = Math.floor(i / pageSize);
-      showPage();
+    if (target.selected) {
+      const point = dataset.points.find(item => item.id === target.point);
+      if (point) selectPoint(point);
+    } else {
+      const i = matches.findIndex(point => point.id === target.point);
+      if (i < 0) return;
+      if (page !== Math.floor(i / pageSize)) {
+        page = Math.floor(i / pageSize);
+        showPage();
+      }
     }
     const container = target.selected ? ui.selected : ui.list;
     const row = [...container.children].find(item => item.dataset.mapPoint === target.point);
@@ -532,6 +557,7 @@ export function mountViewer(host) {
     clear();
     retryLoad = loadSet;
     if (set.status !== 'ready') {
+      remember(false, true);
       announce(set.label + ' is ' + set.status + '.' + (set.reason ? ' ' + set.reason : ''));
       return;
     }
@@ -625,10 +651,12 @@ export function mountViewer(host) {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target.closest?.('a[href]');
     const row = link?.closest('[data-map-point]');
-    if (!row || !indexURL || (history.state !== null && typeof history.state !== 'object')) return;
+    if (!row || !indexURL) return;
+    const prior = history.state;
+    if (prior !== null && !plainHistoryState(prior)) return;
     const target = {pageURL: window.location.href, index: indexURL.href, point: row.dataset.mapPoint,
       href: link.href, selected: ui.selected.contains(row)};
-    try { history.replaceState({...history.state, clawMapReturn: target}, '', window.location.href); }
+    try { history.replaceState({...prior, clawMapReturn: target}, '', window.location.href); }
     catch { /* The record link still works when browser history writes are unavailable. */ }
   });
   ui.query.addEventListener('input', () => { remember(); filter(); });
@@ -654,6 +682,7 @@ export function mountViewer(host) {
   ui.next.addEventListener('click', () => { if ((page + 1) * pageSize < matches.length) { page++; showPage(); } });
   ui.retry.addEventListener('click', () => retryLoad());
   window.addEventListener('popstate', restore);
+  window.addEventListener('pageshow', event => { if (event.persisted) consumeReturn(); });
   forcedColors?.addEventListener('change', draw);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(draw).observe(ui.canvas);
   else window.addEventListener('resize', draw);
