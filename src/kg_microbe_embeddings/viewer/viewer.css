@@ -1,0 +1,58 @@
+[data-claw-map] {
+  --claw-map-point: #106879;
+  --claw-map-muted-point: #b7c6cc;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+[data-claw-map] [hidden] { display: none !important; }
+
+[data-claw-map] .claw-map-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .65rem 1.1rem;
+}
+
+[data-claw-map] .claw-map-controls label {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 600;
+}
+
+[data-claw-map] :is(input, select, button) {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 2.5rem;
+  padding: .35rem .65rem;
+  font: inherit;
+}
+
+[data-claw-map] :focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+
+[data-claw-map] [data-map-canvas] {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: clamp(14rem, 55vh, 38rem);
+  border-radius: .35rem;
+  background: #f6fafb;
+  box-shadow: 0 0 0 1px #b2c3c9;
+  touch-action: pan-y;
+}
+
+[data-claw-map] [data-map-results] { padding-inline-start: 1.4rem; }
+[data-claw-map] [data-map-results] li { margin-block: .25rem; }
+[data-claw-map] nav { display: flex; flex-wrap: wrap; gap: .5rem; }
+[data-claw-map] [data-map-provenance] { font-size: .9em; }
+
+@media (forced-colors: active) {
+  [data-claw-map] [data-map-canvas] { border: 1px solid CanvasText; }
+}

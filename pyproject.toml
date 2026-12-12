@@ -117,7 +117,7 @@ namespaces = false
 # The fleet manifest is imported at package-import time, so it must ship in
 # the wheel; `conf/` at the repository root would not be packaged.
 kg_microbe_fleet = ["fleet.yaml", "schema/*.yaml"]
-kg_microbe_embeddings = ["rollout.yaml"]
+kg_microbe_embeddings = ["rollout.yaml", "viewer/*.js", "viewer/*.css", "viewer/release.json"]
 kg_microbe_merge_queue = ["policy.json"]
 kg_microbe_write = ["writers.yaml"]
 kg_microbe_research = ["schema/*.yaml"]
