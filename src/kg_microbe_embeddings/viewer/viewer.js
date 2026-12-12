@@ -2,8 +2,11 @@
 const pageSize = 20;
 const plotInset = 18;
 const checksumPattern = /^[a-f0-9]{64}$/;
+const checksum = value => typeof value === 'string' && checksumPattern.test(value);
 const textValue = value => typeof value === 'string' && value.trim() !== '';
 const setKey = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,79}$/.test(value);
+const plainHistoryState = value => value !== null && typeof value === 'object' &&
+  Object.getPrototypeOf(value) === Object.prototype;
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -34,9 +37,9 @@ export function readIndex(index) {
       ['ready', 'blocked', 'planned'].includes(set.status), 'Invalid or duplicate map set.');
     ids.add(set.id);
     if (set.status === 'ready') {
-      check(textValue(set.path) && checksumPattern.test(set.sha256), 'A map asset lacks its path or SHA-256.');
+      check(textValue(set.path) && checksum(set.sha256), 'A map asset lacks its path or SHA-256.');
       if (set.records !== undefined) {
-        check(set.records && textValue(set.records.path) && checksumPattern.test(set.records.sha256),
+        check(set.records && textValue(set.records.path) && checksum(set.records.sha256),
           'Record metadata lacks its path or SHA-256.');
       }
     } else {
@@ -56,7 +59,7 @@ export async function readJSON(url, sha256, signal) {
   check(response.ok, 'Could not load ' + url.pathname + ' (HTTP ' + response.status + ').');
   const bytes = await response.arrayBuffer();
   if (sha256 !== null) {
-    check(checksumPattern.test(sha256), 'Missing or invalid SHA-256 for ' + url.pathname + '.');
+    check(checksum(sha256), 'Missing or invalid SHA-256 for ' + url.pathname + '.');
     check(globalThis.crypto?.subtle, 'This map needs HTTPS or localhost to verify its files.');
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -65,7 +68,133 @@ export async function readJSON(url, sha256, signal) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+function savedCoverage(coverage, size, derived) {
+  check(coverage && Number.isSafeInteger(coverage.shown) && coverage.shown === size,
+    'Saved coordinate coverage differs from the plotted population.');
+  let lower = size;
+  for (const key of derived ? ['total'] : ['embedded', 'eligible', 'total']) {
+    const count = coverage[key];
+    if (count === null) {
+      check(textValue(coverage.reasons?.[key]), 'Unknown ' + key + ' coverage needs a reason.');
+    } else {
+      check(Number.isSafeInteger(count) && count >= lower, 'Invalid saved coordinate coverage for ' + key + '.');
+      lower = count;
+    }
+  }
+  if (derived) check(coverage.embedded === undefined && coverage.eligible === undefined,
+    'A derived layer counts plotted entities and its catalogue population.');
+  return coverage;
+}
+
+function savedPoints(rows, root, frame) {
+  check(Array.isArray(rows), 'Saved coordinates require a point array.');
+  const ids = new Set();
+  return rows.map(row => {
+    check(textValue(row?.id) && !ids.has(row.id) && textValue(row.label) &&
+      Number.isFinite(row.x) && Number.isFinite(row.y) &&
+      row.x >= frame.xmin && row.x <= frame.xmax && row.y >= frame.ymin && row.y <= frame.ymax,
+      'Invalid, duplicate or out-of-frame saved point.');
+    ids.add(row.id);
+    const href = sitePath(row.page, root, root).href;
+    check(row.links === undefined || (Array.isArray(row.links) && row.links.length > 0),
+      'Invalid record destinations for ' + row.id + '.');
+    const links = (row.links || []).map(link => {
+      check(textValue(link?.label), 'A record destination needs a label.');
+      return {label: link.label, href: sitePath(link.page, root, root).href};
+    });
+    if (links.length) {
+      const urls = new Set(links.map(link => link.href));
+      check(urls.size === links.length && urls.has(href),
+        'Record destinations must be distinct and include the primary page.');
+    }
+    const searchTerms = row.search_terms === undefined ? [] : row.search_terms;
+    check(Array.isArray(searchTerms) && searchTerms.every(textValue), 'Invalid point search terms.');
+    return {id: row.id, label: row.label, x: row.x, y: row.y, href, links,
+      search: [row.id, row.label, ...searchTerms, ...links.map(link => link.label)].join(' ').toLowerCase()};
+  });
+}
+
+// Compare the decimal values on a common integer scale. Clearing the denominator
+// keeps the half-unit rounding boundary exact even if the sum would overflow.
+function agreesWithMemberMean(position, members, decimals) {
+  const terms = [position, ...members].map(value => {
+    const [mantissa, exponent = '0'] = String(value).split('e');
+    const [whole, fraction = ''] = mantissa.split('.');
+    return {coefficient: BigInt(whole + fraction), places: fraction.length - Number(exponent)};
+  });
+  const places = terms.reduce((maximum, term) => Math.max(maximum, term.places), decimals);
+  const scaled = terms.map(term => term.coefficient * 10n ** BigInt(places - term.places));
+  const count = BigInt(members.length);
+  let difference = scaled[0] * count;
+  for (let i = 1; i < scaled.length; i++) difference -= scaled[i];
+  const tolerance = count * 10n ** BigInt(places - decimals);
+  return 2n * difference <= tolerance && -2n * difference <= tolerance;
+}
+
+function readSavedCoordinates(set, asset, records, root) {
+  check(records === null && set.records === undefined && asset?.format_version === 1 &&
+    asset.set_id === set.id && asset.entity_type === set.entity_type && asset.modality === set.modality &&
+    asset.representation === set.representation, 'The saved coordinates do not match their set.');
+  check(textValue(asset.source?.revision) && checksum(asset.source.sha256),
+    'Saved coordinates need a source release and SHA-256.');
+  if (asset.encoder !== undefined) {
+    const encoder = asset.encoder;
+    check(textValue(encoder) || (encoder && typeof encoder === 'object' && !Array.isArray(encoder) &&
+      ['name', 'model'].every(k => encoder[k] === undefined || textValue(encoder[k])) && textValue(shortName(encoder))),
+      'Invalid saved encoder.');
+  }
+  if (asset.projection !== undefined) {
+    const projection = asset.projection;
+    check(projection && typeof projection === 'object' && !Array.isArray(projection) &&
+      textValue(projection.implementation || projection.method) &&
+      ['implementation', 'method', 'distance'].every(k => projection[k] === undefined || textValue(projection[k])),
+      'Invalid saved projection.');
+  }
+  const frame = asset.frame;
+  check(frame && ['xmin', 'xmax', 'ymin', 'ymax'].every(key => Number.isFinite(frame[key])) &&
+    frame.xmin < frame.xmax && frame.ymin < frame.ymax && ['up', 'down'].includes(frame.y_direction),
+    'Invalid saved coordinate frame.');
+  const points = savedPoints(asset.points, root, frame);
+  const coverage = savedCoverage(asset.coverage, points.length, false);
+  if (set.coverage !== undefined) {
+    savedCoverage(set.coverage, points.length, false);
+    for (const key of ['shown', 'embedded', 'eligible', 'total']) {
+      check(set.coverage[key] === coverage[key], 'Index and saved coverage differ.');
+      if (coverage[key] === null) check(set.coverage.reasons[key] === coverage.reasons[key],
+        'Index and saved coverage reasons differ.');
+    }
+  }
+  const views = new Map();
+  check(setKey(asset.view_id) && textValue(asset.view_label), 'The saved projection needs a view ID and label.');
+  views.set(asset.view_id, {points, coverage, label: asset.view_label, entity: set.entity_type});
+  const parents = new Map(points.map(point => [point.id, point]));
+  check(asset.layers === undefined || Array.isArray(asset.layers), 'Invalid projection layers.');
+  for (const layer of asset.layers || []) {
+    check(setKey(layer?.id) && !views.has(layer.id) && textValue(layer.label) && textValue(layer.entity_type) &&
+      layer.parent_sha256 === asset.source.sha256 && layer.aggregation === 'mean-projected-coordinates' &&
+      Number.isInteger(layer.coordinate_decimals) && layer.coordinate_decimals >= 0 && layer.coordinate_decimals <= 12,
+      'Invalid derived layer or parent reference.');
+    const layerPoints = savedPoints(layer.points, root, frame);
+    for (const row of layer.points) {
+      check(Array.isArray(row.members) && row.members.length && new Set(row.members).size === row.members.length &&
+        row.members.every(id => parents.has(id)), 'Invalid parent membership for ' + row.id + '.');
+      for (const axis of ['x', 'y']) {
+        const coordinates = row.members.map(member => parents.get(member)[axis]);
+        check(agreesWithMemberMean(row[axis], coordinates, layer.coordinate_decimals),
+          'Derived position differs from its members for ' + row.id + '.');
+      }
+    }
+    views.set(layer.id, {points: layerPoints, coverage: savedCoverage(layer.coverage, layerPoints.length, true),
+      label: layer.label, entity: layer.entity_type, derived: true});
+  }
+  const defaultView = set.default_view === undefined ? asset.view_id : set.default_view;
+  check(views.has(defaultView), 'The default coordinate view is missing.');
+  return {...views.get(defaultView), views, defaultView, bounds: frame, yDown: frame.y_direction === 'down',
+    encoder: asset.encoder, projection: asset.projection, source: asset.source};
+}
+
 export function readSet(set, asset, records, root) {
+  if (set.point_format === 'saved-coordinates-v1') return readSavedCoordinates(set, asset, records, root);
   const governed = set.point_format === 'governed-text-v1';
   check(governed || set.point_format === undefined, 'Unsupported point format.');
   if (!governed) {
@@ -125,9 +254,33 @@ function element(tag, text, attrs = {}) {
   return node;
 }
 
-function recordLink(point) {
-  const text = point.label === point.id ? point.id : point.label + ' (' + point.id + ')';
-  return point.href ? element('a', text, {href: point.href}) : element('span', text);
+function appendRecordLinks(container, point) {
+  const identity = point.label === point.id ? point.id : point.label + ' (' + point.id + ')';
+  if (!point.links?.length || (point.links.length === 1 && point.links[0].label === point.label)) {
+    container.append(point.href ? element('a', identity, {href: point.href}) : element('span', identity));
+    return;
+  }
+  function destinationLink(link) {
+    const primary = point.links.length > 1 && link.href === point.href ? ' (primary)' : '';
+    return element('a', link.label, {href: link.href, 'aria-label': link.label + ' for ' + identity + primary});
+  }
+  container.append(element('span', identity));
+  if (point.links.length === 1) {
+    container.append(element('span', ' → ', {'aria-hidden': 'true'}), destinationLink(point.links[0]));
+    return;
+  }
+  const details = element('details', null);
+  const summary = point.links.length + ' linked records';
+  details.append(element('summary', summary, {'aria-label': summary + ' for ' + identity}));
+  const list = element('ul', null);
+  for (const link of point.links) {
+    const item = element('li', null);
+    item.append(destinationLink(link));
+    if (link.href === point.href) item.append(element('span', ' (primary)', {'aria-hidden': 'true'}));
+    list.append(item);
+  }
+  details.append(list);
+  container.append(details);
 }
 
 function makeUI(host) {
@@ -136,11 +289,15 @@ function makeUI(host) {
   selectLabel.hidden = true;
   const select = element('select', null);
   selectLabel.append(select);
+  const viewLabel = element('label', 'Projection view');
+  viewLabel.hidden = true;
+  const view = element('select', null);
+  viewLabel.append(view);
   const queryLabel = element('label', 'Search map records');
   const query = element('input', null, {type: 'search', autocomplete: 'off'});
   queryLabel.append(query);
   const reset = element('button', 'Reset search', {type: 'button'});
-  controls.append(selectLabel, queryLabel, reset);
+  controls.append(selectLabel, viewLabel, queryLabel, reset);
   const coverage = element('p', null, {'data-map-coverage': ''});
   const status = element('p', null, {role: 'status', 'data-map-status': ''});
   const retry = element('button', 'Retry', {type: 'button'});
@@ -155,7 +312,7 @@ function makeUI(host) {
   nav.append(previous, next);
   const provenance = element('p', null, {'data-map-provenance': ''});
   host.replaceChildren(controls, coverage, status, retry, canvas, selected, list, nav, provenance);
-  return {selectLabel, select, query, reset, coverage, status, retry, canvas, selected, list, nav,
+  return {selectLabel, select, viewLabel, view, query, reset, coverage, status, retry, canvas, selected, list, nav,
     previous, next, provenance};
 }
 
@@ -186,6 +343,9 @@ export function mountViewer(host) {
   const ui = makeUI(host);
   const pageURL = new URL(window.location.href);
   let root, indexURL, index, dataset, request, retryLoad, activeSet;
+  let collection, provenanceURL;
+  let returningLink = window.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'back_forward'
+    ? history.state?.clawMapReturn : null;
   const forcedColors = window.matchMedia?.('(forced-colors: active)');
   let matches = [], hits = [], page = 0;
   ui.query.value = pageURL.searchParams.get('q') || '';
@@ -200,19 +360,43 @@ export function mountViewer(host) {
     sendStatus(message, count);
   }
 
-  function remember(push = false) {
+  function withoutReturn(state) {
+    if (!plainHistoryState(state) || !state.clawMapReturn || state.clawMapReturn.index !== indexURL?.href) return state;
+    const next = {...state};
+    delete next.clawMapReturn;
+    return next;
+  }
+
+  function consumeReturn() {
+    const state = history.state;
+    const next = withoutReturn(state);
+    if (next !== state) {
+      try { history.replaceState(next, '', window.location.href); }
+      catch { /* Some hosts disable optional history writes. */ }
+    }
+  }
+
+  function remember(push = false, clearMode = false) {
     const url = new URL(window.location.href);
     if (ui.query.value) url.searchParams.set('q', ui.query.value);
     else url.searchParams.delete('q');
     if (index && ui.select.value !== index.default_set) url.searchParams.set('set', ui.select.value);
     else if (index) url.searchParams.delete('set');
+    if (clearMode || (activeSet && activeSet !== ui.select.value)) url.searchParams.delete('mode');
+    else if (collection?.views?.size > 1) {
+      if (ui.view.value !== collection.defaultView) url.searchParams.set('mode', ui.view.value);
+      else url.searchParams.delete('mode');
+    } else if (collection) url.searchParams.delete('mode');
     if (url.href === window.location.href) return;
-    if (push) history.pushState(history.state, '', url);
-    else history.replaceState(history.state, '', url);
+    if (push) history.pushState(withoutReturn(history.state), '', url);
+    else history.replaceState(withoutReturn(history.state), '', url);
   }
 
   function clear() {
     dataset = null;
+    collection = null;
+    ui.viewLabel.hidden = true;
+    ui.view.replaceChildren();
     matches = [];
     hits = [];
     page = 0;
@@ -234,7 +418,7 @@ export function mountViewer(host) {
     const ctx = c.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(c.width / w, 0, 0, c.height / h, 0, 0);
-    const position = fitMap(dataset.bounds, w, h, dataset.governed);
+    const position = fitMap(dataset.bounds, w, h, dataset.yDown ?? dataset.governed);
     const matching = new Set(matches);
     // CSS system colors resolve to the user's palette on the canvas element.
     const palette = getComputedStyle(forcedColors?.matches ? c : host);
@@ -259,8 +443,8 @@ export function mountViewer(host) {
     const start = page * pageSize;
     ui.list.replaceChildren();
     for (const point of matches.slice(start, start + pageSize)) {
-      const item = element('li', null);
-      item.append(recordLink(point));
+      const item = element('li', null, {'data-map-point': point.id});
+      appendRecordLinks(item, point);
       ui.list.append(item);
     }
     const focused = document.activeElement;
@@ -290,10 +474,78 @@ export function mountViewer(host) {
     draw();
   }
 
+  function selectPoint(point) {
+    const item = element(point.links?.length > 1 ? 'div' : 'p', null, {'data-map-point': point.id});
+    appendRecordLinks(item, point);
+    ui.selected.append(item);
+  }
+
+  function restoreLink() {
+    const target = returningLink;
+    returningLink = null;
+    if (!target || target.index !== indexURL.href) return;
+    consumeReturn();
+    if (target.pageURL !== window.location.href ||
+        (document.activeElement && document.activeElement !== document.body)) return;
+    if (target.selected) {
+      const point = dataset.points.find(item => item.id === target.point);
+      if (point) selectPoint(point);
+    } else {
+      const i = matches.findIndex(point => point.id === target.point);
+      if (i < 0) return;
+      if (page !== Math.floor(i / pageSize)) {
+        page = Math.floor(i / pageSize);
+        showPage();
+      }
+    }
+    const container = target.selected ? ui.selected : ui.list;
+    const row = [...container.children].find(item => item.dataset.mapPoint === target.point);
+    const link = row && [...row.querySelectorAll('a')].find(item => item.href === target.href);
+    if (link) {
+      const details = link.closest('details');
+      if (details) details.open = true;
+      link.focus();
+    }
+  }
+
   function failure(error) {
     clear();
     announce('Map unavailable. ' + error.message);
     ui.retry.hidden = false;
+  }
+
+  function showView(id) {
+    if (!collection) return;
+    const set = index.sets.find(item => item.id === activeSet);
+    if (collection.views) {
+      ui.view.value = collection.views.has(id) ? id : collection.defaultView;
+      const selected = collection.views.get(ui.view.value);
+      dataset = {...collection, ...selected, derived: Boolean(selected.derived)};
+    } else dataset = collection;
+    const {coverage, projection, encoder} = dataset;
+    const format = number => number.toLocaleString();
+    const counts = [coverage.total === null ? format(coverage.shown) + ' shown' :
+      format(coverage.shown) + ' of ' + format(coverage.total) + ' shown'];
+    if (coverage.total === null) counts.push('total unknown (' + coverage.reasons.total + ')');
+    if (!dataset.derived) {
+      for (const key of ['eligible', 'embedded']) counts.push(coverage[key] === null
+        ? key + ' unknown (' + coverage.reasons[key] + ')' : format(coverage[key]) + ' ' + key);
+    }
+    ui.coverage.textContent = counts.join(' · ') + '.';
+    const fields = [dataset.label || set.label, dataset.entity || set.entity_type, set.modality, set.representation,
+      shortName(encoder), dataset.derived ? 'Mean of member positions in the parent projection' : '',
+      projection?.implementation || projection?.method].filter(Boolean);
+    const metricName = dataset.derived ? ' Parent projection input metric is ' : ' Projection input metric is ';
+    const metric = textValue(projection?.distance) ? metricName + projection.distance + '.' : '';
+    const source = collection.source ? ' Source release ' + collection.source.revision + '.' : '';
+    const distances = dataset.derived
+      ? ' Distances compare mean member positions in the parent map. This view supplies no original-space distance or nearest-neighbour index for the groups. '
+      : ' Distances in this two-dimensional map approximate relationships in the source data. ';
+    ui.provenance.replaceChildren(document.createTextNode(fields.join(' · ') + '.' + metric + source + distances));
+    const label = textValue(set.provenance?.label) ? set.provenance.label : 'Projection data';
+    ui.provenance.append(element('a', label, {href: provenanceURL.href}));
+    ui.canvas.hidden = false;
+    filter();
   }
 
   async function loadSet() {
@@ -305,6 +557,7 @@ export function mountViewer(host) {
     clear();
     retryLoad = loadSet;
     if (set.status !== 'ready') {
+      remember(false, true);
       announce(set.label + ' is ' + set.status + '.' + (set.reason ? ' ' + set.reason : ''));
       return;
     }
@@ -318,20 +571,15 @@ export function mountViewer(host) {
         recordsURL ? readJSON(recordsURL, set.records.sha256, controller.signal) : null,
       ]);
       if (request !== controller) return;
-      dataset = readSet(set, asset, records, root);
-      const {coverage, projection, encoder} = dataset;
-      const c = number => number.toLocaleString();
-      ui.coverage.textContent = c(coverage.shown) + ' of ' + c(coverage.total) + ' shown · ' +
-        c(coverage.eligible) + ' eligible · ' + c(coverage.embedded) + ' embedded.';
-      const fields = [set.label, set.entity_type, set.modality, set.representation, shortName(encoder),
-        projection?.implementation || projection?.method].filter(Boolean);
-      const metric = textValue(projection?.distance) ? ' Projection input metric is ' + projection.distance + '.' : '';
-      ui.provenance.append(document.createTextNode(fields.join(' · ') + '.' + metric +
-        ' Distances in this two-dimensional map approximate relationships in the source data. '));
-      const linkLabel = textValue(set.provenance?.label) ? set.provenance.label : 'Projection data';
-      ui.provenance.append(element('a', linkLabel, {href: provenance.href}));
-      ui.canvas.hidden = false;
-      filter();
+      collection = readSet(set, asset, records, root);
+      provenanceURL = provenance;
+      if (collection.views) {
+        for (const [id, view] of collection.views) ui.view.append(element('option', view.label, {value: id}));
+        ui.viewLabel.hidden = collection.views.size < 2;
+      }
+      showView(new URL(window.location.href).searchParams.get('mode'));
+      remember();
+      restoreLink();
     } catch (error) {
       if (request === controller) {
         controller.abort();
@@ -365,10 +613,20 @@ export function mountViewer(host) {
     const nextSet = index.sets.some(item => item.id === id) ? id : index.default_set;
     const query = params.get('q') || '';
     if (nextSet === activeSet) {
+      if (collection?.views) {
+        const mode = collection.views.has(params.get('mode')) ? params.get('mode') : collection.defaultView;
+        if (ui.view.value !== mode) {
+          ui.query.value = query;
+          showView(mode);
+          remember();
+          return;
+        }
+      }
       if (ui.query.value !== query) {
         ui.query.value = query;
         filter();
       }
+      if (collection) remember();
       return;
     }
     ui.select.value = nextSet;
@@ -387,11 +645,19 @@ export function mountViewer(host) {
       else if (distance === best) selected.push(hit.point);
     }
     ui.selected.replaceChildren();
-    for (const point of selected) {
-      const item = element('p', null);
-      item.append(recordLink(point));
-      ui.selected.append(item);
-    }
+    for (const point of selected) selectPoint(point);
+  });
+  host.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.('a[href]');
+    const row = link?.closest('[data-map-point]');
+    if (!row || !indexURL) return;
+    const prior = history.state;
+    if (prior !== null && !plainHistoryState(prior)) return;
+    const target = {pageURL: window.location.href, index: indexURL.href, point: row.dataset.mapPoint,
+      href: link.href, selected: ui.selected.contains(row)};
+    try { history.replaceState({...prior, clawMapReturn: target}, '', window.location.href); }
+    catch { /* The record link still works when browser history writes are unavailable. */ }
   });
   ui.query.addEventListener('input', () => { remember(); filter(); });
   ui.reset.addEventListener('click', () => {
@@ -407,10 +673,16 @@ export function mountViewer(host) {
     filter();
   });
   ui.select.addEventListener('change', () => { remember(true); loadSet(); });
+  ui.view.addEventListener('change', () => {
+    if (!collection?.views?.has(ui.view.value)) return;
+    remember(true);
+    showView(ui.view.value);
+  });
   ui.previous.addEventListener('click', () => { if (page > 0) { page--; showPage(); } });
   ui.next.addEventListener('click', () => { if ((page + 1) * pageSize < matches.length) { page++; showPage(); } });
   ui.retry.addEventListener('click', () => retryLoad());
   window.addEventListener('popstate', restore);
+  window.addEventListener('pageshow', event => { if (event.persisted) consumeReturn(); });
   forcedColors?.addEventListener('change', draw);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(draw).observe(ui.canvas);
   else window.addEventListener('resize', draw);
