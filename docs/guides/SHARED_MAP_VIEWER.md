@@ -71,6 +71,22 @@ This example shows the subset used for display. Generate the production entry fr
 
 ## Navigation and verification
 
+### Viewport navigation
+
+Add `data-map-viewport="pan-zoom"` to a saved-coordinate map host to enable
+viewport controls. Readers can zoom from 50% to 800%, pan in four directions,
+and return to the fitted frame with the keyboard-operable buttons. The controls
+report the pan position and the zoom limits. Mouse dragging pans the plot. An
+unmodified wheel zooms around the pointer in proportion to the distance
+scrolled. The browser handles touch scrolling, pinch and modified-wheel gestures.
+Viewport actions retain the current URL, filters, record order and colors.
+
+Mouse hover displays the record label and ID. A click with one nearby point
+and one destination opens that record. Crowded points and multiple
+destinations show their choices in source order below the plot. The
+matching-record list provides the same destinations by keyboard. Returning
+from a record restores its link and viewport.
+
 ### Importing saved coordinates and derived views
 
 Use `point_format: saved-coordinates-v1` for a previously published projection.

@@ -54,6 +54,23 @@
 }
 
 [data-claw-map] [data-map-results] { padding-inline-start: 1.4rem; }
+[data-claw-map] [data-map-hover] { min-height: 1.5em; margin: .35rem 0; }
+[data-claw-map] [data-map-pannable] { user-select: none; }
+[data-claw-map] [data-map-zoom] {
+  min-inline-size: 6em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* Keep screen-reader feedback out of the toolbar geometry while the pointer
+   is anchored to a point. Long announcements must never reflow the canvas. */
+[data-claw-map] [data-map-viewport-status] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 [data-claw-map] [data-map-legend] { margin-block: .75rem; }
 [data-claw-map] [data-map-legend] p { margin-block: .25rem; }
 [data-claw-map] .claw-map-high-contrast-note { display: none; }
