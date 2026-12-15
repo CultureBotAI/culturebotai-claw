@@ -70,7 +70,7 @@
         },
         "environment_coverage": {
           "status": "not_applicable",
-          "reason": "GapMech curates research questions. The culture-medium environment coverage adapter targets culture media."
+          "reason": "The dashboard measures environment annotations in media, ingredient and community records. GapMech curates research questions."
         },
         "knowledge_gap_scan": {
           "status": "disabled",
@@ -82,7 +82,7 @@
         },
         "unmapped_inventory_input": {
           "status": "not_applicable",
-          "reason": "GapMech curates research questions. The shared unmapped inventory consumes chemical records."
+          "reason": "The inventory collects unmapped culture-medium ingredient names. GapMech curates research questions."
         },
         "source_catalogue": {
           "status": "disabled",
