@@ -45,8 +45,9 @@ still contain an excluded member.
 The projection API does not change any member's policy or register new members.
 Tests tag existing members in isolated fixtures and supply distinct nonzero
 contributions, so they exercise the policy independently of admission or corpus
-state. ScaleupMech admission and its proposed exclusion remain separate work
-under [#1254](https://github.com/CultureBotAI/culturebotai-claw/issues/1254).
+state. The maintainer approved including ScaleupMech in this projection upon
+admission. The [ScaleupMech admission guide](SCALEUPMECH_ADMISSION.md#public-membership-decision)
+records how to apply that decision in the next registration proposal.
 
 This contract preserves the public-output portion of retired PR #1146, source
 head `f3667a24959ae27053b4948a417dbf74d4fbf55a`. It does not revive that combined
