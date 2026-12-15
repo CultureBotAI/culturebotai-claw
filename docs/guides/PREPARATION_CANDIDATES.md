@@ -91,3 +91,12 @@ StressResponseMech starts privately at README-only main
 The native proposal uses response systems in `data/response_systems/*.yaml` and
 `src/stressresponsemech/schema/stressresponsemech.yaml`. The ammonia-producing
 acidothermophile is an unverified research lead, not evidence for this admission.
+
+GapMech curates open questions across the X-Mech projects. Its public starting
+revision `11db46f1e5e170947fd9bfcdb2710585eb2299fa` (repository ID
+`1489201796`) contains `README.md`, `LICENSE` and `.gitignore`.
+The proposed scaffold defines `src/gapmech/schema/gapmech.yaml` and the record
+directory `data/knowledge_gaps/`. The hub aggregates questions from other
+repositories. GapMech's own inventory counts only its native records.
+[GapMech scaffold](https://github.com/CultureBotAI/GapMech/pull/1) ·
+[CLAW admission tracker](https://github.com/CultureBotAI/culturebotai-claw/issues/1507)

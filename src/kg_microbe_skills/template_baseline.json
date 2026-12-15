@@ -1,7 +1,7 @@
 {
   "baseline_version": "1.1.0",
   "schema_version": 1,
-  "source_ref": "f5f54351528edd3e659a33e78bca910e969a9d67",
+  "source_ref": "ac8669f11fdef49fc44f30c8dc48f87590a5340a",
   "sources": {
     "src/kg_microbe_fleet/fleet.yaml": "1cf926eb16d70bfc81e120eb622b16063c4511e9c3d9cb534765a1f67621a91f",
     "src/kg_microbe_governance/artifacts/__init__.py": "4e47389554e9e8d6e05a90ecf7dc6ad5708f08e56d012d9129970d58b9c6d069",
@@ -37,7 +37,7 @@
     "src/kg_microbe_governance/artifacts/workflows/pr-shepherd.yml": "3230756053abfa76afb6f65c3615106617273246a00598758d1b37ded82d687b",
     "src/kg_microbe_governance/artifacts/workflows/qc-evidence.yaml": "288ef1795582105763952c4104d1455c1fef273a65528949f1e558d39c7306f3",
     "src/kg_microbe_governance/artifacts/workflows/verify-merge-integrity.yaml": "eace81f16c9e29aa2139ac4b750620fea6d33ab97182dc502c3dc52d0a3e3b50",
-    "src/kg_microbe_governance/candidates.json": "cdda071dad55aed5c86d3fd7365b80945e27f0ed5e689c360d0375c53037cd03",
+    "src/kg_microbe_governance/candidates.json": "4fa748ef80d5d6cf2ea339e1681e5b3893ffac0682d00b7b34620e946a67d441",
     "src/kg_microbe_governance/candidates.py": "f7a5e79f7f754cded6cf7f604a88ff8b703aaa313e6c759d60341b0a62d57b32",
     "src/kg_microbe_governance/private_audit/scaleup-v1.json": "372d0b12ad54dab4ac4616b6c35acedb5231246a0d90e5a59decdf4f3ed25529",
     "src/kg_microbe_governance/vendored_artifacts.json": "a04d750d66d1114c40c70ba84a41e2186b2410d6839c64cd9790f7a857aa6d1d",
