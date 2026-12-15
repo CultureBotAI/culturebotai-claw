@@ -52,9 +52,14 @@ records how to apply that decision in the next registration proposal.
 This contract preserves the public-output portion of retired PR #1146, source
 head `f3667a24959ae27053b4948a417dbf74d4fbf55a`. It does not revive that combined
 admission, rewrite newer CofactorMech or AssayMech governance, replay settings
-helpers, or alter the public discussion export contract. The companion site
-must refresh PR #551 onto current site code and pin this reviewed contract
-before using it; this library change does not deploy that site.
+helpers, or alter the public discussion export contract. The companion site's
+[PR #551](https://github.com/CultureBotAI/CultureBotAI.github.io/pull/551)
+documented the earlier exclusion proposal. The site now reads the public
+projection. When ScaleupMech is admitted, open a hub PR against current main
+that refreshes the manifest pin and moves the existing directory-only entry
+into its public member group. Verify that ScaleupMech appears once, the public
+member count increases by one, and the number of distinct projects stays the
+same when the roster is otherwise unchanged.
 
 This policy governs public fleet/site products. The canonical governance
 manifest and admission evidence are operational source artifacts, not public
