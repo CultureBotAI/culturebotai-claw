@@ -1,11 +1,25 @@
 # ScaleupMech admission after scaffold adoption
 
-The current proposal is a **review-only candidate**, recorded in
+The November 15, 2026 review recorded the scaffold and proposed admission in
 [`candidate.yaml`](../reviews/2026-11-15-scaleup-admission/candidate.yaml) and
 [`evidence.json`](../reviews/2026-11-15-scaleup-admission/evidence.json).
-It changes neither fleet membership nor protected audit authority. This refresh
-preserves the unfinished work from retired proposals #1074 and #1146 under
+The candidate is review evidence. The remaining admission work from retired
+proposals #1074 and #1146 is tracked in
 [#1254](https://github.com/CultureBotAI/culturebotai-claw/issues/1254).
+
+## Public membership decision
+
+The maintainer approved including ScaleupMech in the public fleet upon
+admission. For the next candidate, set `public_projection_tags` to `[]` and
+omit `exclude-from-public` from the proposed fleet entry. The November
+candidate records the earlier exclusion proposal and
+its generator reproduces that historical decision.
+
+At admission, verify that `scaleupmech` appears in both the full manifest and
+its [public projection](PUBLIC_FLEET_OUTPUT.md). The X-Mech directory already
+lists the project. Count it as a public CLAW member once the canonical
+registration lands and the site refreshes its pinned manifest. Protected audit
+and installation requirements follow below.
 
 ## Verified starting point
 
@@ -34,12 +48,6 @@ candidate; scientific and execution capabilities require their own evidence.
 The workflow mapping comes from the committed `validate-strict` job, including
 its unconditional pull-request and merge-group triggers. No remote queue rule
 is enabled here.
-
-Suite exclusion is independent of repository visibility. The candidate records
-`exclude-from-public` as its public-projection intent. The public-projection
-prerequisite must support that tag before a membership change adds it to the
-fleet entry. It does not require private GitHub visibility or disable a native
-Pages site. Scientific seed work remains outside this admission.
 
 ## Required protected-framework change
 
