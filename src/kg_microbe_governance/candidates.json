@@ -1,6 +1,139 @@
 {
   "version": 1,
   "candidates": {
+    "gapmech": {
+      "state": "preparation",
+      "display_name": "GapMech",
+      "github": "CultureBotAI/GapMech",
+      "repository_id": 1489201796,
+      "environment_variable": "GAPMECH_ROOT",
+      "package_path": "src/gapmech",
+      "schema_paths": [
+        "src/gapmech/schema/gapmech.yaml"
+      ],
+      "record_globs": [
+        "data/knowledge_gaps/*.yaml"
+      ],
+      "bootstrap_main_ref": "11db46f1e5e170947fd9bfcdb2710585eb2299fa",
+      "capabilities": {
+        "id_label_validation": {
+          "status": "disabled",
+          "reason": "The inspected main contains no identifier fields or validation command."
+        },
+        "curation_history": {
+          "status": "disabled",
+          "reason": "The inspected main contains no record history or history checker."
+        },
+        "record_review": {
+          "status": "disabled",
+          "reason": "The inspected main contains no native records or review workflow."
+        },
+        "strict_validation": {
+          "status": "disabled",
+          "reason": "The proposed KnowledgeGap schema and its validator are on GapMech PR #1."
+        },
+        "schema_sync": {
+          "status": "disabled",
+          "reason": "The inspected main contains no schema or shared-schema pin."
+        },
+        "release_management": {
+          "status": "disabled",
+          "reason": "The inspected main contains no release workflow."
+        },
+        "build_coordination": {
+          "status": "disabled",
+          "reason": "The package and build commands are proposed in GapMech PR #1."
+        },
+        "documentation": {
+          "status": "disabled",
+          "reason": "The inspected main contains a README. The documentation build is proposed in GapMech PR #1."
+        },
+        "testing": {
+          "status": "disabled",
+          "reason": "The native qc workflow and tests are proposed in GapMech PR #1."
+        },
+        "refactoring": {
+          "status": "disabled",
+          "reason": "The inspected main contains no native package or refactoring configuration."
+        },
+        "coordination_hooks": {
+          "status": "disabled",
+          "reason": "The inspected main contains no coordination hooks."
+        },
+        "deep_research": {
+          "status": "disabled",
+          "reason": "The inspected main contains no research profile or adapter."
+        },
+        "edison_key_discovery": {
+          "status": "disabled",
+          "reason": "The inspected main contains no Edison integration."
+        },
+        "environment_coverage": {
+          "status": "not_applicable",
+          "reason": "GapMech curates research questions. The culture-medium environment coverage adapter targets culture media."
+        },
+        "knowledge_gap_scan": {
+          "status": "disabled",
+          "reason": "The existing hub browser collects gaps from other Mechs. GapMech main contains no native question records or configured scan."
+        },
+        "vendored_sync": {
+          "status": "disabled",
+          "reason": "The inspected main contains no CLAW governance pin or governed checker."
+        },
+        "unmapped_inventory_input": {
+          "status": "not_applicable",
+          "reason": "GapMech curates research questions. The shared unmapped inventory consumes chemical records."
+        },
+        "source_catalogue": {
+          "status": "disabled",
+          "reason": "The inspected main contains no source catalogue or adapter."
+        },
+        "evidence_reference_validation": {
+          "status": "disabled",
+          "reason": "The inspected main contains no evidence fields or reference validation command."
+        },
+        "taxon_links": {
+          "status": "disabled",
+          "reason": "The inspected main contains no schema or taxon-link declarations."
+        },
+        "corpus_statistics": {
+          "status": "disabled",
+          "reason": "The inspected main contains no native question records or corpus statistics configuration."
+        },
+        "causal_graph_coverage": {
+          "status": "disabled",
+          "reason": "The inspected main contains no native graph fields or coverage declaration."
+        },
+        "page_budgets": {
+          "status": "disabled",
+          "reason": "The inspected main contains no page budget profile or built pages."
+        },
+        "kgx_export": {
+          "status": "disabled",
+          "reason": "The scaffold proposes export commands. The inspected main contains no KGX exporter."
+        },
+        "source_queue": {
+          "status": "disabled",
+          "reason": "The inspected main contains no source queue or configuration."
+        },
+        "metpo_proposal": {
+          "status": "disabled",
+          "reason": "The inspected main contains no METPO proposal adapter."
+        },
+        "sssom_export": {
+          "status": "disabled",
+          "reason": "The inspected main contains no SSSOM export implementation."
+        },
+        "writer_audit": {
+          "status": "disabled",
+          "reason": "The inspected main contains no native writer or writer audit profile."
+        },
+        "site_contract": {
+          "status": "disabled",
+          "reason": "The inspected main contains no site contract. Public Pages deployment is tracked in GapMech issue #6."
+        }
+      }
+    },
     "stressresponsemech": {
       "state": "preparation",
       "display_name": "StressResponseMech",
