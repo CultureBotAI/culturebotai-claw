@@ -129,11 +129,11 @@ def _stamp_row(row: dict, agent_out: dict | None, review_date: str) -> dict:
     }
 
 
-def _write_summary_tsv(path: Path, reviews: list[dict]) -> None:
+def _write_summary_tsv(path: Path, reviews: list[dict], report_text) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     cols = ["subject_id", "subject_label", "object_id", "object_label",
             "verdict", "authorities", "notes"]
-    with path.open("w") as f:
+    with report_text(path) as f:
         w = csv.DictWriter(f, fieldnames=cols, delimiter="\t",
                            extrasaction="ignore", lineterminator="\n")
         w.writeheader()
@@ -141,7 +141,7 @@ def _write_summary_tsv(path: Path, reviews: list[dict]) -> None:
 
 
 def _write_summary_md(path: Path, reviews: list[dict], review_date: str,
-                      sssom_path: Path) -> None:
+                      sssom_path: Path, report_text) -> None:
     counts: dict[str, int] = {}
     for r in reviews:
         counts[r["verdict"]] = counts.get(r["verdict"], 0) + 1
@@ -171,7 +171,8 @@ def _write_summary_md(path: Path, reviews: list[dict], review_date: str,
             md.append(f"\n_... and {len(sub) - 30} more in the TSV_\n")
         md.append("\n")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(md))
+    with report_text(path) as f:
+        f.write("".join(md))
 
 
 def main():
@@ -189,6 +190,7 @@ def main():
     reviewer = _load_reviewer()
 
     shard_paths = sorted(args.results_dir.glob(args.shard_glob))
+    reviewer.check_report_destinations([args.input, *shard_paths], [args.tsv_out, args.md_out])
     if not shard_paths:
         raise SystemExit(
             f"No shard files matched {args.results_dir}/{args.shard_glob}"
@@ -219,12 +221,12 @@ def main():
         counts[result["verdict"]] = counts.get(result["verdict"], 0) + 1
         reviews.append(result)
 
+    reviewer.check_report_destinations([args.input, *shard_paths], [args.tsv_out, args.md_out])
+    _write_summary_tsv(args.tsv_out, reviews, reviewer.report_text)
+    _write_summary_md(args.md_out, reviews, review_date, args.input, reviewer.report_text)
     reviewer._write_sssom_inplace(args.input, fieldnames, rows, header_text)
     print(f"  stamped validation_method on {len(rows)} rows of {args.input.name}",
           file=sys.stderr)
-
-    _write_summary_tsv(args.tsv_out, reviews)
-    _write_summary_md(args.md_out, reviews, review_date, args.input)
 
     print(f"\nTSV: {args.tsv_out}")
     print(f"MD:  {args.md_out}")

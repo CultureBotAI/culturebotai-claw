@@ -1,0 +1,17 @@
+{
+  "baseline_claw_revision": "54054de9b7b5cd60650dc65939a4f87edf542867",
+  "baseline_sha256": "3120e359fadec9afeb54a7e922961ebcbd3f3f08b5a8fd9b1a47966743a8ab62",
+  "byte_identical_other_rows": 2299,
+  "changed_fields": [
+    "confidence",
+    "mapping_justification"
+  ],
+  "primary_method_evidence": "5e9f5fe4efe6b798f021fbba9e9aae502805d592888f9f13f7cd85917237368f",
+  "reviewed_claw_revision": "ce1892be1249f919d058dfba29c8c765ba10adda",
+  "reviewed_sha256": "c67e2215182841083ab16d42ca2ebd0fa71955da37e4537d29833fdc44ec7911",
+  "rows": 2300,
+  "scope": "Registered owner prefix and only the enrolled subject's historical compatibility rows",
+  "source_owners": 2144,
+  "subject": "MIM:0002144",
+  "suppression_sha256": "853c9366c56d606a216e9760ff755560afd84bdca8a5f61e14944d00dcd39f59"
+}

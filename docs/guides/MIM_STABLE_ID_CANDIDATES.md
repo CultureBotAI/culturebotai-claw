@@ -4,6 +4,30 @@ The builder requires `--identity-mode legacy` or `--identity-mode stable`.
 `just build-sssom` explicitly selects legacy behavior for historical callers.
 Neither mode publishes a canonical mapping or grants scientific approval.
 
+### Reviewed primary mapping methods
+
+In stable mode, a MIM checkout may provide
+`mappings/reviewed_primary_mapping_methods.json` and the maintained
+`src/mediaingredientmech/primary_mapping_methods.py` reader. The generator
+captures both paths, including absence, along with each declared owner,
+proposal, paired scientific review and review schema. The Claw review parser
+and its dependency lock are recorded in the generation manifest. Claw checks
+both control paths against the selected MIM commit before executing the
+reader. A local deletion of a versioned index therefore stops generation. An empty
+index selects zero assertions.
+
+For each enrolled owner, Claw first generates all ordinary primary, registry
+and additional rows. It then compares the entire primary row with the
+reviewed preimage and applies the approved `mapping_justification` and
+`confidence`. A missing owner, a triage change, a changed input during
+generation or a change to any other reviewed field stops generation.
+
+The manifest records each reviewed result under `reviewed_primary_methods`.
+The SSSOM header contains a comment with hashes of the physical enrolled
+rows. Both subsequent synonym audit commands write their ordinary verdict
+reports and refuse an in-place TSV rewrite that would invalidate an enrolled
+row. Correcting the assertion again requires a fresh matching source review.
+
 Stable mode consumes MIM's existing positive seven-digit `mim_id`, mint ledger,
 lifecycle and complete mapped/unmapped inventory. It executes the exact native
 `src/mediaingredientmech/stable_ids.py` source selected by

@@ -1,0 +1,18 @@
+{
+  "adjacent_rows_preserved": 2,
+  "changed_fields": [
+    "confidence",
+    "mapping_justification"
+  ],
+  "contract_sha256": "5b1691de5ba5fd1fe73ff05cbe51e45b231ff6236adb621f8be58473be8e5d62",
+  "generated_sha256": "5e9f5fe4efe6b798f021fbba9e9aae502805d592888f9f13f7cd85917237368f",
+  "index_sha256": "aa0bb2b2c1f358e794780dc05120af1a0dcf4b3a832eaa5499c770570006f8ca",
+  "kg_source_sha256": "f1314a41ede9b143c595399ada5178e52306364e69b467810cf71e7cdc4be23d",
+  "original_sssom_sha256": "a8928a885c5dd9f0cd3620c28bd502bdf41ae2e826e5aa83b0767f27f25de670",
+  "output_sha256": "c2fc70503b493fd13fc932c63a622a27f16bb7f0f8241a028bff238177eb67e3",
+  "owner_sha256": "698efcb6ac9b0acab8390394b09a5f7d668ef85f575356561d104270a038c5b4",
+  "review_inputs": 7,
+  "reviewed_sha256": "196848688d7a16bcf53dbfccbf45d39e55769891639f1628a2908096ad136a84",
+  "scope": "single native owner projection; captured historical KG and ontology labels",
+  "subject": "MIM:0002144"
+}
