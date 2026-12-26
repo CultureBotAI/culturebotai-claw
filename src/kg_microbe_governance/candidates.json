@@ -134,6 +134,139 @@
         }
       }
     },
+    "rnatraitsmech": {
+      "state": "preparation",
+      "display_name": "RNATraitsMech",
+      "github": "CultureBotAI/RNATraitsMech",
+      "repository_id": 1511142660,
+      "environment_variable": "RNATRAITSMECH_ROOT",
+      "package_path": "src/rnatraitsmech",
+      "schema_paths": [
+        "src/rnatraitsmech/schema/rnatraitsmech.yaml"
+      ],
+      "record_globs": [
+        "data/traits/*.yaml"
+      ],
+      "bootstrap_main_ref": "873e12a32849eeae15c01238328cab8fa481c2bb",
+      "capabilities": {
+        "id_label_validation": {
+          "status": "disabled",
+          "reason": "Local term checks validate SO and GO labels. A fleet adapter must distinguish ontology labels from preferred RNA trait names."
+        },
+        "curation_history": {
+          "status": "disabled",
+          "reason": "Curators append record events and write separate session files under history/. Verify both with the fleet history checks before admission."
+        },
+        "record_review": {
+          "status": "disabled",
+          "reason": "The native review skill checks claim support. A fleet review profile must preserve the human decision on REVIEWED status."
+        },
+        "strict_validation": {
+          "status": "disabled",
+          "reason": "Test the fleet command against the closed RNATraitRecord schema and the extra axis, evidence and review rules in validate.py."
+        },
+        "schema_sync": {
+          "status": "disabled",
+          "reason": "Local tests pin the two shared schemas. Changes to these copies still require coordinated review of the source revision."
+        },
+        "release_management": {
+          "status": "disabled",
+          "reason": "Issue #4 tracks source rights and release metadata before distribution."
+        },
+        "build_coordination": {
+          "status": "disabled",
+          "reason": "The project builds with uv and just. Fleet coordination needs a verified build in an isolated checkout."
+        },
+        "documentation": {
+          "status": "disabled",
+          "reason": "Local QC builds the MkDocs guides and record browser. Fleet publication awaits a separate deployment decision."
+        },
+        "testing": {
+          "status": "disabled",
+          "reason": "GitHub runs just qc and validates changed records. Fleet test reporting needs to distinguish offline checks from live reference checks."
+        },
+        "refactoring": {
+          "status": "disabled",
+          "reason": "Review the boundary between native RNA code, Copier outputs and the two governed schemas before coordinated edits."
+        },
+        "coordination_hooks": {
+          "status": "disabled",
+          "reason": "The native worktree and PR process needs review before the coordinator can manage checkout activity."
+        },
+        "deep_research": {
+          "status": "disabled",
+          "reason": "Curators inspect sources from the ranked queue. Automatic research needs a reviewed provider and evidence policy."
+        },
+        "edison_key_discovery": {
+          "status": "not_applicable",
+          "reason": "The documented curation process retrieves references by identifier and requires no Edison provider key."
+        },
+        "environment_coverage": {
+          "status": "not_applicable",
+          "reason": "RNA trait classes fall outside the environmental inventory of culture media, ingredients and microbial communities."
+        },
+        "knowledge_gap_scan": {
+          "status": "disabled",
+          "reason": "Test that the scan distinguishes missing evidence (KNOWLEDGE_GAP) from an unresolved scientific question (OPEN_QUESTION)."
+        },
+        "vendored_sync": {
+          "status": "disabled",
+          "reason": "The current pin covers two shared schemas. Full candidate sync requires upstream registration and review of the other universal artifacts."
+        },
+        "unmapped_inventory_input": {
+          "status": "not_applicable",
+          "reason": "The inventory collects unmapped culture medium ingredients. These records define properties of RNA."
+        },
+        "source_catalogue": {
+          "status": "disabled",
+          "reason": "The queue ranks leads. Issue #4 tracks a reproducible catalogue with redistribution rights and asset checks."
+        },
+        "evidence_reference_validation": {
+          "status": "disabled",
+          "reason": "Native validation checks quotes in references_cache/. The fleet profile must cover definitions, descriptors, mappings and causal edges."
+        },
+        "taxon_links": {
+          "status": "disabled",
+          "reason": "Trait definitions are reusable across organisms. Reassess taxon fields when the occurrence model in issue #2 is defined."
+        },
+        "corpus_statistics": {
+          "status": "disabled",
+          "reason": "Use just report locally until fleet counts agree on the trait class as the unit and on the treatment of retired IDs."
+        },
+        "causal_graph_coverage": {
+          "status": "disabled",
+          "reason": "Records may include mechanisms with nested downstream edges. Define which class descriptions need a graph before measuring coverage."
+        },
+        "page_budgets": {
+          "status": "disabled",
+          "reason": "Measure the generated browser and schema pages before setting size limits for the site."
+        },
+        "kgx_export": {
+          "status": "disabled",
+          "reason": "The native KGX writer exports descriptor links. Verify status and publication fields with a fleet reader before enabling export."
+        },
+        "source_queue": {
+          "status": "disabled",
+          "reason": "Curators maintain curation/source_queue.tsv. Check its rank, license and adoption fields against the fleet reader."
+        },
+        "metpo_proposal": {
+          "status": "not_applicable",
+          "reason": "The RNA schema binds sequence features to SO and molecular functions to GO. METPO term proposals fall outside this scope."
+        },
+        "sssom_export": {
+          "status": "disabled",
+          "reason": "The pilot has no explicit mappings. Validate a supported correspondence through the native SSSOM writer and fleet reader before activation."
+        },
+        "writer_audit": {
+          "status": "disabled",
+          "reason": "Check how the fleet audit recognizes the native record, evidence and history writers and their dry runs."
+        },
+        "site_contract": {
+          "status": "disabled",
+          "reason": "Local site checks use conf/site.yaml. Review the browser and documentation against the fleet site contract before deployment."
+        }
+      }
+    },
     "stressresponsemech": {
       "state": "preparation",
       "display_name": "StressResponseMech",

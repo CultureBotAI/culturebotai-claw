@@ -47,7 +47,7 @@ def repository(tmp_path, name="StressResponseMech"):
     return root
 
 
-@pytest.mark.parametrize("key", ["stressresponsemech", "gapmech"])
+@pytest.mark.parametrize("key", ["stressresponsemech", "gapmech", "rnatraitsmech"])
 def test_preparation_is_not_deployed_membership_or_capability_enablement(key):
     candidate = load_candidates()[key]
     assert key not in load_fleet_manifest().mechs
@@ -72,6 +72,22 @@ def test_gapmech_resolves_its_own_repository_and_native_question_records(tmp_pat
     assert target.path == root
     with pytest.raises(RepositoryConfigurationError):
         RepositorySettings.get_candidate_target(KEY, root=root)
+
+
+def test_rnatraitsmech_resolves_its_own_repository_and_native_trait_records(tmp_path):
+    root = repository(tmp_path, "RNATraitsMech")
+    candidate = load_candidates()["rnatraitsmech"]
+    assert candidate["github"] == "CultureBotAI/RNATraitsMech"
+    assert candidate["repository_id"] == 1511142660
+    assert candidate["bootstrap_main_ref"] == "873e12a32849eeae15c01238328cab8fa481c2bb"
+    assert candidate["record_globs"] == ["data/traits/*.yaml"]
+    target = RepositorySettings.get_candidate_target("rnatraitsmech", environ={"RNATRAITSMECH_ROOT": str(root)})
+    assert target.path == root
+    # TraitMech and ProteinTraitsMech are fleet members with similar names.
+    for origin in ("TraitMech", "proteintraitsmech"):
+        git(root, "remote", "set-url", "origin", f"https://github.com/CultureBotAI/{origin}.git")
+        with pytest.raises(RepositoryConfigurationError):
+            RepositorySettings.get_candidate_target("rnatraitsmech", root=root)
 
 
 def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_path):
@@ -140,16 +156,17 @@ def fetcher(url):
     return (ROOT / url.removeprefix(prefix)).read_bytes()
 
 
-def test_gapmech_candidate_cli_plans_governance_for_the_question_registry(tmp_path, monkeypatch, capsys):
-    root = repository(tmp_path, "GapMech")
+@pytest.mark.parametrize("name", ["GapMech", "RNATraitsMech"])
+def test_candidate_cli_plans_governance_at_the_declared_package_path(name, tmp_path, monkeypatch, capsys):
+    root = repository(tmp_path, name)
     monkeypatch.setattr(governance, "fetch_url", fetcher)
     assert governance_cli([
-        "sync", "--candidate", "--repository", "gapmech",
+        "sync", "--candidate", "--repository", name.lower(),
         "--target-root", str(root), "--ref", PIN, "--json",
     ]) == 0
     changes = json.loads(capsys.readouterr().out)
     paths = {row["path"] for row in changes}
-    assert "src/gapmech/schema/mech_shared.yaml" in paths
+    assert f"src/{name.lower()}/schema/mech_shared.yaml" in paths
     assert "scripts/check_vendored_sync.py" in paths
     assert all(not (root / path).exists() for path in paths)
 
