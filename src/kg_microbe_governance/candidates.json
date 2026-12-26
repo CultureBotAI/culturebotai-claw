@@ -207,11 +207,11 @@
         },
         "knowledge_gap_scan": {
           "status": "disabled",
-          "reason": "The repository has no scan configuration. The fleet scan labels every proposal KNOWLEDGE_GAP, so a curator must reclassify unresolved scientific questions as OPEN_QUESTION."
+          "reason": "The repository has no scan configuration. The fleet scan labels every proposal KNOWLEDGE_GAP, so curators should check whether OPEN_QUESTION fits better."
         },
         "vendored_sync": {
           "status": "disabled",
-          "reason": "The current pin covers two shared schemas. Install and review the other 17 universal artifacts through a candidate pull request before enabling sync."
+          "reason": "The current pin covers two shared schemas and predates this registration. Move it to a revision that contains the registration, then install and review the other 17 universal artifacts through a candidate pull request before enabling sync."
         },
         "unmapped_inventory_input": {
           "status": "not_applicable",
@@ -223,7 +223,7 @@
         },
         "evidence_reference_validation": {
           "status": "disabled",
-          "reason": "Native validation checks quotes in references_cache/, which Git ignores, and the fleet reader rejects its front-matter format. A fleet profile needs a readable cache and must cover definitions, descriptors, mappings and causal edges."
+          "reason": "Native validation checks quotes in references_cache/, which Git ignores, and the fleet reader rejects its front-matter format. A fleet profile needs a readable cache and must cover definitions, records, descriptors, mappings, mechanism nodes and causal edges."
         },
         "taxon_links": {
           "status": "disabled",
@@ -247,7 +247,7 @@
         },
         "source_queue": {
           "status": "disabled",
-          "reason": "curation/source_queue.tsv uses its own columns and lacks nine of the fleet contract's eleven core columns, including source_id. Map or migrate it before enabling the reader."
+          "reason": "curation/source_queue.tsv uses its own columns and lacks nine of the fleet contract's eleven core columns, including source_id. Migrate it, and record verified terms and dates for adopted sources, before enabling the reader."
         },
         "metpo_proposal": {
           "status": "not_applicable",
