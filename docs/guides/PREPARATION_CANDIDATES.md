@@ -9,8 +9,8 @@ Scaleup policy remains separate; it cannot be copied to invent a new identity.
 
 The registry is a closed, packaged declaration: exact key, GitHub identity and
 repository ID, root environment variable, package/schema/record paths, inspected
-initial main SHA, and a disabled or inapplicable decision for every current fleet
-capability. Repository ID and initial SHA retain admission evidence; Git remote
+main SHA, and a disabled or inapplicable decision for every current fleet
+capability. Repository ID and inspected SHA retain admission evidence; Git remote
 validation still authenticates the owner/repository identity, not a live GitHub
 ID lookup. Recheck live metadata before publication and before a later admission.
 Paths describe the proposed native layout, while capability reasons describe
@@ -106,7 +106,7 @@ candidates above, its inspected main
 `873e12a32849eeae15c01238328cab8fa481c2bb` (repository ID `1511142660`) already
 contains a native schema, `src/rnatraitsmech/schema/rnatraitsmech.yaml`, and three
 proposed records in `data/traits/`. Its copies of the two shared schemas matched
-the governed bytes at that revision. Its capability reasons therefore name the
-check still needed before a fleet adapter can be trusted with a native command.
+the governed bytes at that revision. Most of its disabled capabilities therefore
+name the check or decision still needed before a fleet adapter is enabled.
 [RNATraitsMech preparation](https://github.com/CultureBotAI/RNATraitsMech/blob/main/docs/XMECH.md) ·
 [CLAW admission tracker](https://github.com/CultureBotAI/culturebotai-claw/issues/1512)
