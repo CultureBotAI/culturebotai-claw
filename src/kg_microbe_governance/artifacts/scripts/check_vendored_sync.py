@@ -406,18 +406,28 @@ def fetch_url(url: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> bytes:
         try:
             return _fetch_once(url, timeout)
         except CanonicalFetchError as exc:
-            cause = exc.__cause__
-            if (
-                not isinstance(cause, urllib.error.HTTPError)
-                or cause.code not in RETRY_HTTP_STATUSES
-            ):
+            status = _temporary_status(exc.__cause__)
+            if status is None:
                 raise
             print(
-                f"RETRY: HTTP {cause.code} for {url}; trying again in {delay} seconds",
+                f"RETRY: HTTP {status} for {url}; trying again in {delay} seconds",
                 file=sys.stderr,
             )
         time.sleep(delay)
     return _fetch_once(url, timeout)
+
+
+def _temporary_status(error: BaseException | None) -> int | None:
+    """Return the status if GitHub itself reported a temporary server error."""
+
+    if (
+        isinstance(error, urllib.error.HTTPError)
+        and error.code in RETRY_HTTP_STATUSES
+        and urllib.parse.urlsplit(error.filename).hostname
+        == "raw.githubusercontent.com"
+    ):
+        return error.code
+    return None
 
 
 def _fetch_once(url: str, timeout: float) -> bytes:

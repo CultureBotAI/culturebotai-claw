@@ -227,10 +227,12 @@ cap. HTTP 500, 502, 503 and 504 are retried after two seconds and then after
 five; every other failure is reported at once. A file that fails three times
 ends the run, so an outage that answers quickly adds about seven seconds.
 
-The largest consumer downloads one manifest and 26 artifacts, which takes at
-most 135 seconds without retries. If every file also needed two slow retries,
-one run could take almost ten minutes, and a workflow limit of five minutes
-would stop it. A stopped job fails; it never counts as a passed check.
+The largest consumer downloads one manifest and 26 artifacts. At five seconds
+each, one run takes 135 seconds without retries, or almost ten minutes if every
+file needs two slow retries. Some Mech workflows also run the whole check up to
+three times within a five-minute job. During an outage that answers quickly,
+those three runs wait about 30 seconds in total. Slow downloads can exceed the
+job limit, even without retries. A stopped job never counts as a passed check.
 
 ## Phase 1 rollout record
 

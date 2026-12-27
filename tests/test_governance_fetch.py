@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import subprocess
 import urllib.error
+import weakref
 from collections import Counter
 from email.message import Message
 from importlib.resources import files
@@ -109,8 +111,8 @@ def test_local_precondition_failure_remains_exit_two(monkeypatch, capsys) -> Non
     assert "ERROR: bad pin fixture" in capsys.readouterr().err
 
 
-def _server_error(status: int) -> urllib.error.HTTPError:
-    return urllib.error.HTTPError(RAW_URL, status, "fixture", Message(), None)
+def _server_error(status: int, url: str = RAW_URL) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(url, status, "fixture", Message(), None)
 
 
 @pytest.fixture
@@ -197,9 +199,10 @@ def test_fetch_does_not_retry_other_http_errors(scripted_server, status) -> None
         urllib.error.URLError("no route to host"),
         TimeoutError("timed out"),
         _Response(url="https://example.invalid/payload"),
+        _server_error(503, url="https://example.invalid/payload"),
         _Response(headers={"Content-Length": str(checker.MAX_DOWNLOAD_BYTES + 1)}),
     ],
-    ids=["network", "timeout", "redirect", "oversized"],
+    ids=["network", "timeout", "redirect", "redirect-then-503", "oversized"],
 )
 def test_fetch_does_not_retry_other_failures(scripted_server, result) -> None:
     requests, waits = scripted_server(result)
@@ -209,6 +212,35 @@ def test_fetch_does_not_retry_other_failures(scripted_server, result) -> None:
 
     assert len(requests) == 1
     assert waits == []
+
+
+def test_fetch_releases_the_failed_response_before_waiting(monkeypatch) -> None:
+    failed: list[weakref.ref[urllib.error.HTTPError]] = []
+    held_while_waiting: list[bool] = []
+
+    def urlopen(*_args: Any, **_kwargs: Any) -> _Response:
+        if len(failed) == 2:
+            return _Response()
+        try:
+            raise _server_error(503)
+        except urllib.error.HTTPError as exc:
+            failed.append(weakref.ref(exc))
+            raise
+
+    monkeypatch.setattr(checker.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(
+        checker.time,
+        "sleep",
+        lambda _delay: held_while_waiting.append(failed[-1]() is not None),
+    )
+    # Without the collector, only reference counting can release the response.
+    gc.disable()
+    try:
+        assert checker.fetch_url(RAW_URL) == b"payload"
+    finally:
+        gc.enable()
+
+    assert held_while_waiting == [False, False]
 
 
 def test_check_stops_with_exit_one_after_three_server_errors(
