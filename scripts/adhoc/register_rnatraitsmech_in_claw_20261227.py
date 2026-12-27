@@ -30,8 +30,8 @@ UPDATED = {
     "strict_validation": "The native validator adds axis, evidence and review rules to a closed record schema. "
                          "Test the fleet command against both before enabling it.",
     "release_management": "Settle source rights and release metadata (RNATraitsMech issue 4) before distribution.",
-    "documentation": "Local QC builds the MkDocs guides. Verify one coordinated documentation change before "
-                     "enabling this. Public Pages deployment is a separate decision.",
+    "documentation": "The repository builds and publishes its own guides and browser. Verify one coordinated "
+                     "documentation change before enabling this.",
     "knowledge_gap_scan": "The fleet scan labels every proposal KNOWLEDGE_GAP. Curators should first decide "
                           "whether OPEN_QUESTION fits better, then add a scan configuration.",
     "source_catalogue": "The native queue ranks leads. A catalogue also needs redistribution rights and asset "

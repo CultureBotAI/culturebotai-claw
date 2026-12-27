@@ -63,7 +63,7 @@ need evidence about an organism, so `metpo_proposal` is not applicable.
 - A merge queue. The policy names the `qc` and `vendored-sync` jobs. Both
   workflows group pull request runs by number, a form that claw's queue
   readiness check does not accept yet.
-- Public Pages, MechRegistry submission and source redistribution rights
+- MechRegistry submission and source redistribution rights
   ([RNATraitsMech issue 4](https://github.com/CultureBotAI/RNATraitsMech/issues/4)).
 
 [Admission tracker](https://github.com/CultureBotAI/culturebotai-claw/issues/1512) ·

@@ -3148,7 +3148,7 @@ mechs:
         reason: The project builds with uv and just. Fleet coordination needs a verified build in an isolated checkout.
       documentation:
         status: disabled
-        reason: Local QC builds the MkDocs guides. Verify one coordinated documentation change before enabling this. Public Pages deployment is a separate decision.
+        reason: The repository builds and publishes its own guides and browser. Verify one coordinated documentation change before enabling this.
       testing:
         status: disabled
         reason: GitHub runs just qc and validates changed records. Fleet test reporting needs to distinguish offline checks from live reference checks.
