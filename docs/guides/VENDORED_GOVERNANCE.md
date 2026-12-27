@@ -222,10 +222,17 @@ workflows; local pin/identity/manifest precondition failures use exit 2. Tests
 replace its fetch function with local fixtures, so the test suite is offline and
 no provider, model, credential, or paid API is involved.
 
-Each public fetch has a five-second total deadline and an 8 MiB response cap.
-The largest consumer performs one manifest plus sixteen artifact fetches, so
-three worst-case attempts plus the existing two five-second retry delays remain
-within a five-minute workflow timeout (235 seconds before runner overhead).
+Each download attempt has a five-second total deadline and an 8 MiB response
+cap. HTTP 500, 502, 503 and 504 are retried after two seconds and then after
+five; every other failure is reported at once. A file that fails three times
+ends the run, so an outage that answers quickly adds about seven seconds.
+
+The largest consumer downloads one manifest and 26 artifacts. At five seconds
+each, one run takes 135 seconds without retries, or almost ten minutes if every
+file needs two slow retries. Some Mech workflows also run the whole check up to
+three times within a five-minute job. During an outage that answers quickly,
+those three runs wait about 30 seconds in total. Slow downloads can exceed the
+job limit, even without retries. A stopped job never counts as a passed check.
 
 ## Phase 1 rollout record
 
