@@ -145,7 +145,7 @@
         "src/rnatraitsmech/schema/rnatraitsmech.yaml"
       ],
       "record_globs": [
-        "data/traits/*.yaml"
+        "data/traits/**/*.yaml"
       ],
       "bootstrap_main_ref": "873e12a32849eeae15c01238328cab8fa481c2bb",
       "capabilities": {
@@ -251,7 +251,7 @@
         },
         "metpo_proposal": {
           "status": "not_applicable",
-          "reason": "The RNA schema binds sequence features to SO and molecular functions to GO. METPO term proposals fall outside this scope."
+          "reason": "The records describe molecular properties of RNA. A microbial phenotype associated with an RNA trait would need separate organism-level evidence. Revisit METPO proposals if the corpus begins curating those phenotypes."
         },
         "sssom_export": {
           "status": "disabled",
