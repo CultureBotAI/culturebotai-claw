@@ -80,7 +80,7 @@ def test_rnatraitsmech_resolves_its_own_repository_and_native_trait_records(tmp_
     assert candidate["github"] == "CultureBotAI/RNATraitsMech"
     assert candidate["repository_id"] == 1511142660
     assert candidate["bootstrap_main_ref"] == "873e12a32849eeae15c01238328cab8fa481c2bb"
-    assert candidate["record_globs"] == ["data/traits/*.yaml"]
+    assert candidate["capabilities"]["metpo_proposal"]["status"] == "not_applicable"
     target = RepositorySettings.get_candidate_target("rnatraitsmech", environ={"RNATRAITSMECH_ROOT": str(root)})
     assert target.path == root
     # TraitMech and ProteinTraitsMech are fleet members with similar names.
@@ -88,6 +88,19 @@ def test_rnatraitsmech_resolves_its_own_repository_and_native_trait_records(tmp_
         git(root, "remote", "set-url", "origin", f"https://github.com/CultureBotAI/{origin}.git")
         with pytest.raises(RepositoryConfigurationError):
             RepositorySettings.get_candidate_target("rnatraitsmech", root=root)
+
+
+def test_rna_inventory_follows_the_native_recursive_yaml_reader(tmp_path):
+    records = tmp_path / "data/traits"
+    (records / "motifs").mkdir(parents=True)
+    (records / "root.yaml").touch()
+    (records / "motifs/nested.yaml").touch()
+    (records / "motifs/notes.txt").touch()
+    (tmp_path / "data/fixture.yaml").touch()
+
+    globs = load_candidates()["rnatraitsmech"]["record_globs"]
+    found = {p for pattern in globs for p in tmp_path.glob(pattern)}
+    assert found == set(records.rglob("*.yaml"))
 
 
 def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_path):

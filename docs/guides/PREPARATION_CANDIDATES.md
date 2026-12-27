@@ -108,5 +108,16 @@ contains a native schema, `src/rnatraitsmech/schema/rnatraitsmech.yaml`, and thr
 proposed records in `data/traits/`. Its copies of the two shared schemas matched
 the governed bytes at that revision. Most of its disabled capabilities therefore
 name the check or decision still needed before a fleet adapter is enabled.
+
+For [#1516](https://github.com/CultureBotAI/culturebotai-claw/issues/1516),
+the inventory follows the [native validator](https://github.com/CultureBotAI/RNATraitsMech/blob/14279da9a79ffbd23a2b01e4bd1884836d7da724/src/rnatraitsmech/validate.py#L307).
+`data/traits/**/*.yaml` includes files directly under `data/traits/` and in
+subdirectories. At that revision it finds four proposed classes, including
+the RNA Z-turn. Counting a proposal does not establish scientific acceptance.
+
+An RNA fold describes a molecule. Proposing a METPO term for a microbial
+phenotype would require evidence about the organism. The proposal capability
+therefore stays inapplicable while this corpus describes molecular traits.
+
 [RNATraitsMech preparation](https://github.com/CultureBotAI/RNATraitsMech/blob/main/docs/XMECH.md) ·
 [CLAW admission tracker](https://github.com/CultureBotAI/culturebotai-claw/issues/1512)
