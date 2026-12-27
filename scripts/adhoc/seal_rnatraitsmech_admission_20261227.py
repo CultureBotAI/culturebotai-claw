@@ -12,7 +12,10 @@ from pathlib import Path
 
 import yaml
 
-from kg_microbe_governance.artifacts.scripts.check_vendored_sync import CANONICAL_MANIFEST_PATH, parse_manifest
+from kg_microbe_governance.artifacts.scripts.check_vendored_sync import (
+    CANONICAL_MANIFEST_PATH,
+    parse_manifest,
+)
 from kg_microbe_governance.consumer_admission import SPECS
 from kg_microbe_governance.cycle_release_audit import FLEET_PATH, RELEASE_PATH
 from kg_microbe_governance.infrastructure_admission import (
