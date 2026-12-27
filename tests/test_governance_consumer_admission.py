@@ -212,7 +212,7 @@ def test_real_native_admissions_keep_all_twenty_two_artifacts():
     expected_refs = {
         "cofactormech": "5790569efd881bd8bca82a04ea278cc462c0c2c8",
         "assaymech": "89bfcebaee8a0fcf99055b2acd1709abb64f8666",
-        "rnatraitsmech": "SOURCE_REF",
+        "rnatraitsmech": "60734fd06a2e83d7d362b580685ebc9031e1615b",
     }
     for key, ref in expected_refs.items():
         item = additions[key]

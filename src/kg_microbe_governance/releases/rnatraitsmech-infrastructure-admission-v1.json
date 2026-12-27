@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "admission_id": "rnatraitsmech-post-cutoff-infrastructure-v1",
+  "authority": "infrastructure_only",
+  "consumer": {
+    "key": "rnatraitsmech",
+    "github": "CultureBotAI/RNATraitsMech",
+    "package_path": "src/rnatraitsmech"
+  },
+  "source_ref": "60734fd06a2e83d7d362b580685ebc9031e1615b",
+  "source_manifest_sha256": "a576c582274367edeff1ae501b56dd4fd5a25ae23637ff33875104d8d23879ff",
+  "bootstrap_main_ref": "873e12a32849eeae15c01238328cab8fa481c2bb",
+  "fleet_entry_sha256": "e37f36534e58a7f60527cf7c44c377e0a022cad5f369c3c6cbf25f0fdad98c94",
+  "historical_declaration_sha256": "89a362436eb3df0f3b4bfdb9feeaf9a258b2476291e565a744568b41f9445697",
+  "historical_manifest_sha256": "368edbac106cb49c0a4159a87c07eeba4a5ed79c343ff042c0ddbc1b6b990ebb",
+  "edge_declaration_sha256": "1d65bcbe0b6697c20cff09af817f2e864e564e8f62303ed76c30383072fc705f",
+  "required_artifacts": [
+    "backlog_loop_contract",
+    "chemical_formula_helper",
+    "curation_history_schema",
+    "curation_timestamp_contract",
+    "deep_research_contract",
+    "id_label_empty_adapter_contract",
+    "id_label_plausibility_contract",
+    "id_label_unknown_prefix_contract",
+    "id_label_validator",
+    "merge_integrity_verifier",
+    "merge_integrity_workflow",
+    "merge_queue_admission_controller",
+    "merge_queue_admission_workflow",
+    "pr_shepherd_workflow",
+    "record_review_contract",
+    "record_review_guide",
+    "record_review_helper",
+    "record_review_schema",
+    "shared_mech_schema",
+    "skill_frontmatter_contract",
+    "vendored_checker",
+    "vendored_checker_launcher"
+  ]
+}
