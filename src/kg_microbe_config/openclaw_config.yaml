@@ -123,6 +123,13 @@ repositories:
     task_runner: just
     description: "Microbial characterization and CMM assays with sourced method and measurement scope"
 
+  rnatraitsmech:
+    path: ${RNATRAITSMECH_ROOT}
+    type: python
+    package_manager: uv
+    task_runner: just
+    description: "Evidence-backed classes of RNA sequence, structure and function traits"
+
 agents:
   discovery_paths:
     - kg_microbe_agents/definitions

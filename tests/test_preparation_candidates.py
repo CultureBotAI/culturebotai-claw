@@ -47,7 +47,7 @@ def repository(tmp_path, name="StressResponseMech"):
     return root
 
 
-@pytest.mark.parametrize("key", ["stressresponsemech", "gapmech", "rnatraitsmech"])
+@pytest.mark.parametrize("key", ["stressresponsemech", "gapmech"])
 def test_preparation_is_not_deployed_membership_or_capability_enablement(key):
     candidate = load_candidates()[key]
     assert key not in load_fleet_manifest().mechs
@@ -72,35 +72,6 @@ def test_gapmech_resolves_its_own_repository_and_native_question_records(tmp_pat
     assert target.path == root
     with pytest.raises(RepositoryConfigurationError):
         RepositorySettings.get_candidate_target(KEY, root=root)
-
-
-def test_rnatraitsmech_resolves_its_own_repository_and_native_trait_records(tmp_path):
-    root = repository(tmp_path, "RNATraitsMech")
-    candidate = load_candidates()["rnatraitsmech"]
-    assert candidate["github"] == "CultureBotAI/RNATraitsMech"
-    assert candidate["repository_id"] == 1511142660
-    assert candidate["bootstrap_main_ref"] == "873e12a32849eeae15c01238328cab8fa481c2bb"
-    assert candidate["capabilities"]["metpo_proposal"]["status"] == "not_applicable"
-    target = RepositorySettings.get_candidate_target("rnatraitsmech", environ={"RNATRAITSMECH_ROOT": str(root)})
-    assert target.path == root
-    # TraitMech and ProteinTraitsMech are fleet members with similar names.
-    for origin in ("TraitMech", "proteintraitsmech"):
-        git(root, "remote", "set-url", "origin", f"https://github.com/CultureBotAI/{origin}.git")
-        with pytest.raises(RepositoryConfigurationError):
-            RepositorySettings.get_candidate_target("rnatraitsmech", root=root)
-
-
-def test_rna_inventory_follows_the_native_recursive_yaml_reader(tmp_path):
-    records = tmp_path / "data/traits"
-    (records / "motifs").mkdir(parents=True)
-    (records / "root.yaml").touch()
-    (records / "motifs/nested.yaml").touch()
-    (records / "motifs/notes.txt").touch()
-    (tmp_path / "data/fixture.yaml").touch()
-
-    globs = load_candidates()["rnatraitsmech"]["record_globs"]
-    found = {p for pattern in globs for p in tmp_path.glob(pattern)}
-    assert found == set(records.rglob("*.yaml"))
 
 
 def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_path):
@@ -169,7 +140,7 @@ def fetcher(url):
     return (ROOT / url.removeprefix(prefix)).read_bytes()
 
 
-@pytest.mark.parametrize("name", ["GapMech", "RNATraitsMech"])
+@pytest.mark.parametrize("name", ["GapMech", "StressResponseMech"])
 def test_candidate_cli_plans_governance_at_the_declared_package_path(name, tmp_path, monkeypatch, capsys):
     root = repository(tmp_path, name)
     monkeypatch.setattr(governance, "fetch_url", fetcher)

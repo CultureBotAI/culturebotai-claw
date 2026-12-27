@@ -27,6 +27,11 @@ EXPECTED_PROFILES = {
         ("src/assaymech/schema/assaymech.yaml",),
         ("data/assays/*.yaml",),
     ),
+    "rnatraitsmech": (
+        "src/rnatraitsmech",
+        ("src/rnatraitsmech/schema/rnatraitsmech.yaml",),
+        ("data/traits/**/*.yaml",),
+    ),
     "aimech": (
         "src/aimech",
         ("src/aimech/schema/aimech.yaml",),

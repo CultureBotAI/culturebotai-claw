@@ -58,3 +58,4 @@ repository paths defined by the workflow contract.
 
 - [CofactorMech pending admission](guides/COFACTORMECH_ADMISSION.md): bootstrap provenance, capability gaps and the coordinated release hold.
 - [AssayMech pending admission](guides/ASSAYMECH_ADMISSION.md): bootstrap provenance, conservative capability declarations and release dependencies.
+- [RNATraitsMech admission](guides/RNATRAITSMECH_ADMISSION.md): what admission covers, the order of steps and what stays off.
