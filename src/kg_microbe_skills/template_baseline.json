@@ -1,9 +1,9 @@
 {
   "baseline_version": "1.1.0",
   "schema_version": 1,
-  "source_ref": "09412b9031adfb81e749689f12dcfbb85a51ffa9",
+  "source_ref": "e866d9257225a2bead5fa38aac8c3e6d48116b68",
   "sources": {
-    "src/kg_microbe_fleet/fleet.yaml": "40a94e4cfc51ad6e77d2a9e18e28b7ba678909b3678cf1efba469a629dfda95c",
+    "src/kg_microbe_fleet/fleet.yaml": "9bcedc57ec89b5dc037c97f8225eb7b066f6fea35237ea063851af47d41f04fd",
     "src/kg_microbe_governance/artifacts/__init__.py": "4e47389554e9e8d6e05a90ecf7dc6ad5708f08e56d012d9129970d58b9c6d069",
     "src/kg_microbe_governance/artifacts/docs/record-reviews.md": "eaedec5783b40925a3f0e159dfd1202c315a12e98c8859526378ceea5c547822",
     "src/kg_microbe_governance/artifacts/embedding-runtime/README.md": "4b833edb2ffb81cb01c5bcac4c7940bb798976543a2059a914c8dfa4ed0202a6",
