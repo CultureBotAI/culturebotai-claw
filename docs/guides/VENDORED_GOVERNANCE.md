@@ -697,3 +697,11 @@ and all 22 native artifact obligations. It preserves the historical DUF and
 Edge declarations and permissions. A candidate declaration is data until its
 immutable introduction reaches protected first-parent history through a
 user-approved merge. See [AssayMech admission](ASSAYMECH_ADMISSION.md).
+
+### RNATraitsMech admission
+
+RNATraitsMech has its own sealed declaration, using the same mechanism as
+CofactorMech and AssayMech. It installed the 22 universal files before
+admission, so it needs no entry in `INCOMPLETE_CONSUMERS`. Existing
+declarations and pins are unchanged. See
+[RNATraitsMech admission](RNATRAITSMECH_ADMISSION.md).

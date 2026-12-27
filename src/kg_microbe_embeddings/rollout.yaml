@@ -461,3 +461,21 @@ mechs:
     - Measure the curated assay corpus before designing a versioned text adapter; preserve source and cross-corpus evidence distinctions.
     tracking:
     - https://github.com/CultureBotAI/culturebotai-claw/issues/426
+  rnatraitsmech:
+    revision: c9b91837b307c76cb6e22220a06693a323aad612
+    native: no_pipeline_in_audited_source
+    evidence:
+    - src/rnatraitsmech/schema/rnatraitsmech.yaml
+    - src/rnatraitsmech/site.py
+    - data/traits/rna_tetraloop.yaml
+    sets:
+      record-text:
+        modality: text
+        representation: whole_record
+        entity_type: rna_trait_class
+        state: planned
+        notes: Four proposed trait classes exist at this revision, too few for a useful map. No encoder, vectors or projection exist.
+    actions:
+    - Count reviewed trait classes before designing a versioned text recipe. Keep a trait class distinct from any observed RNA molecule.
+    tracking:
+    - https://github.com/CultureBotAI/culturebotai-claw/issues/426
