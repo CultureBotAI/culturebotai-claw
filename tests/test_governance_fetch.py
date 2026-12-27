@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import gc
 import subprocess
+import time
 import urllib.error
 import weakref
 from collections import Counter
 from email.message import Message
 from importlib.resources import files
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -132,7 +134,10 @@ def scripted_server(monkeypatch):
             return result
 
         monkeypatch.setattr(checker.urllib.request, "urlopen", urlopen)
-        monkeypatch.setattr(checker.time, "sleep", waits.append)
+        # Replace only the checker's clock. Python's subprocess module also calls
+        # time.sleep while a slow git exits, and those are not retry waits (#1528).
+        clock = SimpleNamespace(sleep=waits.append, monotonic=time.monotonic)
+        monkeypatch.setattr(checker, "time", clock)
         return requests, waits
 
     return start
