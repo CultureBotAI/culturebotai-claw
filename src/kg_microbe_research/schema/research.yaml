@@ -89,6 +89,7 @@ enums:
       CofactorMech:
       AssayMech:
       RNATraitsMech:
+      ScaleupMech:
 
   ProviderEnum:
     description: >-

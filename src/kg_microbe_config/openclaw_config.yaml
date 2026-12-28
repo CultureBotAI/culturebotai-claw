@@ -130,6 +130,13 @@ repositories:
     task_runner: just
     description: "Evidence-backed classes of RNA sequence, structure and function traits"
 
+  scaleupmech:
+    path: ${SCALEUPMECH_ROOT}
+    type: python
+    package_manager: uv
+    task_runner: just
+    description: "Evidence about microbial cultivation across process scales"
+
 agents:
   discovery_paths:
     - kg_microbe_agents/definitions
