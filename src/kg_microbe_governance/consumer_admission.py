@@ -52,6 +52,11 @@ SPECS = (AdmissionSpec(
     "src/kg_microbe_governance/releases/rnatraitsmech-infrastructure-admission-v1.json",
     "src/kg_microbe_governance/releases/rnatraitsmech-infrastructure-source-manifest.json",
     "rnatraitsmech-post-cutoff-infrastructure-v1",
+), AdmissionSpec(
+    Consumer("gapmech", "CultureBotAI/GapMech", "src/gapmech"),
+    "src/kg_microbe_governance/releases/gapmech-infrastructure-admission-v1.json",
+    "src/kg_microbe_governance/releases/gapmech-infrastructure-source-manifest.json",
+    "gapmech-post-cutoff-infrastructure-v1",
 ),)
 FIELDS = frozenset({
     "version", "admission_id", "authority", "consumer", "source_ref",

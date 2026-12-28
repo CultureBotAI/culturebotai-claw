@@ -208,11 +208,12 @@ def test_pre_admission_protected_base_cannot_activate_candidate_policy(tmp_path)
 def test_real_native_admissions_keep_all_twenty_two_artifacts():
     root = Path(__file__).parents[1]
     _, _, additions = composition(root)
-    assert set(additions) == {"cofactormech", "assaymech", "rnatraitsmech"}
+    assert set(additions) == {"cofactormech", "assaymech", "rnatraitsmech", "gapmech"}
     expected_refs = {
         "cofactormech": "5790569efd881bd8bca82a04ea278cc462c0c2c8",
         "assaymech": "89bfcebaee8a0fcf99055b2acd1709abb64f8666",
         "rnatraitsmech": "60734fd06a2e83d7d362b580685ebc9031e1615b",
+        "gapmech": "13e804579c96308047a1c2665bcc016b4b56596b",
     }
     for key, ref in expected_refs.items():
         item = additions[key]
@@ -398,7 +399,7 @@ def test_independent_native_snapshots_compose_without_each_other(tmp_path):
         assert rows[key]["installation_verified"]
 
 
-@pytest.mark.parametrize("victim", ["cofactormech", "assaymech", "rnatraitsmech"])
+@pytest.mark.parametrize("victim", ["cofactormech", "assaymech", "rnatraitsmech", "gapmech"])
 @pytest.mark.parametrize("include_other", [False, True])
 def test_new_consumers_cannot_exchange_independently_bound_pins(tmp_path, victim, include_other):
     claw, roots, refs, _, _ = independent_native_admissions(tmp_path, include_other=include_other)

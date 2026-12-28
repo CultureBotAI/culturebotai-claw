@@ -47,7 +47,7 @@ def repository(tmp_path, name="StressResponseMech"):
     return root
 
 
-@pytest.mark.parametrize("key", ["stressresponsemech", "gapmech"])
+@pytest.mark.parametrize("key", ["stressresponsemech"])
 def test_preparation_is_not_deployed_membership_or_capability_enablement(key):
     candidate = load_candidates()[key]
     assert key not in load_fleet_manifest().mechs
@@ -59,19 +59,6 @@ def test_preparation_is_not_deployed_membership_or_capability_enablement(key):
     identity = _identity(key)
     assert identity["candidate"] is True
     assert identity["values"]["schema_paths"] == f"`src/{key}/schema/{key}.yaml`"
-
-
-def test_gapmech_resolves_its_own_repository_and_native_question_records(tmp_path):
-    root = repository(tmp_path, "GapMech")
-    candidate = load_candidates()["gapmech"]
-    assert candidate["github"] == "CultureBotAI/GapMech"
-    assert candidate["repository_id"] == 1489201796
-    assert candidate["bootstrap_main_ref"] == "11db46f1e5e170947fd9bfcdb2710585eb2299fa"
-    assert candidate["record_globs"] == ["data/knowledge_gaps/*.yaml"]
-    target = RepositorySettings.get_candidate_target("gapmech", environ={"GAPMECH_ROOT": str(root)})
-    assert target.path == root
-    with pytest.raises(RepositoryConfigurationError):
-        RepositorySettings.get_candidate_target(KEY, root=root)
 
 
 def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_path):
@@ -140,7 +127,7 @@ def fetcher(url):
     return (ROOT / url.removeprefix(prefix)).read_bytes()
 
 
-@pytest.mark.parametrize("name", ["GapMech", "StressResponseMech"])
+@pytest.mark.parametrize("name", ["StressResponseMech"])
 def test_candidate_cli_plans_governance_at_the_declared_package_path(name, tmp_path, monkeypatch, capsys):
     root = repository(tmp_path, name)
     monkeypatch.setattr(governance, "fetch_url", fetcher)

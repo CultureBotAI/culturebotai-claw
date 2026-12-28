@@ -99,6 +99,8 @@ enums:
         description: AssayMech repository.
       rnatraitsmech:
         description: RNATraitsMech repository.
+      gapmech:
+        description: GapMech repository.
 
   FleetPullStatusEnum:
     description: Per-repository status returned by fleet_pull.py.
