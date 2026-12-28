@@ -78,17 +78,22 @@ is enabled here.
 
 ### Review the public audit route before activation
 
-The protected adapter in `scaleup_transition.py` starts with
-`PUBLIC_SOURCE = None`. The December 28 proposed file set has a fixed
+The first protected adapter in #1534 shipped disabled. The second review
+binds the public route to the published source in #1536, commit
+`80c13d234d7cd0a71878da93797129f46c46121c`. The raw
+`src/kg_microbe_governance/vendored_artifacts.json` must have SHA-256
+`f70e323df4a6f2fa1ab8569fa1aa776588ce564b02c941e297e7879350e83795`.
+The December 28 proposed file set has a fixed
 fingerprint reproduced by `scripts/adhoc/scaleup_review_profile_20261228.py`
 from CLAW `67d47940aa9e94e5dd783f8e514b6628bdfcc0cd`. This fingerprint covers
 the repository identity, package, pin path and each file's identifier, source,
 target, digest and mode. It grants no checkout authority on its own.
 
-After reviewing this adapter separately, publish the immutable registration
-source. Verify its profile again. A second protected review must bind
-`PUBLIC_SOURCE` to that source in the installed code. The registration may
-then proceed to native installation and membership review. Never use the
+The protected check authenticates the exact snapshot independently of
+candidate changes, including changes to other memberships. A candidate
+may include GapMech while retaining the exact reviewed ScaleupMech profile.
+Only after this binding is installed may the registration proceed to
+native installation and membership review. Never use the
 historical pin as the new source. Keep independent changes to the canonical
 files on hold for a new profile review if the fingerprints differ.
 
