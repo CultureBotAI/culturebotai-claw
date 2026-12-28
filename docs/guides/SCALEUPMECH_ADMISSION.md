@@ -51,6 +51,34 @@ is enabled here.
 
 ## Required protected-framework change
 
+### Review the public audit route before activation
+
+The protected adapter in `scaleup_transition.py` starts with
+`PUBLIC_SOURCE = None`. The December 28 proposed file set has a fixed
+fingerprint reproduced by `scripts/adhoc/scaleup_review_profile_20261228.py`
+from CLAW `67d47940aa9e94e5dd783f8e514b6628bdfcc0cd`. This fingerprint covers
+the repository identity, package, pin path and each file's identifier, source,
+target, digest and mode. It grants no checkout authority on its own.
+
+After reviewing this adapter separately, publish the immutable registration
+source. Verify its profile again. A second protected review must bind
+`PUBLIC_SOURCE` to that source in the installed code. The registration may
+then proceed to native installation and membership review. Never use the
+historical pin as the new source. Keep independent changes to the canonical
+files on hold for a new profile review if the fingerprints differ.
+
+The existing workflow still refuses a legacy fallback for the reserved
+identity. Public acquisition requires the fixed source and profile, a matching
+CLAW source snapshot, and anonymous GitHub metadata for public repository
+`1450887724` on `main`. The adapter checks all committed bytes and modes,
+including the exact pin, before reporting a candidate. A public row cannot
+use pending bootstrap or satisfy an old private obligation. A run that needs
+both routes for this identity stops. The earlier policy and receipt files
+stay unchanged. A later membership PR must separately bind the declaration,
+preserve all older cohorts and pass the complete audit.
+
+### Remaining admission constraints
+
 The current mechanism cannot honestly treat this repository as the old empty
 bootstrap. Do not republish the historical Scaleup declaration unchanged.
 

@@ -1,0 +1,86 @@
+"""Protected selection of the ScaleupMech audit route.
+
+Only installed CLAW code can bind the reviewed public inventory to an immutable
+registration commit. The default keeps the original private policy in force.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from . import private_scaleup_audit as manual
+
+KEY = "scaleupmech"
+# A separate protected change must review the published registration before
+# setting this value. No environment, candidate, or remote visibility override.
+PUBLIC_SOURCE: str | None = None
+PROFILE = "ed670e45d4e24e24d4a808503737f8db221eccedf4f97092b143dfa450efef0d"
+
+
+def profile(manifest) -> str:
+    """Bind the exact consumer, pin location, paths, modes and source contents."""
+    consumer = manifest.consumers[KEY]
+    payload = [
+        manifest.canonical_repository,
+        manifest.pin_path,
+        consumer.key,
+        consumer.github,
+        consumer.package_path,
+        sorted(
+            (a.artifact_id, a.source, a.target, a.sha256, a.mode)
+            for a in manifest.artifacts_for(consumer)
+        ),
+    ]
+    return manual.digest(json.dumps(payload, separators=(",", ":")).encode())
+
+
+def is_public(manifest) -> bool:
+    """Reject aliases before any network operation, including mixed-case keys."""
+    for key, consumer in manifest.consumers.items():
+        if key.casefold() == KEY or consumer.github.casefold() == manual.PRIVATE.casefold():
+            manual.require(
+                (key, consumer.key, consumer.github, consumer.package_path)
+                == (KEY, KEY, manual.PRIVATE, "src/scaleupmech"),
+                "source_unverified",
+            )
+    return (
+        KEY in manifest.consumers
+        and PUBLIC_SOURCE is not None
+        and manual.is_sha(PUBLIC_SOURCE)
+        and PUBLIC_SOURCE != manual.load_policy()["source_ref"]
+        and profile(manifest) == PROFILE
+    )
+
+
+def private_keys(manifest) -> set[str]:
+    return set() if is_public(manifest) or KEY not in manifest.consumers else {KEY}
+
+
+def public_lane(values: dict):
+    """Never mix old private and newly approved public obligations in one run."""
+    matching = [m for m in values.values() if is_public(m)]
+    if matching:
+        manual.require(not any(private_keys(m) for m in values.values()), "source_unverified")
+        return matching[0]
+    return None
+
+
+def verify_installation(root: Path, head: str, manifest) -> None:
+    """Check actual committed files. A partially populated scaffold cannot pass."""
+    from .fleet_audit import _head_blob
+
+    manual.require(is_public(manifest) and manual.is_sha(head), "source_unverified")
+    manual.require(
+        _head_blob(root, head, manifest.pin_path) == ("100644", f"{PUBLIC_SOURCE}\n".encode()),
+        "source_unverified",
+    )
+    consumer = manifest.consumers[KEY]
+    for artifact in manifest.artifacts_for(consumer):
+        path = artifact.target.replace("{package_path}", consumer.package_path)
+        item = _head_blob(root, head, path)
+        manual.require(
+            item is not None and item[0] == f"100{artifact.mode:03o}"
+            and manual.digest(item[1]) == artifact.sha256,
+            "source_unverified",
+        )

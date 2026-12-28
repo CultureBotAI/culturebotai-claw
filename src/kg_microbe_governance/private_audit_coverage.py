@@ -13,6 +13,7 @@ from typing import Any
 
 from . import GovernanceError
 from . import private_scaleup_audit as manual
+from . import scaleup_transition as transition
 from .automatic_private_audit import VerifiedPrivateEvidence
 
 
@@ -29,7 +30,7 @@ class PrivateObligation:
 def obligation(manifest, policy: dict | None = None) -> PrivateObligation | None:
     policy = manual.load_policy() if policy is None else policy
     consumer = manifest.consumers.get("scaleupmech")
-    if consumer is None:
+    if transition.is_public(manifest) or consumer is None:
         return None
     if consumer.github != manual.PRIVATE or consumer.package_path != "src/scaleupmech":
         raise GovernanceError("Private consumer identity differs from protected policy")
