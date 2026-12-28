@@ -10,8 +10,8 @@ import tempfile
 
 from gapmech_install_20261228 import LockManager, WORK, PIN, git, verify
 
-if sys.argv[1:] not in ([], ["--apply"]):
-    raise SystemExit("Use --apply or no arguments")
+if sys.argv[1:] not in ([], ["--apply"], ["--followup"], ["--followup", "--apply"]):
+    raise SystemExit("Use --followup for an existing installation and --apply to write")
 
 
 def change(path, old, new):
@@ -27,6 +27,30 @@ with LockManager().lock("gapmech", "native-contract-integration", timeout=120):
     result = {}
     schema_digest = md5((WORK / "src/gapmech/schema/mech_shared.yaml").read_bytes()).hexdigest()
     assert schema_digest == "fcc5db95893a7e29201f98254c548178"
+    change("src/gapmech/schema/gapmech.yaml", """    slots:
+      - timestamp
+      - curator""", """    attributes:
+      timestamp:
+        range: datetime
+        required: true
+        pattern: '^20[0-9]{2}-'
+        description: ISO-8601 time of the change, in the years 2000 through 2099.
+    slots:
+      - curator""")
+    result["src/gapmech/schema/gapmech.yaml"] = result["src/gapmech/schema/gapmech.yaml"].replace(
+        "  timestamp:\n    range: datetime\n    required: true\n    description: ISO-8601 time of the change.\n", "")
+    if "--followup" in sys.argv:
+        change("docs/record-review-profile.md", "[review-record](../.claude/skills/review-record/SKILL.md)",
+               "the `review-record` skill")
+        for path, contents in result.items():
+            print(path)
+            if "--apply" in sys.argv:
+                temp = (WORK / path).with_suffix(".tmp-gap-admission")
+                with temp.open("x") as stream:
+                    stream.write(contents)
+                os.replace(temp, WORK / path)
+                assert (WORK / path).read_text() == contents
+        sys.exit()
     change("tests/test_schema.py", "afbf1a48493e88e086294aa5df03b556", schema_digest)
     change("pyproject.toml", '[tool.ruff]\n', '''[tool.ruff]
 # CLAW checks these exact bytes. Local formatting would invalidate the pin.
@@ -70,7 +94,7 @@ rubrics:
 """,
         "docs/record-review-profile.md": """# Reviewing a knowledge gap
 
-Use [review-record](../.claude/skills/review-record/SKILL.md) to assess one
+Use the `review-record` skill to assess one
 native question. Apply [the domain rules](DOMAIN.md) and [the curation
 rubric](CURATION.md). Check the question, cited evidence, scope, proposed
 answers and the resolution criteria independently. A question listed in the

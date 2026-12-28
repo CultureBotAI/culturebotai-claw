@@ -24,10 +24,16 @@ and scientific acceptance each require their own decisions.
    `plan` to establish a no-op and run `check`. The native integration helper
    `scripts/adhoc/gapmech_native_contract_20261228.py` previews the native QC
    changes and applies them only with `--apply`.
-3. Verify the native PR, including its first use of a newer shared schema.
-   Confirm the status of scheduled queue admission before merging. Check the
-   installed source and all governed files on native main **before** merging
-   the CLAW admission. A populated repository cannot claim an empty bootstrap.
+3. The locked commit helper `scripts/adhoc/gapmech_commit_20261228.py` stages
+   the named native integration files and targets from the published source.
+   [GapMech PR 20](https://github.com/CultureBotAI/GapMech/pull/20) passed
+   native QC and the pinned checker. Verify the
+   [queue pause](https://github.com/CultureBotAI/GapMech/issues/21) and obtain
+   maintainer approval before merging the installation.
+   Check the installed source and all governed files on native main **before**
+   merging the CLAW admission. The partial scaffold cannot claim an empty
+   bootstrap. [Issue 1532](https://github.com/CultureBotAI/culturebotai-claw/issues/1532)
+   tracks the failed completeness check and the required rerun.
 4. Run the protected fleet audit and check the public projection on the
    merged revision. Refresh the hub membership observation separately. Keep
    this project visible exactly once when the directory link becomes a member.
