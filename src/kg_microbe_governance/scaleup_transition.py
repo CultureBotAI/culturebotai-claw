@@ -66,6 +66,23 @@ def public_lane(values: dict):
     return None
 
 
+def complete_public_row(manifest, row: dict) -> bool:
+    """The public route never grants the all-empty bootstrap exception."""
+    if not is_public(manifest):
+        return False
+    count = len(manifest.artifacts_for(manifest.consumers[KEY]))
+    return (
+        row.get("key") == KEY and row.get("github") == manual.PRIVATE
+        and manual.is_sha(row.get("head")) and row.get("issues") == []
+        and type(row.get("expected_artifacts")) is int
+        and type(row.get("checked_artifacts")) is int
+        and row["checked_artifacts"] == row["expected_artifacts"] == count
+        and "pin" in row
+        and ((row.get("state") == "audited" and row["pin"] == PUBLIC_SOURCE)
+             or (row.get("state") == "tracked" and row["pin"] is None))
+    )
+
+
 def verify_installation(root: Path, head: str, manifest) -> None:
     """Check actual committed files. A partially populated scaffold cannot pass."""
     from .fleet_audit import _head_blob

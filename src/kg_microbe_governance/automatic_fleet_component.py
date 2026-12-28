@@ -474,8 +474,8 @@ def validate_report(
             )
             key = row["key"]
             keys.append(key)
-            if key == transition.KEY and lane == "protected":
-                auto.check(row["pin"] == transition.PUBLIC_SOURCE)
+            if key == transition.KEY:
+                auto.check(transition.complete_public_row(manifest, row))
             consumer = manifest.consumers[key]
             count = len(manifest.artifacts_for(consumer))
             auto.check(
@@ -489,8 +489,7 @@ def validate_report(
             )
             if row["state"] == "pending_bootstrap":
                 auto.check(
-                    key != transition.KEY
-                    and pending.get(lane, {}).get(key) == row["head"]
+                    pending.get(lane, {}).get(key) == row["head"]
                     and row["pin"] is None
                     and row["checked_artifacts"] == 0
                 )

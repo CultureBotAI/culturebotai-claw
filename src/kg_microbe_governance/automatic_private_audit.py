@@ -342,7 +342,8 @@ def private_obligation(public, binding: dict, policy: dict) -> dict:
     if transition.public_lane(models) is not None:
         # Authenticate the reviewed origin before requesting any public clone.
         source = transition.PUBLIC_SOURCE
-        check(source is not None, "source_unverified")
+        if source is None:
+            raise manual.AuditError("source_unverified")
         snapshot = manual.parse_manifest(public_blob(public, MANIFEST_PATH, source))
         check(transition.is_public(snapshot), "source_unverified")
     return {

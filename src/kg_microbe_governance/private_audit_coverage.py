@@ -151,6 +151,7 @@ def complete_rows(
         )
     if any(
         row.get("issues") != []
+        or (row.get("key") == transition.KEY and not transition.complete_public_row(manifest, row))
         or row.get("state") not in {"audited", "tracked", "pending_bootstrap"}
         or row.get("github") != consumers[row["key"]].github
         for row in public_rows

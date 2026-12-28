@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -184,6 +185,17 @@ def test_public_report_requires_full_counts_and_authenticated_pin(active):
         return component.validate_report(auto.canonical(report), values, {}, {}, {"candidate": {KEY: HEAD}})
 
     assert check() == report
+    for valid in (candidate, protected):
+        def finish(row):
+            return private_audit_coverage.complete_rows(
+                model.consumers, [row], {}, model, now=datetime.now(timezone.utc))
+
+        assert finish(valid) == [valid]
+        for invalid in [dict(valid, checked_artifacts=21), dict(valid, expected_artifacts=0),
+                        dict(valid, state="pending_bootstrap"), dict(valid, pin="e" * 40),
+                        dict(valid, head=None)]:
+            with pytest.raises(GovernanceError):
+                finish(invalid)
     protected["pin"] = "d" * 40
     with pytest.raises(manual.AuditError):
         check()
