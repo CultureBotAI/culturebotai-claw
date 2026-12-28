@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import private_scaleup_audit as manual
+from . import scaleup_transition as transition
 
 PARENT_WORKFLOW = ".github/workflows/governance-fleet-audit.yaml"
 PRODUCER_WORKFLOW = ".github/workflows/private-scaleup-automatic.yaml"
@@ -302,6 +303,7 @@ def wait_verifier_ready(
 def private_obligation(public, binding: dict, policy: dict) -> dict:
     """Bind candidate and protected authority bytes; only exact Scaleup is delegated."""
     manifests = {}
+    models = {}
     required = False
     for label, ref in (
         ("candidate", binding["checkout_sha"]),
@@ -309,9 +311,10 @@ def private_obligation(public, binding: dict, policy: dict) -> dict:
     ):
         raw = public_blob(public, MANIFEST_PATH, ref)
         manifest = manual.parse_manifest(raw)
+        models[label] = manifest
         manifests[label] = manual.digest(raw)
         consumer = manifest.consumers.get("scaleupmech")
-        if consumer is None:
+        if transition.is_public(manifest) or consumer is None:
             continue
         required = True
         check(
@@ -336,6 +339,13 @@ def private_obligation(public, binding: dict, policy: dict) -> dict:
             manifest.pin_path == policy["pin_path"] and rows == policy["artifacts"],
             "source_unverified",
         )
+    if transition.public_lane(models) is not None:
+        # Authenticate the reviewed origin before requesting any public clone.
+        source = transition.PUBLIC_SOURCE
+        if source is None:
+            raise manual.AuditError("source_unverified")
+        snapshot = manual.parse_manifest(public_blob(public, MANIFEST_PATH, source))
+        check(transition.is_public(snapshot), "source_unverified")
     return {
         "required": required,
         "manifest_sha256": manifests,

@@ -9,6 +9,7 @@ from collections.abc import Collection
 from email.message import Message
 
 from . import private_scaleup_audit as manual
+from . import scaleup_transition as transition
 
 MAX_METADATA_BYTES = 256 * 1024
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
@@ -82,13 +83,16 @@ def diagnostic_suffix(error: Exception) -> str:
 class PublicRepositoryMetadata:
     """No credentials, redirects, arbitrary API paths, or private audit access."""
 
-    def __init__(self, repositories: Collection[str]):
+    def __init__(self, repositories: Collection[str], *, reviewed_manifest=None):
         manual.require(
             len(repositories) <= 100
             and all(
                 isinstance(name, str)
                 and REPOSITORY.fullmatch(name) is not None
-                and name.casefold() != manual.PRIVATE.casefold()
+                and (name.casefold() != manual.PRIVATE.casefold() or (
+                    name == manual.PRIVATE and reviewed_manifest is not None
+                    and transition.is_public(reviewed_manifest)
+                ))
                 for name in repositories
             ),
             "transport_refused",
@@ -128,6 +132,9 @@ class PublicRepositoryMetadata:
                 isinstance(value, dict)
                 and value.get("full_name") == repository
                 and value.get("private") is False
+                and (repository != manual.PRIVATE or (
+                    value.get("id") == manual.PRIVATE_ID and value.get("visibility") == "public"
+                ))
                 and value.get("default_branch") == "main",
                 "source_unverified",
             )
