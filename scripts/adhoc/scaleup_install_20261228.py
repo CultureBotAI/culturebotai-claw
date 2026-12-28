@@ -1,5 +1,6 @@
 """2026-12-28, #1254/#1537. Preview and install ScaleupMech's 22 governed files.
 
+Set SCALEUPMECH_ROOT to the absolute path of the primary main checkout.
 Inputs are the reviewed native main and #1536 source. Prepare an isolated
 branch, dry run, apply only after protected binding, or check. Never push.
 The native dependency and lockfile are separate, reviewed native edits.
@@ -16,10 +17,7 @@ from plugins.lock_manager import LockManager
 from plugins.repository_settings import RepositorySettings
 
 KEY = "scaleupmech"
-PARENT = Path.home() / "agent-work/ScaleupMech"
-CLONE = PARENT / "main"
 BRANCH = "admit-1254"
-WORK = PARENT / BRANCH
 NATIVE = "9152d1bca15f2f15419a2c59ff51b1cd0f6880c8"
 PIN = "80c13d234d7cd0a71878da93797129f46c46121c"
 ORIGIN = "https://github.com/CultureBotAI/ScaleupMech.git"
@@ -47,23 +45,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "plan", "install", "check"))
     action = parser.parse_args().action
-    env = dict(os.environ, SCALEUPMECH_ROOT=str(WORK), PYTHONPATH=str(ROOT / "src"))
+    clone = Path(os.environ.get("SCALEUPMECH_ROOT", ""))
+    if not clone.is_absolute() or clone.resolve() != clone or not clone.is_dir():
+        raise SystemExit("Set SCALEUPMECH_ROOT to the absolute primary checkout")
+    work = clone.parent / BRANCH
+    env = dict(os.environ, SCALEUPMECH_ROOT=str(work), PYTHONPATH=str(ROOT / "src"))
     with LockManager().lock(KEY, "scaleup-admission-" + action, timeout=600):
-        if verify(CLONE) or git(CLONE, "branch", "--show-current") != "main":
+        if verify(clone) or git(clone, "branch", "--show-current") != "main":
             raise SystemExit("Review the primary checkout first")
-        if git(CLONE, "ls-remote", "--heads", "origin", "main") != NATIVE + "\trefs/heads/main":
+        if git(clone, "ls-remote", "--heads", "origin", "main") != NATIVE + "\trefs/heads/main":
             raise SystemExit("Native main advanced")
         if action == "prepare":
-            if WORK.exists() or WORK.is_symlink():
+            if work.exists() or work.is_symlink():
                 raise SystemExit("Worktree already exists")
-            git(CLONE, "worktree", "add", "-b", BRANCH, str(WORK), NATIVE)
-        dirty = verify(WORK)
-        if git(WORK, "branch", "--show-current") != BRANCH:
+            git(clone, "worktree", "add", "-b", BRANCH, str(work), NATIVE)
+        dirty = verify(work)
+        if git(work, "rev-parse", "--path-format=absolute", "--git-common-dir") != git(
+                clone, "rev-parse", "--path-format=absolute", "--git-common-dir"):
+            raise SystemExit("Not a worktree of the configured repository")
+        if git(work, "branch", "--show-current") != BRANCH:
             raise SystemExit("Unexpected branch")
-        if action in ("prepare", "install") and (dirty or git(WORK, "rev-parse", "HEAD") != NATIVE):
+        if action in ("prepare", "install") and (dirty or git(work, "rev-parse", "HEAD") != NATIVE):
             raise SystemExit("Need the pristine reviewed worktree")
         if action == "prepare":
-            print(WORK, NATIVE)
+            print(work, NATIVE)
             return
         if action == "install":
             from kg_microbe_governance import scaleup_transition
@@ -73,7 +78,7 @@ def main():
                 raise SystemExit("Install the reviewed protected source binding first")
         command = [Path(sys.executable).parent / "kg-microbe-governance",
                    "check" if action == "check" else "sync", "--repository", KEY,
-                   "--target-root", WORK, "--ref", PIN, "--json"]
+                   "--target-root", work, "--ref", PIN, "--json"]
         subprocess.run(command + (["--apply"] if action == "install" else []),
                        check=True, cwd=ROOT, env=env, timeout=480)
 

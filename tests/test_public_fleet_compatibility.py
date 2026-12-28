@@ -41,7 +41,11 @@ def steps():
 
 
 def setup(tmp_path, *, adapter="known", protected=False, candidate=False, version="3cf"):
-    original = json.loads((ROOT / auto.MANIFEST_PATH).read_bytes())
+    # Reproduce the pre-Scaleup cohort. Removing a single consumer from
+    # today's manifest would leave dangling native-test references.
+    original = json.loads((ROOT / "src/kg_microbe_governance/releases"
+                          / "rnatraitsmech-infrastructure-source-manifest.json").read_bytes())
+    assert "scaleupmech" not in original["consumers"]
     for root, private in (("control", candidate), ("fleet/trusted-claw", protected)):
         document = copy.deepcopy(original)
         document["consumers"].pop("scaleupmech", None)
