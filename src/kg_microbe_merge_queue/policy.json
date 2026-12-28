@@ -230,5 +230,13 @@
     ".github/workflows/vendored-sync.yaml": [
       "vendored-sync"
     ]
+  },
+  "gapmech": {
+    ".github/workflows/qc.yaml": [
+      "qc"
+    ],
+    ".github/workflows/vendored-sync.yaml": [
+      "vendored-sync"
+    ]
   }
 }

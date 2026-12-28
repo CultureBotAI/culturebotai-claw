@@ -3211,3 +3211,104 @@ mechs:
       site_contract:
         status: disabled
         reason: The repository checks its site with its own settings. Review the built browser and guides against the fleet site contract before enabling this.
+
+  gapmech:
+    display_name: GapMech
+    github: CultureBotAI/GapMech
+    environment_variable: GAPMECH_ROOT
+    package_path: src/gapmech
+    schema_paths:
+    - src/gapmech/schema/gapmech.yaml
+    record_globs:
+    - data/knowledge_gaps/**/*.yaml
+    vendored_role: consumer
+    serialization:
+      verified: false
+      reason: Check native question round trips before enabling shared serialization.
+    capabilities:
+      id_label_validation:
+        status: disabled
+        reason: Verify ontology label checks against a native question with term bindings.
+      curation_history:
+        status: disabled
+        reason: Confirm the native event format with the fleet history reader on the first curated question.
+      record_review:
+        status: disabled
+        reason: Establish a review profile for questions and test it on a proposed question before enabling reviews.
+      strict_validation:
+        status: disabled
+        reason: Native QC runs closed schema validation. Verify the coordinated command with populated examples.
+      schema_sync:
+        status: disabled
+        reason: Confirm the shared schema pins and exercise an isolated synchronization before enabling writes.
+      release_management:
+        status: disabled
+        reason: A public documentation site exists. Distribution of data needs a reviewed release plan.
+      build_coordination:
+        status: disabled
+        reason: The native build uses uv and just. Exercise the fleet build adapter in isolation.
+      documentation:
+        status: disabled
+        reason: Verify a coordinated documentation build before enabling this shared capability.
+      testing:
+        status: disabled
+        reason: Native QC runs the tests. Verify the fleet test adapter separately.
+      refactoring:
+        status: disabled
+        reason: Review the native package layout and command scope before coordinated refactoring.
+      coordination_hooks:
+        status: disabled
+        reason: Review hook installation and ownership in a separate change.
+      deep_research:
+        status: disabled
+        reason: Define a provider profile and evidence policy for open questions before enabling research.
+      edison_key_discovery:
+        status: disabled
+        reason: No native provider workflow requires credential discovery.
+      environment_coverage:
+        status: not_applicable
+        reason: The dashboard measures environment annotations in media, ingredient and community records. GapMech curates research questions.
+      knowledge_gap_scan:
+        status: disabled
+        reason: The registry curates questions. Decide how to prevent duplicate ingestion of gaps from other projects.
+      vendored_sync:
+        status: enabled
+      unmapped_inventory_input:
+        status: not_applicable
+        reason: The inventory collects unmapped culture-medium ingredient names. GapMech curates research questions.
+      source_catalogue:
+        status: disabled
+        reason: Define a source acquisition and reuse policy for question evidence.
+      evidence_reference_validation:
+        status: disabled
+        reason: The repository checks citations natively. A shared validation profile needs cache and field coverage tests.
+      taxon_links:
+        status: disabled
+        reason: Assess organism context after the first question with a taxon binding.
+      corpus_statistics:
+        status: disabled
+        reason: The site reports an empty registry. Verify shared statistics with a populated record.
+      causal_graph_coverage:
+        status: disabled
+        reason: Define when an open question needs a mechanism and what evidence would support its edges.
+      page_budgets:
+        status: disabled
+        reason: Establish a size baseline after populated records and search assets are published.
+      kgx_export:
+        status: disabled
+        reason: Compare the native graph output against the shared export contract on a populated registry.
+      source_queue:
+        status: disabled
+        reason: A source intake queue needs an agreed question triage process.
+      metpo_proposal:
+        status: disabled
+        reason: A question does not establish a microbial phenotype. Review any phenotype proposal workflow separately.
+      sssom_export:
+        status: disabled
+        reason: Verify native mapping predicates and metadata with the fleet export checker.
+      writer_audit:
+        status: disabled
+        reason: Qualify native question writers and their round trips with the shared audit.
+      site_contract:
+        status: disabled
+        reason: The native registry and status tree are live. Verify the shared HTML contract after population.

@@ -284,7 +284,7 @@ def test_admission_gaps_name_known_consumers_and_applicable_artifacts():
         assert admission.expected_missing <= set(_applicable(consumer))
 
 
-@pytest.mark.parametrize("consumer", ["cofactormech", "assaymech", "rnatraitsmech"])
+@pytest.mark.parametrize("consumer", ["cofactormech", "assaymech", "rnatraitsmech", "gapmech"])
 def test_completed_native_admissions_pass_without_a_stale_exception(consumer, monkeypatch):
     """#1226: complete committed inventories must reach ordinary success, not a waiver."""
     monkeypatch.setitem(globals(), "_missing", lambda _consumer: [])
