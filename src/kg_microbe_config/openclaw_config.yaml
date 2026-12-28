@@ -130,6 +130,13 @@ repositories:
     task_runner: just
     description: "Evidence-backed classes of RNA sequence, structure and function traits"
 
+  gapmech:
+    path: ${GAPMECH_ROOT}
+    type: python
+    package_manager: uv
+    task_runner: just
+    description: "Curated open research questions across the Mech projects"
+
   scaleupmech:
     path: ${SCALEUPMECH_ROOT}
     type: python

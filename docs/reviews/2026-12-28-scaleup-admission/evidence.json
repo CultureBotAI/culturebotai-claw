@@ -1,0 +1,233 @@
+{
+  "repository": "CultureBotAI/ScaleupMech",
+  "repository_id": 1450887724,
+  "public": true,
+  "native_revision": "9152d1bca15f2f15419a2c59ff51b1cd0f6880c8",
+  "tree": "8cc127f1ed4f43727ecf7d6d72ee2c8a9e26b570",
+  "installed_pin": "88e719d5480d0008d6ce082510dcd066775f232b",
+  "comparison_revision": "67d47940aa9e94e5dd783f8e514b6628bdfcc0cd",
+  "tracked_records": [],
+  "installed_manifest_sha256": "c0f521cce8fb2b618e3702c5b2cd06170017fac04f1ff448c97b317c7e6d208b",
+  "files": [
+    {
+      "id": "backlog_loop_contract",
+      "path": "prompts/backlog-loop-goal.md",
+      "git_blob": "4a44c05730ce8fc76e294cc857c8d0622eb47b35",
+      "mode": "100644",
+      "installed_sha256": "0b75a1976f71ad8595ec9d1f293afcddafed4287ae0e67fc8bb348a6467df610",
+      "proposed_sha256": "d7786562ab5081a9f2ede8927fc4329632ccde79341284b43d972fca7cccf926",
+      "proposed_mode": "100644",
+      "requires_update": true
+    },
+    {
+      "id": "chemical_formula_helper",
+      "path": "scripts/chem_formula.py",
+      "git_blob": "b2a5573042418b5fcae4d0b50febddf21080551e",
+      "mode": "100644",
+      "installed_sha256": "34b61195206591ec4f96a3bbd80f2b12e5b66b72ca64b8ed65f0a61d7d75df12",
+      "proposed_sha256": "34b61195206591ec4f96a3bbd80f2b12e5b66b72ca64b8ed65f0a61d7d75df12",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "curation_history_schema",
+      "path": "src/scaleupmech/schema/history.yaml",
+      "git_blob": "dfccc06e60ffafff603be4e51439ed085034dc85",
+      "mode": "100644",
+      "installed_sha256": "b01b06f1b9a37db205c26c31ec0fd910690848507c7e1bfb73b424ac0829c52d",
+      "proposed_sha256": "b01b06f1b9a37db205c26c31ec0fd910690848507c7e1bfb73b424ac0829c52d",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "curation_timestamp_contract",
+      "path": "tests/test_curation_timestamp_schema.py",
+      "git_blob": "ffdd71730224b2c9b20104672aa98d5daa34b4ee",
+      "mode": "100644",
+      "installed_sha256": "4714184d0ebf50d1d777c02390b214a3491531310811e3be600c730ed175b92f",
+      "proposed_sha256": "4714184d0ebf50d1d777c02390b214a3491531310811e3be600c730ed175b92f",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "deep_research_contract",
+      "path": "scripts/deep_research_contract.py",
+      "git_blob": "cf3f9903257ee9553a906b0b4fdd09f153e4e92a",
+      "mode": "100644",
+      "installed_sha256": "256e5058613d41b34d573041e8b386b593b21f625cfc18603230568294a500d8",
+      "proposed_sha256": "256e5058613d41b34d573041e8b386b593b21f625cfc18603230568294a500d8",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "id_label_empty_adapter_contract",
+      "path": "tests/test_id_label_empty_adapter.py",
+      "git_blob": "c06638cda5607be83bbe676d57a6c1ee695b9739",
+      "mode": "100644",
+      "installed_sha256": "070b741cd0ee036a66e0ce1dc1b22ee34aa8e1869bda1c5a8fd209c0cc19d991",
+      "proposed_sha256": "070b741cd0ee036a66e0ce1dc1b22ee34aa8e1869bda1c5a8fd209c0cc19d991",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "id_label_plausibility_contract",
+      "path": "tests/test_id_label_plausibility.py",
+      "git_blob": "8c94d45069d6942ca379271d7d7335eedb15f78f",
+      "mode": "100644",
+      "installed_sha256": "87fe6b129d59d1ea91c053779c44d7437415ca6c095c6d05e0e75c5f56508892",
+      "proposed_sha256": "87fe6b129d59d1ea91c053779c44d7437415ca6c095c6d05e0e75c5f56508892",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "id_label_unknown_prefix_contract",
+      "path": "tests/test_id_label_unknown_prefix.py",
+      "git_blob": "42a92101cb9632e07f1225c9138eee5f27b0c07c",
+      "mode": "100644",
+      "installed_sha256": "f01d2264a4728285c521b0c3edc084f97504e8ff3bc1eaf90531d7479c04786d",
+      "proposed_sha256": "f01d2264a4728285c521b0c3edc084f97504e8ff3bc1eaf90531d7479c04786d",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "id_label_validator",
+      "path": "scripts/validate_id_label_correspondence.py",
+      "git_blob": "52244ece5ea66a331cdaae51e086ecc75bc30bbd",
+      "mode": "100644",
+      "installed_sha256": "b5ff41bb52d24f5d7819fb12769e216440f75ec3fb3df3e3cb2c5082fffb40e0",
+      "proposed_sha256": "b5ff41bb52d24f5d7819fb12769e216440f75ec3fb3df3e3cb2c5082fffb40e0",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "merge_integrity_verifier",
+      "path": "scripts/verify_merge_integrity.py",
+      "git_blob": "80ad0ee0d12051422f36aacd15b1b6d0415ae3e8",
+      "mode": "100644",
+      "installed_sha256": "2aaa757523d4400288dd1657c13ed4e0d123a252c30ea59c69c9d353e6efebae",
+      "proposed_sha256": "2aaa757523d4400288dd1657c13ed4e0d123a252c30ea59c69c9d353e6efebae",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "merge_integrity_workflow",
+      "path": ".github/workflows/verify-merge-integrity.yaml",
+      "git_blob": "7c66af1eef383d4520f8bd5bae4f0e47c87f7c46",
+      "mode": "100644",
+      "installed_sha256": "eace81f16c9e29aa2139ac4b750620fea6d33ab97182dc502c3dc52d0a3e3b50",
+      "proposed_sha256": "eace81f16c9e29aa2139ac4b750620fea6d33ab97182dc502c3dc52d0a3e3b50",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "merge_queue_admission_controller",
+      "path": "scripts/auto_merge_ready_prs.py",
+      "git_blob": "17d154e735b7132677779637c3faa7b527a966f0",
+      "mode": "100644",
+      "installed_sha256": "b8d77dc73422c3fa84b6636d32533d21d5ed11aa3e9bcc42d1c9aa6cf60f49f1",
+      "proposed_sha256": "1011cac5fb1c3c66ea3dc2c528339b4ea019189b5716f52fdd088cabbfed5c38",
+      "proposed_mode": "100644",
+      "requires_update": true
+    },
+    {
+      "id": "merge_queue_admission_workflow",
+      "path": ".github/workflows/merge-queue-admission.yaml",
+      "git_blob": "62d3a63888fcfd45fb27434fccda7fb722759388",
+      "mode": "100644",
+      "installed_sha256": "3a1fd0320ccb4e056b9733edaf107fd9c3c3e9728291ac7095601bfbb6e0f598",
+      "proposed_sha256": "3a1fd0320ccb4e056b9733edaf107fd9c3c3e9728291ac7095601bfbb6e0f598",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "pr_shepherd_workflow",
+      "path": ".github/workflows/pr-shepherd.yml",
+      "git_blob": "9739e537365a11e14c08888b68d463b276ef9066",
+      "mode": "100644",
+      "installed_sha256": "3230756053abfa76afb6f65c3615106617273246a00598758d1b37ded82d687b",
+      "proposed_sha256": "3230756053abfa76afb6f65c3615106617273246a00598758d1b37ded82d687b",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "record_review_contract",
+      "path": "tests/test_record_review_contract.py",
+      "git_blob": "e735ee0c8e71a793364ee10f62b6ec70327b48a3",
+      "mode": "100644",
+      "installed_sha256": "7be08e684dcd235ddeae8f3c6a5d45b0ee74a60d1c1818cc81467e38901e5d56",
+      "proposed_sha256": "7be08e684dcd235ddeae8f3c6a5d45b0ee74a60d1c1818cc81467e38901e5d56",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "record_review_guide",
+      "path": "docs/record-reviews.md",
+      "git_blob": "f86815ac5d84eecbd59c006f56e1a6f4f75c7c47",
+      "mode": "100644",
+      "installed_sha256": "eaedec5783b40925a3f0e159dfd1202c315a12e98c8859526378ceea5c547822",
+      "proposed_sha256": "eaedec5783b40925a3f0e159dfd1202c315a12e98c8859526378ceea5c547822",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "record_review_helper",
+      "path": "scripts/record_review.py",
+      "git_blob": "a7d0c238840d78e3328649819c4e589ff780015e",
+      "mode": "100644",
+      "installed_sha256": "95a4ec41e38ec47ba3578e76838c46a0adbf47e49ad3636524735d08cfcb1c4d",
+      "proposed_sha256": "95a4ec41e38ec47ba3578e76838c46a0adbf47e49ad3636524735d08cfcb1c4d",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "record_review_schema",
+      "path": "schema/record_review.yaml",
+      "git_blob": "630d95bda4773785a2cdfe42d32561a9f1591c0f",
+      "mode": "100644",
+      "installed_sha256": "229baf9b69118a1fe318e4c31085c0820e4e3d1365e7b04d6ace451b7c35f9bb",
+      "proposed_sha256": "229baf9b69118a1fe318e4c31085c0820e4e3d1365e7b04d6ace451b7c35f9bb",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "shared_mech_schema",
+      "path": "src/scaleupmech/schema/mech_shared.yaml",
+      "git_blob": "fa1f7956c6a83e04ffa96d02bdf911461d09705a",
+      "mode": "100644",
+      "installed_sha256": "c2e7054fd32635e380c698282bd886a9105861009b9f0474f02bb1b80865e895",
+      "proposed_sha256": "01d09b7d91a21235b97cc37d8482518a7b2c36ab63d8898796fede3877061ed9",
+      "proposed_mode": "100644",
+      "requires_update": true
+    },
+    {
+      "id": "skill_frontmatter_contract",
+      "path": "tests/test_skill_frontmatter.py",
+      "git_blob": "d66ed85ed1f56ece830dae09bb084555d8b7adba",
+      "mode": "100644",
+      "installed_sha256": "a1252211fbdec1a4a36f8138b9a60617d69e9fa6c5c3f589d15846a783d77569",
+      "proposed_sha256": "a1252211fbdec1a4a36f8138b9a60617d69e9fa6c5c3f589d15846a783d77569",
+      "proposed_mode": "100644",
+      "requires_update": false
+    },
+    {
+      "id": "vendored_checker",
+      "path": "scripts/check_vendored_sync.py",
+      "git_blob": "fe1cbde95e6c91e462908726e621a82513a36772",
+      "mode": "100644",
+      "installed_sha256": "673ecd7ea0b34a29ebef8d1068d8d8973a460680e956237c8e09d97a8a22deb3",
+      "proposed_sha256": "46991f135932dceefb18d9f203ab4005254b2718752c5bf08c8f062c55eb7a0b",
+      "proposed_mode": "100644",
+      "requires_update": true
+    },
+    {
+      "id": "vendored_checker_launcher",
+      "path": "scripts/check_vendored_sync.sh",
+      "git_blob": "18b2f8040a9cbf995a1f8eddda1e11f06e0f98ae",
+      "mode": "100755",
+      "installed_sha256": "3d7a1bf99d21a3315df1abf50908c36f456e67d589228c9bf74d3f70f52d4b74",
+      "proposed_sha256": "3d7a1bf99d21a3315df1abf50908c36f456e67d589228c9bf74d3f70f52d4b74",
+      "proposed_mode": "100755",
+      "requires_update": false
+    }
+  ]
+}

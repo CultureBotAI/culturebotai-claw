@@ -37,6 +37,11 @@ EXPECTED_PROFILES = {
         ("src/rnatraitsmech/schema/rnatraitsmech.yaml",),
         ("data/traits/**/*.yaml",),
     ),
+    "gapmech": (
+        "src/gapmech",
+        ("src/gapmech/schema/gapmech.yaml",),
+        ("data/knowledge_gaps/**/*.yaml",),
+    ),
     "aimech": (
         "src/aimech",
         ("src/aimech/schema/aimech.yaml",),

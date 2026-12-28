@@ -231,6 +231,14 @@
       "vendored-sync"
     ]
   },
+  "gapmech": {
+    ".github/workflows/qc.yaml": [
+      "qc"
+    ],
+    ".github/workflows/vendored-sync.yaml": [
+      "vendored-sync"
+    ]
+  },
   "scaleupmech": {
     ".github/workflows/validate-strict.yaml": [
       "validate-strict"
