@@ -129,7 +129,7 @@ def bootstrap_refs(root: Path) -> dict[str, str]:
 
         for spec in SPECS:
             path = root / spec.declaration
-            if path.is_file():
+            if spec.consumer.key != "scaleupmech" and path.is_file():
                 result[spec.consumer.key] = parse_policy(path.read_bytes(), spec)[
                     "bootstrap_main_ref"
                 ]

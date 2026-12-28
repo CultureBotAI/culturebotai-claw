@@ -295,7 +295,19 @@ def test_disabled_fleet_capability_does_not_silently_skip_explicit_adoption(fixt
     assert ".claude/skills/next-tasks/SKILL.md" in plan(fixture).outputs
 
 
-def test_private_identity_requires_native_paths_without_public_membership(fixture):
+def test_public_scaleup_identity_uses_registered_paths():
+    identity = mod._identity("scaleupmech")
+    assert not identity["private"]
+    assert identity["values"]["schema_paths"] == "`src/scaleupmech/schema/scaleupmech.yaml`"
+    assert identity["values"]["record_globs"] == "`data/scale_transfers/*.yaml`"
+
+
+def test_private_identity_requires_native_paths_without_public_membership(fixture, monkeypatch):
+    from types import SimpleNamespace
+
+    # Replay the historical pre-admission manifest independently of today's fleet.
+    previous = {k: v for k, v in mod.load_fleet_manifest().mechs.items() if k != "scaleupmech"}
+    monkeypatch.setattr(mod, "load_fleet_manifest", lambda: SimpleNamespace(mechs=previous))
     source, target, config = fixture
     git(target, "remote", "set-url", "origin", "https://github.com/CultureBotAI/ScaleupMech.git")
     config["repository"] = "scaleupmech"

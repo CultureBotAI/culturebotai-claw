@@ -36,6 +36,9 @@ class AdmissionSpec:
     admission_id: str
 
 
+SCALEUP_SOURCE = ("80c13d234d7cd0a71878da93797129f46c46121c",
+                  "f70e323df4a6f2fa1ab8569fa1aa776588ce564b02c941e297e7879350e83795")
+
 # Explicit reviewed identities, never discovered from a downstream pin or glob.
 SPECS = (AdmissionSpec(
     Consumer("cofactormech", "CultureBotAI/CofactorMech", "src/cofactormech"),
@@ -52,6 +55,11 @@ SPECS = (AdmissionSpec(
     "src/kg_microbe_governance/releases/rnatraitsmech-infrastructure-admission-v1.json",
     "src/kg_microbe_governance/releases/rnatraitsmech-infrastructure-source-manifest.json",
     "rnatraitsmech-post-cutoff-infrastructure-v1",
+), AdmissionSpec(
+    Consumer("scaleupmech", "CultureBotAI/ScaleupMech", "src/scaleupmech"),
+    "src/kg_microbe_governance/releases/scaleupmech-infrastructure-admission-v1.json",
+    "src/kg_microbe_governance/releases/scaleupmech-infrastructure-source-manifest.json",
+    "scaleupmech-post-cutoff-infrastructure-v1",
 ),)
 FIELDS = frozenset({
     "version", "admission_id", "authority", "consumer", "source_ref",
@@ -133,6 +141,11 @@ def compose(
         policy = parse_policy(content, spec)
         source_content = read(spec.snapshot)
         source = parse_manifest(source_content)
+        if spec.consumer.key == "scaleupmech":
+            # A declaration cannot choose a different public installation or
+            # repurpose the original private audit as evidence of admission.
+            if (policy["source_ref"], sha(source_content)) != SCALEUP_SOURCE:
+                raise GovernanceError("ScaleupMech requires the reviewed public registration")
         if (policy["historical_declaration_sha256"] != sha(historical_policy)
                 or policy["historical_manifest_sha256"] != sha(historical_raw)
                 or policy["edge_declaration_sha256"] != sha(edge_content)
@@ -286,6 +299,10 @@ def bootstrap_pending(root: Path, admission: Admission, *, committed_only: bool 
 
     consumer, source = admission.spec.consumer, admission.source
     root = _validate_target_repository(root, consumer)
+    # ScaleupMech already has governed files. Even at the historical revision
+    # in the declaration, it must authenticate a complete installation.
+    if consumer.key == "scaleupmech":
+        return False
     main = _commit_at(root, "refs/remotes/origin/main")
     if main != admission.policy["bootstrap_main_ref"]:
         return False

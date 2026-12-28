@@ -205,14 +205,40 @@ def test_pre_admission_protected_base_cannot_activate_candidate_policy(tmp_path)
     assert result["ok"] and "consumer_admissions" not in result
 
 
+def test_scaleup_rejects_empty_bootstrap_even_at_declared_head(tmp_path):
+    _, _, additions = composition(Path(__file__).parents[1])
+    item = additions["scaleupmech"]
+    root = tmp_path / "ScaleupMech"
+    init(root, item.spec.consumer.github)
+    put(root, "README.md", "No installation\n")
+    item.policy["bootstrap_main_ref"] = commit(root)
+    assert not bootstrap_pending(root, item)
+    assert not bootstrap_pending(root, item, committed_only=True)
+
+
+def test_scaleup_declaration_cannot_select_the_old_private_source():
+    root = Path(__file__).parents[1]
+    _, _, additions = composition(root)
+    item = additions["scaleupmech"]
+
+    def read(path):
+        if path == item.spec.declaration:
+            return json.dumps(dict(item.policy, source_ref="88e719d5480d0008d6ce082510dcd066775f232b")).encode()
+        return (root / path).read_bytes()
+
+    with pytest.raises(GovernanceError, match="reviewed public registration"):
+        compose(read, read(FLEET_PATH), read(MANIFEST))
+
+
 def test_real_native_admissions_keep_all_twenty_two_artifacts():
     root = Path(__file__).parents[1]
     _, _, additions = composition(root)
-    assert set(additions) == {"cofactormech", "assaymech", "rnatraitsmech"}
+    assert set(additions) == {"cofactormech", "assaymech", "rnatraitsmech", "scaleupmech"}
     expected_refs = {
         "cofactormech": "5790569efd881bd8bca82a04ea278cc462c0c2c8",
         "assaymech": "89bfcebaee8a0fcf99055b2acd1709abb64f8666",
         "rnatraitsmech": "60734fd06a2e83d7d362b580685ebc9031e1615b",
+        "scaleupmech": "80c13d234d7cd0a71878da93797129f46c46121c",
     }
     for key, ref in expected_refs.items():
         item = additions[key]
@@ -307,7 +333,7 @@ def test_fully_matching_new_source_does_not_grant_other_consumers_its_pin(tmp_pa
     assert all(r['checked_artifacts'] == 0 for r in result['repositories'])
 
 
-def independent_native_admissions(tmp_path, *, include_other=False):
+def independent_native_admissions(tmp_path, monkeypatch, *, include_other=False):
     """Independent source branches need not include another admitted newcomer."""
     claw, roots, edge, _, _, edge_anchor = admitted(tmp_path, installed=True)
     edge_manifest = json.loads((claw / MANIFEST).read_bytes())
@@ -382,11 +408,15 @@ def independent_native_admissions(tmp_path, *, include_other=False):
     put(claw, MANIFEST, json.dumps(current))
     put(claw, FLEET_PATH, yaml.safe_dump(fleet))
     commit(claw, "protected separate declarations with complete composition")
+    # Pin the offline authority to the synthetic source with the same exact
+    # checks as the real registration. No production revision exists here.
+    monkeypatch.setattr("kg_microbe_governance.consumer_admission.SCALEUP_SOURCE",
+                        (refs["scaleupmech"], sha(snapshots["scaleupmech"])))
     return claw, roots, refs, snapshots, edge
 
 
-def test_independent_native_snapshots_compose_without_each_other(tmp_path):
-    claw, roots, refs, snapshots, edge = independent_native_admissions(tmp_path)
+def test_independent_native_snapshots_compose_without_each_other(tmp_path, monkeypatch):
+    claw, roots, refs, snapshots, edge = independent_native_admissions(tmp_path, monkeypatch)
     for key, raw in snapshots.items():
         assert set(parse_manifest(raw).consumers) & set(refs) == {key}
     assert set(source_refs(claw)) == {edge["source_ref"], *refs.values()}
@@ -398,10 +428,10 @@ def test_independent_native_snapshots_compose_without_each_other(tmp_path):
         assert rows[key]["installation_verified"]
 
 
-@pytest.mark.parametrize("victim", ["cofactormech", "assaymech", "rnatraitsmech"])
+@pytest.mark.parametrize("victim", ["cofactormech", "assaymech", "rnatraitsmech", "scaleupmech"])
 @pytest.mark.parametrize("include_other", [False, True])
-def test_new_consumers_cannot_exchange_independently_bound_pins(tmp_path, victim, include_other):
-    claw, roots, refs, _, _ = independent_native_admissions(tmp_path, include_other=include_other)
+def test_new_consumers_cannot_exchange_independently_bound_pins(tmp_path, monkeypatch, victim, include_other):
+    claw, roots, refs, _, _ = independent_native_admissions(tmp_path, monkeypatch, include_other=include_other)
     assert audit_release(claw, roots)["ok"]
     other = next(key for key in refs if key != victim)
     put(roots[victim], PIN, refs[other] + "\n")

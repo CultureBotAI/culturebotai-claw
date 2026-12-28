@@ -41,6 +41,7 @@ EXPECTED_MECHS = (
     "cofactormech",
     "assaymech",
     "rnatraitsmech",
+    "scaleupmech",
 )
 
 
