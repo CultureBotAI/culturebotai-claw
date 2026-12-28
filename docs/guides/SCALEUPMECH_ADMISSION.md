@@ -10,8 +10,8 @@ proposals #1074 and #1146 is tracked in
 ## Public membership decision
 
 The maintainer approved including ScaleupMech in the public fleet upon
-admission. For the next candidate, set `public_projection_tags` to `[]` and
-omit `exclude-from-public` from the proposed fleet entry. The November
+admission. The [December 28 candidate](../reviews/2026-12-28-scaleup-admission/candidate.yaml)
+sets `public_projection_tags` to `[]` and omits `exclude-from-public`. The November
 candidate records the earlier exclusion proposal and
 its generator reproduces that historical decision.
 
@@ -21,7 +21,32 @@ lists the project. Count it as a public CLAW member once the canonical
 registration lands and the site refreshes its pinned manifest. Protected audit
 and installation requirements follow below.
 
-## Verified starting point
+## December 28 installation check
+
+The [installation inventory](../reviews/2026-12-28-scaleup-admission/evidence.json)
+records the public [native commit](https://github.com/CultureBotAI/ScaleupMech/tree/9152d1bca15f2f15419a2c59ff51b1cd0f6880c8),
+its Git tree, and the installed and proposed hashes and modes. All 22 installed
+files match the immutable source named in the native pin and the inventory
+in the retained audit policy. The registry has no committed scale transfers.
+Comparison with CLAW `67d47940aa9e94e5dd783f8e514b6628bdfcc0cd` calls for
+updates to the standalone checker, backlog prompt, shared schema and queue
+admission controller. Recalculate the comparison when publishing a new source.
+
+From a CLAW checkout containing both source revisions and a native clone with
+its canonical HTTPS origin, run
+
+```sh
+uv run python scripts/adhoc/verify_scaleup_transition_20261228.py /path/to/ScaleupMech --verify
+```
+
+This reads committed trees, checks GitHub identity and main before and after
+inspection, and compares both review files. A changed main needs a fresh
+capture. The tests load the candidate into a temporary manifest and verify
+that it appears once in both views. Only `vendored_sync` is proposed.
+Neither the evidence nor the temporary projection selects an audit transport,
+supplies a receipt or admits a member.
+
+## November 15 starting point
 
 At the recorded acquisition time, `CultureBotAI/ScaleupMech` is public,
 repository ID `1450887724`, with default `main` at
