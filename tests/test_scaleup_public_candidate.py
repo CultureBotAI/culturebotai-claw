@@ -1,7 +1,8 @@
 """CLAW #1254. Test retained installation evidence separately from active authority."""
+import hashlib
 import json
-from pathlib import Path
 import runpy
+from pathlib import Path
 
 import pytest
 import yaml
@@ -21,6 +22,11 @@ def evidence():
 
 def test_retained_footprint_and_proposed_changes(evidence):
     verify(evidence)
+    # Freeze the full online comparison, including the newer proposed files.
+    # CI need not fetch either historical commit or compare against moving main.
+    assert hashlib.sha256((REVIEW / "evidence.json").read_bytes()).hexdigest() == (
+        "44600447c22befe11c5af28be6eb611cae10adbf1572eaefb67f61edefecd977"
+    )
     assert evidence["public"] is True
     assert evidence["tracked_records"] == []
     files = evidence["files"]
