@@ -137,6 +137,13 @@ repositories:
     task_runner: just
     description: "Curated open research questions across the Mech projects"
 
+  scaleupmech:
+    path: ${SCALEUPMECH_ROOT}
+    type: python
+    package_manager: uv
+    task_runner: just
+    description: "Evidence about microbial cultivation across process scales"
+
 agents:
   discovery_paths:
     - kg_microbe_agents/definitions

@@ -497,3 +497,22 @@ mechs:
     - Evaluate a question text map when enough reviewed native questions exist.
     tracking:
     - https://github.com/CultureBotAI/culturebotai-claw/issues/426
+
+  scaleupmech:
+    revision: 9152d1bca15f2f15419a2c59ff51b1cd0f6880c8
+    native: no_pipeline_in_audited_source
+    evidence:
+    - src/scaleupmech/schema/scaleupmech.yaml
+    - src/scaleupmech/validate.py
+    - src/scaleupmech/pages.py
+    sets:
+      record-text:
+        modality: text
+        representation: whole_record
+        entity_type: scale_transfer
+        state: planned
+        notes: The reviewed native inventory has no committed scale transfers.
+    actions:
+    - Evaluate a text map when enough reviewed scale-transfer records exist.
+    tracking:
+    - https://github.com/CultureBotAI/culturebotai-claw/issues/426

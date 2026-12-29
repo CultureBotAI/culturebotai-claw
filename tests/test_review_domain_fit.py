@@ -17,6 +17,7 @@ CASES = {
     "assaymech": ("scope", "assay-observation", "Synthetic microbial assay", "assay", "Method identity distinguished from organism-specific measured outcome"),
     "rnatraitsmech": ("scope", "rna-trait-class", "Synthetic RNA loop class", "trait", "Class definition distinguished from a fold observed in one molecule"),
     "gapmech": ("scope", "open-question", "Synthetic open question", "question", "A curated question is distinct from a suggested answer"),
+    "scaleupmech": ("scope", "scale-transfer", "Synthetic scale comparison", "comparison", "The two endpoints have an explicit basis for comparison"),
     "edgemech": ("provenance", "source-occurrence", "Synthetic pinned KG row", "occurrence", "Exact row identity and inherited scope, not independent approval"),
     "aimech": ("provenance", "ontology-release", "Synthetic pinned AIO release", "concept", "Imported ontology assertion, not experimental evidence"),
     "culturemech": ("quantity", "medium-variant", "Synthetic variant", "g/L", "Ingredient concentration"),

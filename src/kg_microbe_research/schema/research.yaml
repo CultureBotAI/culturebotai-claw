@@ -90,6 +90,7 @@ enums:
       AssayMech:
       RNATraitsMech:
       GapMech:
+      ScaleupMech:
 
   ProviderEnum:
     description: >-

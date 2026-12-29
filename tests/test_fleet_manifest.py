@@ -42,6 +42,7 @@ EXPECTED_MECHS = (
     "assaymech",
     "rnatraitsmech",
     "gapmech",
+    "scaleupmech",
 )
 
 

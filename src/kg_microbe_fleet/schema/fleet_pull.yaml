@@ -101,6 +101,8 @@ enums:
         description: RNATraitsMech repository.
       gapmech:
         description: GapMech repository.
+      scaleupmech:
+        description: ScaleupMech repository.
 
   FleetPullStatusEnum:
     description: Per-repository status returned by fleet_pull.py.
