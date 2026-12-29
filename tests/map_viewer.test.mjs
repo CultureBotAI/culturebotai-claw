@@ -1019,6 +1019,10 @@ test('mounted reader retries the index, selects governed ties and synchronizes u
   move.clientY = 203;
   canvas.dispatchEvent(move);
   assert.equal(hover.textContent, 'Third (C)');
+  win.dispatchEvent(new Event('pagehide'));
+  assert.equal(hover.textContent, '');
+  canvas.dispatchEvent(move);
+  assert.equal(hover.textContent, 'Third (C)');
   canvas.dispatchEvent(new Event('pointerleave'));
   assert.equal(hover.textContent, '');
   const click = new Event('click');

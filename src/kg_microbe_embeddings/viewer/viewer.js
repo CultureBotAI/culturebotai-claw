@@ -638,7 +638,6 @@ function createViewport(canvas, draw, hover) {
     });
   }
   window.addEventListener('pagehide', () => {
-    hover.textContent = '';
     suppressedPointer = null;
     finishDrag();
   });
@@ -1195,6 +1194,7 @@ export function mountViewer(host) {
   for (const type of ['pointerleave', 'pointercancel', 'pointerdown']) {
     ui.canvas.addEventListener(type, () => { ui.hover.textContent = ''; });
   }
+  window.addEventListener('pagehide', () => { ui.hover.textContent = ''; });
   ui.canvas.addEventListener('click', event => {
     if (viewport?.enabled && !viewport.allowClick(event)) return;
     const selected = pointsAt(event);
