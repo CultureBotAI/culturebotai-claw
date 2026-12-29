@@ -1,7 +1,7 @@
 """Protected selection of the ScaleupMech audit route.
 
 Only installed CLAW code can bind the reviewed public inventory to an immutable
-registration commit. The default keeps the original private policy in force.
+registration commit. Historical sources retain their private policy.
 """
 
 from __future__ import annotations
@@ -12,9 +12,9 @@ from pathlib import Path
 from . import private_scaleup_audit as manual
 
 KEY = "scaleupmech"
-# A separate protected change must review the published registration before
-# setting this value. No environment, candidate, or remote visibility override.
-PUBLIC_SOURCE: str | None = None
+# Reviewed source from #1536. No environment, candidate, or visibility override.
+PUBLIC_SOURCE: str | None = "80c13d234d7cd0a71878da93797129f46c46121c"
+SOURCE_MANIFEST_SHA256 = "f70e323df4a6f2fa1ab8569fa1aa776588ce564b02c941e297e7879350e83795"
 PROFILE = "ed670e45d4e24e24d4a808503737f8db221eccedf4f97092b143dfa450efef0d"
 
 
