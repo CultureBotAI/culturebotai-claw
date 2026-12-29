@@ -484,6 +484,7 @@ function makeUI(host) {
   retry.hidden = true;
   const canvas = element('canvas', 'Use the matching records below to explore this map.',
     {'data-map-canvas': '', role: 'img', 'aria-label': 'Projection of records in the selected map set'});
+  const hover = element('p', null, {'data-map-hover': '', 'aria-hidden': 'true'});
   const selected = element('div', null, {'data-map-selected': '', 'aria-live': 'polite'});
   const list = element('ul', null, {'data-map-results': '', 'aria-label': 'Matching map records'});
   const nav = element('nav', null, {'aria-label': 'Map result pages'});
@@ -491,9 +492,9 @@ function makeUI(host) {
   const next = element('button', 'Next', {type: 'button'});
   nav.append(previous, next);
   const provenance = element('p', null, {'data-map-provenance': ''});
-  host.replaceChildren(controls, coverage, status, legend, retry, canvas, selected, list, nav, provenance);
+  host.replaceChildren(controls, coverage, status, legend, retry, canvas, hover, selected, list, nav, provenance);
   return {selectLabel, select, viewLabel, view, query, clearSearch, facets, colorLabel, color, legend, reset, coverage, status, retry, canvas, selected, list, nav,
-    previous, next, provenance};
+    previous, next, provenance, hover};
 }
 
 function shortName(profile) {
@@ -526,13 +527,11 @@ function canvasPosition(canvas, event) {
 
 // Use CSS pixels for pointer, drawing, and hit testing; keep offsets relative to
 // the viewport so zoom does not jump when a responsive canvas changes size.
-function createViewport(canvas, draw, pointsAt) {
+function createViewport(canvas, draw, hover) {
   const controls = element('div', null, {class: 'claw-map-controls', role: 'group', 'aria-label': 'Map viewport'});
   const scaleLabel = element('span', null, {'data-map-zoom': ''});
   const feedback = element('span', null, {role: 'status', 'data-map-viewport-status': ''});
-  const hover = element('p', null, {'data-map-hover': '', 'aria-hidden': 'true'});
   canvas.before(controls);
-  canvas.after(hover);
   let enabled = false, zoom = 1, offsetX = 0, offsetY = 0;
   let drag = null, suppressedPointer = null;
 
@@ -628,11 +627,6 @@ function createViewport(canvas, draw, pointsAt) {
       drag.y = event.clientY;
       hover.textContent = '';
       draw();
-    } else {
-      const points = pointsAt(event);
-      const point = points[0];
-      hover.textContent = points.length > 1 ? points.length + ' nearby points. Click to choose.' :
-        point ? (point.label === point.id ? point.id : point.label + ' (' + point.id + ')') : '';
     }
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -643,25 +637,23 @@ function createViewport(canvas, draw, pointsAt) {
       finishDrag();
     });
   }
-  canvas.addEventListener('pointerleave', () => { hover.textContent = ''; });
   window.addEventListener('pagehide', () => {
     hover.textContent = '';
     suppressedPointer = null;
     finishDrag();
   });
-  controls.hidden = hover.hidden = true;
+  controls.hidden = true;
   return {
     get enabled() { return enabled; },
     enable(value) {
       enabled = value;
-      controls.hidden = hover.hidden = !enabled;
+      controls.hidden = !enabled;
       canvas.toggleAttribute('data-map-pannable', enabled);
       finishDrag();
       suppressedPointer = null;
       reset();
     },
     reset,
-    clearHover() { hover.textContent = ''; },
     allowClick(event) {
       if (suppressedPointer === null ||
           !(event.pointerId === suppressedPointer || (event.pointerId == null && event.detail > 0))) return true;
@@ -693,7 +685,7 @@ export function mountViewer(host) {
     ? history.state?.clawMapReturn : null;
   const forcedColors = window.matchMedia?.('(forced-colors: active)');
   let matches = [], hits = [], page = 0;
-  const viewport = host.dataset.mapViewport === 'pan-zoom' ? createViewport(ui.canvas, draw, pointsAt) : null;
+  const viewport = host.dataset.mapViewport === 'pan-zoom' ? createViewport(ui.canvas, draw, ui.hover) : null;
   ui.query.value = pageURL.searchParams.get('q') || '';
 
   function sendStatus(message, count) {
@@ -765,6 +757,7 @@ export function mountViewer(host) {
   }
 
   function clear() {
+    ui.hover.textContent = '';
     viewport?.enable(false);
     dataset = null;
     collection = null;
@@ -791,6 +784,7 @@ export function mountViewer(host) {
   }
 
   function draw() {
+    ui.hover.textContent = '';
     hits = [];
     if (!dataset || ui.canvas.hidden) return;
     const c = ui.canvas;
@@ -926,7 +920,7 @@ export function mountViewer(host) {
   }
 
   function filter() {
-    viewport?.clearHover();
+    ui.hover.textContent = '';
     if (!dataset) {
       sendStatus(ui.status.textContent, null);
       return;
@@ -1168,18 +1162,38 @@ export function mountViewer(host) {
     loadSet();
   }
 
-  function pointsAt(event) {
+  function pointsAt(event, preview = false) {
     const [x, y] = canvasPosition(ui.canvas, event);
     let best = 12 * 12;
+    let nearest = Infinity, nearestIndex = 0;
     let selected = [];
     for (const hit of hits) {
       const distance = (hit.x - x) ** 2 + (hit.y - y) ** 2;
       if (viewport?.enabled) {
-        if (distance <= best) selected.push(hit.point);
+        if (distance <= best) {
+          if (preview && distance < nearest) {
+            nearest = distance;
+            nearestIndex = selected.length;
+          }
+          selected.push(hit.point);
+        }
       } else if (distance < best) { best = distance; selected = [hit.point]; }
       else if (distance === best) selected.push(hit.point);
     }
+    // Only the preview prioritizes distance. Click choices stay in source order.
+    if (preview && nearestIndex) selected.unshift(selected.splice(nearestIndex, 1)[0]);
     return selected;
+  }
+  ui.canvas.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch' || event.buttons || ui.canvas.hidden) return;
+    const points = pointsAt(event, true);
+    const point = points[0];
+    const label = !point ? '' : point.label === point.id ? point.id : point.label + ' (' + point.id + ')';
+    ui.hover.textContent = points.length > 1
+      ? label + ' · ' + points.length + ' nearby points. Click to choose.' : label;
+  });
+  for (const type of ['pointerleave', 'pointercancel', 'pointerdown']) {
+    ui.canvas.addEventListener(type, () => { ui.hover.textContent = ''; });
   }
   ui.canvas.addEventListener('click', event => {
     if (viewport?.enabled && !viewport.allowClick(event)) return;

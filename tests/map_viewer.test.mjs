@@ -1011,6 +1011,16 @@ test('mounted reader retries the index, selects governed ties and synchronizes u
   canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { dots.push([x, y]); }, fill() {}});
   win.dispatchEvent(new Event('resize'));
   assert.deepEqual(dots, [[100, 18], [100, 18], [100, 182]]);
+  const hover = locate(node => 'data-map-hover' in node.attrs);
+  const move = new Event('pointermove');
+  Object.assign(move, {clientX: 111, clientY: 39, pointerType: 'mouse'});
+  canvas.dispatchEvent(move);
+  assert.equal(hover.textContent, 'First (A) · 2 nearby points. Click to choose.');
+  move.clientY = 203;
+  canvas.dispatchEvent(move);
+  assert.equal(hover.textContent, 'Third (C)');
+  canvas.dispatchEvent(new Event('pointerleave'));
+  assert.equal(hover.textContent, '');
   const click = new Event('click');
   Object.assign(click, {clientX: 111, clientY: 39});
   canvas.dispatchEvent(click);

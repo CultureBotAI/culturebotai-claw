@@ -312,7 +312,9 @@ def verify(browser, origin, width, dpr, text, canary, cached=False):
             page.locator("[data-map-color]").select_option("theme")
             expect(page.locator("[data-map-legend]")).to_contain_text("Light")
             page.mouse.move(*event_position(canvas, initial[1]))
-            expect(hover).to_have_text("2 nearby points. Click to choose.")
+            expect(hover).to_have_text("Notes (b) · 2 nearby points. Click to choose.")
+            page.mouse.move(*event_position(canvas, initial[2]))
+            expect(hover).to_have_text("Appendix (b2) · 2 nearby points. Click to choose.")
             # Move farther than the 12 px tolerance from both crowded centers.
             x, y = event_position(canvas, initial[1])
             page.mouse.move(x, y - 14)
