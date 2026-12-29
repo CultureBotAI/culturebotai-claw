@@ -6,6 +6,11 @@ install it. The lock pins numerical/model dependencies independently of a
 Mech's curation environment; the encoder and map receipts record actual
 installed library versions as well.
 
+The standalone HTML embeds the points and viewer together. Hovering shows
+the nearest matching label and identifier. Escape dismisses the preview.
+Click a point to keep its record link, or use the searchable list below
+the canvas. Existing immutable generations retain their original HTML.
+
 From a Mech repository root, export current semantic input with its domain
 adapter, inspect it, and then explicitly run inference and projection:
 
