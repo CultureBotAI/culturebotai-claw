@@ -18,6 +18,7 @@ import yaml
 
 from kg_microbe_fleet import UniqueKeySafeLoader, parse_fleet_manifest
 
+from . import scaleup_transition
 from .artifacts.scripts.check_vendored_sync import (
     CANONICAL_MANIFEST_PATH,
     Consumer,
@@ -35,9 +36,6 @@ class AdmissionSpec:
     snapshot: str
     admission_id: str
 
-
-SCALEUP_SOURCE = ("80c13d234d7cd0a71878da93797129f46c46121c",
-                  "f70e323df4a6f2fa1ab8569fa1aa776588ce564b02c941e297e7879350e83795")
 
 # Explicit reviewed identities, never discovered from a downstream pin or glob.
 SPECS = (AdmissionSpec(
@@ -149,7 +147,8 @@ def compose(
         if spec.consumer.key == "scaleupmech":
             # A declaration cannot choose a different public installation or
             # repurpose the original private audit as evidence of admission.
-            if (policy["source_ref"], sha(source_content)) != SCALEUP_SOURCE:
+            if (policy["source_ref"] != scaleup_transition.PUBLIC_SOURCE
+                    or sha(source_content) != scaleup_transition.SOURCE_MANIFEST_SHA256):
                 raise GovernanceError("ScaleupMech requires the reviewed public registration")
         if (policy["historical_declaration_sha256"] != sha(historical_policy)
                 or policy["historical_manifest_sha256"] != sha(historical_raw)

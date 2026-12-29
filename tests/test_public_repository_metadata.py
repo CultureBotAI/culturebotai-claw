@@ -13,7 +13,6 @@ from kg_microbe_governance import GovernanceError
 from kg_microbe_governance import automatic_fleet_component as component
 from kg_microbe_governance import private_scaleup_audit as manual
 from kg_microbe_governance import public_repository_metadata as metadata
-from kg_microbe_governance.consumer_admission import SCALEUP_SOURCE
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = "CultureBotAI/PublicMech"
@@ -151,7 +150,10 @@ def test_actual_clone_entry_composes_real_public_transport(monkeypatch, tmp_path
         with pytest.raises(GovernanceError, match="Private consumer obligations differ"):
             component.clone_public(strict, tmp_path / "disabled", {"protected": model, "candidate": model})
     assert opener.calls == []
-    assert (component.transition.PUBLIC_SOURCE, component.transition.SOURCE_MANIFEST_SHA256) == SCALEUP_SOURCE
+    declaration = json.loads((ROOT / "src/kg_microbe_governance/releases"
+                              / "scaleupmech-infrastructure-admission-v1.json").read_bytes())
+    assert component.transition.PUBLIC_SOURCE == declaration["source_ref"]
+    assert component.transition.SOURCE_MANIFEST_SHA256 == declaration["source_manifest_sha256"]
     # The public registry must pass the real committed-installation check.
     # Use the governed payloads in the checkout and route only its clone to
     # local Git. The other repositories exercise metadata transport only.

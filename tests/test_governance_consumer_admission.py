@@ -20,7 +20,7 @@ from test_governance_cycle_release_audit import (
 )
 from test_governance_infrastructure_admission import admitted
 
-from kg_microbe_governance import GovernanceError
+from kg_microbe_governance import GovernanceError, scaleup_transition
 from kg_microbe_governance.artifacts.scripts.check_vendored_sync import (
     expand_target,
     parse_manifest,
@@ -230,6 +230,13 @@ def test_scaleup_declaration_cannot_select_the_old_private_source():
         compose(read, read(FLEET_PATH), read(MANIFEST))
 
 
+@pytest.mark.parametrize("field,value", [("PUBLIC_SOURCE", None), ("SOURCE_MANIFEST_SHA256", "0" * 64)])
+def test_scaleup_composition_requires_the_protected_pair(monkeypatch, field, value):
+    monkeypatch.setattr(scaleup_transition, field, value)
+    with pytest.raises(GovernanceError, match="reviewed public registration"):
+        composition(Path(__file__).parents[1])
+
+
 def test_real_native_admissions_keep_all_twenty_two_artifacts():
     root = Path(__file__).parents[1]
     _, _, additions = composition(root)
@@ -411,8 +418,8 @@ def independent_native_admissions(tmp_path, monkeypatch, *, include_other=False)
     commit(claw, "protected separate declarations with complete composition")
     # Pin the offline authority to the synthetic source with the same exact
     # checks as the real registration. No production revision exists here.
-    monkeypatch.setattr("kg_microbe_governance.consumer_admission.SCALEUP_SOURCE",
-                        (refs["scaleupmech"], sha(snapshots["scaleupmech"])))
+    monkeypatch.setattr(scaleup_transition, "PUBLIC_SOURCE", refs["scaleupmech"])
+    monkeypatch.setattr(scaleup_transition, "SOURCE_MANIFEST_SHA256", sha(snapshots["scaleupmech"]))
     return claw, roots, refs, snapshots, edge
 
 

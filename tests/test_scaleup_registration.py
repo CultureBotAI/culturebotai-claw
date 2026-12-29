@@ -1,5 +1,7 @@
 """Verify the governed-only ScaleupMech registration across the fleet interfaces (#1254)."""
 
+import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,12 +11,35 @@ from kg_microbe_config import default_config_path
 from kg_microbe_embeddings.rollout import load_rollout
 from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_governance import load_governance_manifest
+from kg_microbe_governance import scaleup_transition as authority
 from kg_microbe_governance.infrastructure_admission import NATIVE_TESTS
 from kg_microbe_merge_queue import load_policy
 from plugins.repository_settings import RepositoryConfigurationError, RepositorySettings
 
 KEY = "scaleupmech"
 REPOSITORY = "CultureBotAI/ScaleupMech"
+
+
+def test_installer_uses_its_own_checkout_and_validates_both_protected_values(monkeypatch, tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    spec = importlib.util.spec_from_file_location("installer", root / "scripts/adhoc/scaleup_install_20261228.py")
+    assert spec and spec.loader
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    assert sys.path[:2] == [str(root / "src"), str(root)]
+    module = root / "src/kg_microbe_governance/scaleup_transition.py"
+    monkeypatch.setattr(helper, "git", lambda *args: module.read_text().strip())
+    helper.verify_binding()
+    for field, invalid in (("__file__", str(tmp_path / "other.py")),
+                           ("PUBLIC_SOURCE", "a" * 40), ("SOURCE_MANIFEST_SHA256", "0" * 64)):
+        with monkeypatch.context() as changed:
+            changed.setattr(authority, field, invalid)
+            with pytest.raises(SystemExit, match="protected source binding"):
+                helper.verify_binding()
+    monkeypatch.setattr(helper, "git", lambda *args: "another authority")
+    with pytest.raises(SystemExit, match="protected source binding"):
+        helper.verify_binding()
 
 
 def test_one_public_identity_with_only_governed_file_sync():

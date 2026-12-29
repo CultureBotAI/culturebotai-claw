@@ -6,15 +6,15 @@ branch, dry run, apply only after protected binding, or check. Never push.
 The native dependency and lockfile are separate, reviewed native edits.
 """
 import argparse
+import hashlib
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from plugins.lock_manager import LockManager
-from plugins.repository_settings import RepositorySettings
+sys.path.insert(0, str(ROOT / "src"))
 
 KEY = "scaleupmech"
 BRANCH = "admit-1254"
@@ -29,6 +29,8 @@ def git(root, *args):
 
 
 def verify(root):
+    from plugins.repository_settings import RepositorySettings
+
     target = RepositorySettings.from_environment(environ={"SCALEUPMECH_ROOT": str(root)}).get_target(KEY)
     if target.path != root or root.resolve() != root or git(root, "rev-parse", "--show-toplevel") != str(root):
         raise SystemExit("Unexpected repository path")
@@ -41,7 +43,22 @@ def verify(root):
     return git(root, "status", "--porcelain", "-uall")
 
 
+def verify_binding():
+    """Check the imported authority and the exact bytes authorized for this install."""
+    from kg_microbe_governance import scaleup_transition
+
+    module = "src/kg_microbe_governance/scaleup_transition.py"
+    source = ROOT / "src/kg_microbe_governance/releases/scaleupmech-infrastructure-source-manifest.json"
+    if (Path(scaleup_transition.__file__).resolve() != ROOT / module
+            or scaleup_transition.PUBLIC_SOURCE != PIN
+            or scaleup_transition.SOURCE_MANIFEST_SHA256 != hashlib.sha256(source.read_bytes()).hexdigest()
+            or git(ROOT, "show", "origin/main:" + module) != (ROOT / module).read_text().strip()):
+        raise SystemExit("Install the reviewed protected source binding first")
+
+
 def main():
+    from plugins.lock_manager import LockManager
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "plan", "install", "check"))
     action = parser.parse_args().action
@@ -71,11 +88,7 @@ def main():
             print(work, NATIVE)
             return
         if action == "install":
-            from kg_microbe_governance import scaleup_transition
-            module = "src/kg_microbe_governance/scaleup_transition.py"
-            if (scaleup_transition.PUBLIC_SOURCE != PIN
-                    or git(ROOT, "show", "origin/main:" + module) != (ROOT / module).read_text().strip()):
-                raise SystemExit("Install the reviewed protected source binding first")
+            verify_binding()
         command = [Path(sys.executable).parent / "kg-microbe-governance",
                    "check" if action == "check" else "sync", "--repository", KEY,
                    "--target-root", work, "--ref", PIN, "--json"]
