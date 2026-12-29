@@ -344,7 +344,9 @@ def private_obligation(public, binding: dict, policy: dict) -> dict:
         source = transition.PUBLIC_SOURCE
         if source is None:
             raise manual.AuditError("source_unverified")
-        snapshot = manual.parse_manifest(public_blob(public, MANIFEST_PATH, source))
+        raw_source = public_blob(public, MANIFEST_PATH, source)
+        check(manual.digest(raw_source) == transition.SOURCE_MANIFEST_SHA256, "source_unverified")
+        snapshot = manual.parse_manifest(raw_source)
         check(transition.is_public(snapshot), "source_unverified")
     return {
         "required": required,

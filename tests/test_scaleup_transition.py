@@ -31,7 +31,7 @@ def proposed():
     for row in data["artifacts"]:
         if row["id"] in NATIVE_TESTS:
             row["consumers"].append(KEY)
-    return auto.canonical(data)
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
 
 
 @pytest.fixture
@@ -42,7 +42,14 @@ def active(monkeypatch, proposed):
     return model
 
 
+def test_installed_source_matches_reviewed_registration(proposed):
+    assert transition.PUBLIC_SOURCE == "80c13d234d7cd0a71878da93797129f46c46121c"
+    assert manual.digest(proposed) == transition.SOURCE_MANIFEST_SHA256
+    assert transition.is_public(manual.parse_manifest(proposed))
+
+
 def test_no_candidate_can_activate_the_public_route(proposed, monkeypatch):
+    monkeypatch.setattr(transition, "PUBLIC_SOURCE", None)
     model = manual.parse_manifest(proposed)
     monkeypatch.setenv("PUBLIC_SOURCE", PIN)
     assert transition.PUBLIC_SOURCE is None
@@ -64,6 +71,9 @@ def test_public_source_verification_and_legacy_separation(active, proposed, monk
     policy = manual.load_policy()
     assert auto.private_obligation(None, binding, policy)["required"] is False
     assert private_audit_coverage.obligation(active) is None
+    published[PIN] = proposed + b"\n"
+    with pytest.raises(manual.AuditError):
+        auto.private_obligation(None, binding, policy)
     published[PIN] = original
     with pytest.raises(manual.AuditError):
         auto.private_obligation(None, binding, policy)
