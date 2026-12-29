@@ -1,12 +1,12 @@
 {
   "baseline_version": "1.1.0",
   "schema_version": 1,
-  "source_ref": "711afe5f5ac7915b57d715f1e6ff73bbd64bbd86",
+  "source_ref": "a217cb8816d821ecf67f50e3a47b4a5df27ea84e",
   "sources": {
     "src/kg_microbe_fleet/fleet.yaml": "3ec6a584623b67c4f7944bd36dc4033c3b00b59717e61da2cc9e928f3a8838ca",
     "src/kg_microbe_governance/artifacts/__init__.py": "4e47389554e9e8d6e05a90ecf7dc6ad5708f08e56d012d9129970d58b9c6d069",
     "src/kg_microbe_governance/artifacts/docs/record-reviews.md": "eaedec5783b40925a3f0e159dfd1202c315a12e98c8859526378ceea5c547822",
-    "src/kg_microbe_governance/artifacts/embedding-runtime/README.md": "4b833edb2ffb81cb01c5bcac4c7940bb798976543a2059a914c8dfa4ed0202a6",
+    "src/kg_microbe_governance/artifacts/embedding-runtime/README.md": "545b9368beb9cb2bf65fce5ffdd61f95aaf01dc3ec7281fefde159b4b06f9d49",
     "src/kg_microbe_governance/artifacts/embedding-runtime/pyproject.toml": "175bc6d551c039f01c0f7348ad6417a89a5f948377083355f07a73673a53c8b1",
     "src/kg_microbe_governance/artifacts/embedding-runtime/uv.lock": "c11077011f263fe174de5ae7a2cf176cf3fc6028e22c5c03847d4f9ae803edc5",
     "src/kg_microbe_governance/artifacts/prompts/backlog-loop-goal.md": "d7786562ab5081a9f2ede8927fc4329632ccde79341284b43d972fca7cccf926",
@@ -20,7 +20,7 @@
     "src/kg_microbe_governance/artifacts/scripts/check_vendored_sync.sh": "3d7a1bf99d21a3315df1abf50908c36f456e67d589228c9bf74d3f70f52d4b74",
     "src/kg_microbe_governance/artifacts/scripts/chem_formula.py": "34b61195206591ec4f96a3bbd80f2b12e5b66b72ca64b8ed65f0a61d7d75df12",
     "src/kg_microbe_governance/artifacts/scripts/deep_research_contract.py": "256e5058613d41b34d573041e8b386b593b21f625cfc18603230568294a500d8",
-    "src/kg_microbe_governance/artifacts/scripts/embedding_pipeline.py": "9ef7708303150938c8f2c2a81885d9184ed0a7af0a78d9acc88c01224339b5fe",
+    "src/kg_microbe_governance/artifacts/scripts/embedding_pipeline.py": "917f424f33b3c704355a10b6a74274e56adbc1bab5ac044538938202cc7696af",
     "src/kg_microbe_governance/artifacts/scripts/graph_embedding_receipts.py": "a05bd278bc09c3a9b4948da4cb27dd42105f8bca543d8b920d391142b5da8b37",
     "src/kg_microbe_governance/artifacts/scripts/record_review.py": "95a4ec41e38ec47ba3578e76838c46a0adbf47e49ad3636524735d08cfcb1c4d",
     "src/kg_microbe_governance/artifacts/scripts/run_shared_evidence_validator.py": "a2b2674a6dbea52a6ae256c9e445ff06118bc7565d9054a1587cbf2ddb3cba38",
