@@ -146,12 +146,12 @@ def test_actual_clone_entry_composes_real_public_transport(monkeypatch, tmp_path
     model = component.parse_manifest((ROOT / component.auto.MANIFEST_PATH).read_bytes())
     # Check the disabled release as well as the reviewed binding in isolation.
     # A missing protected binding must fail before any metadata request.
-    assert component.transition.PUBLIC_SOURCE in (None, SCALEUP_SOURCE[0])
-    monkeypatch.setattr(component.transition, "PUBLIC_SOURCE", None)
-    with pytest.raises(GovernanceError, match="Private consumer obligations differ"):
-        component.clone_public(strict, tmp_path / "disabled", {"protected": model, "candidate": model})
+    with monkeypatch.context() as disabled:
+        disabled.setattr(component.transition, "PUBLIC_SOURCE", None)
+        with pytest.raises(GovernanceError, match="Private consumer obligations differ"):
+            component.clone_public(strict, tmp_path / "disabled", {"protected": model, "candidate": model})
     assert opener.calls == []
-    monkeypatch.setattr(component.transition, "PUBLIC_SOURCE", SCALEUP_SOURCE[0])
+    assert (component.transition.PUBLIC_SOURCE, component.transition.SOURCE_MANIFEST_SHA256) == SCALEUP_SOURCE
     # The public registry must pass the real committed-installation check.
     # Use the governed payloads in the checkout and route only its clone to
     # local Git. The other repositories exercise metadata transport only.
