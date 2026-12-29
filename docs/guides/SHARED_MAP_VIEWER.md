@@ -81,7 +81,9 @@ unmodified wheel zooms around the pointer in proportion to the distance
 scrolled. The browser handles touch scrolling, pinch and modified-wheel gestures.
 Viewport actions retain the current URL, filters, record order and colors.
 
-Mouse hover displays the record label and ID. A click with one nearby point
+Mouse hover identifies the nearest record by label and ID, including on
+governed text maps without pan and zoom. Overlapping hits show the first
+record at the closest distance and the number of choices. A click with one nearby point
 and one destination opens that record. Crowded points and multiple
 destinations show their choices in source order below the plot. The
 matching-record list provides the same destinations by keyboard. Returning
