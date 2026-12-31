@@ -17,6 +17,7 @@ and `DOI:10.1/ab` are one key. `kind` is `fulltext` or `pdf`; `rights` is a
 free label that claw keeps but never acts on. If several entries share a
 reference, exactly one must carry `"selected": true`. Keys outside this format
 are counted per occurrence. Their names and values stay out of reports.
+Every object must have unique member names, even within ignored metadata.
 
 Loading fails as a whole, and then no quote is compared, when an entry's path
 is relative or not in normal form, sits within a checkout under examination or
@@ -189,6 +190,16 @@ def _entry(raw: object, number: int, roots: Mapping[str, Path]) -> tuple[SourceE
     return entry, selected
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate decoded names before a dict can silently discard one."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise SourceMapError("source map contains a duplicate JSON member")
+        result[key] = value
+    return result
+
+
 def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
     """Read and check a whole map; any problem raises `SourceMapError`.
 
@@ -196,7 +207,9 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
     `{"Mech checkout": ..., "claw checkout": ...}`.
     """
     try:
-        document: Any = json.loads(path.read_text(encoding="utf-8"))
+        document: Any = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    except SourceMapError:
+        raise
     except (OSError, ValueError, RecursionError):
         raise SourceMapError("source map cannot be read as JSON") from None
     if not isinstance(document, dict):

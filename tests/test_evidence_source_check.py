@@ -873,7 +873,7 @@ PRIVATE = "CedarPrivateProbe"
 @pytest.mark.parametrize("case", [
     "report-is-map", "report-is-article",
     "success", "real-worker", "header", "unknown-reason", "unknown-format", "uncited",
-    "no-map", "long-map", "not-json", "bad-utf8", "long-article", "no-article",
+    "no-map", "long-map", "not-json", "duplicate-key", "bad-utf8", "long-article", "no-article",
     "wrong-digest", "read-error", "map-error", "invalid-kind", "duplicate-choice",
     "worker-error", "forged-worker-line", "bad-result", "write-error", "long-output",
 ])
@@ -955,6 +955,9 @@ def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, c
         path = folder / (PRIVATE * 40)
     elif case == "not-json":
         path.write_text("{" + PRIVATE)
+    elif case == "duplicate-key":
+        # The extra map key contains a full private path. Repeat it verbatim.
+        path.write_text("{" + json.dumps(str(article)) + ": 0, " + path.read_text()[1:])
     elif case == "bad-utf8":
         path.write_bytes(b"\xff" + PRIVATE.encode())
 
@@ -1069,3 +1072,37 @@ def test_private_report_link_is_refused_without_partial_publication(habitat, tmp
     assert source_check.main(command(root, path, out), matcher=FakeMatcher()) == 2
     assert list(out.iterdir()) == [target]
     assert target.samefile(files["notes"]) and target.read_bytes() == NOTES
+
+
+@pytest.mark.parametrize("case", [
+    "schema-version", "entries", "invalid-first", "invalid-last", "same-path",
+    "escaped", "selection", "digest", "ignored-object",
+])
+def test_duplicate_json_members_refused_before_any_file_check(setup, case, monkeypatch):
+    from kg_microbe_evidence import source_map as maps
+
+    _, files, roots, path = setup
+    original = path.read_text()
+    good = '"path": ' + json.dumps(str(files["jats"]))
+    bad = '"path": ' + json.dumps(PRIVATE)
+    before, after = {
+        "schema-version": ("{", '{"schema_version": 1, '),
+        "entries": ("{", '{"entries": [], '),
+        "invalid-first": (good, f"{bad}, {good}"),
+        "invalid-last": (good, f"{good}, {bad}"),
+        "same-path": (good, f"{good}, {good}"),
+        "escaped": (good, r'"p\u0061th": null, ' + good),
+        "selection": (good, '"selected": false, "selected": true, ' + good),
+        "digest": (good, '"sha256": null, ' + good),
+        "ignored-object": ("{", '{"extra": [{"' + PRIVATE + '": 1, "' + PRIVATE + '": 2}], '),
+    }[case]
+    assert before in original
+    path.write_text(original.replace(before, after, 1))
+
+    def unexpected(*args):
+        pytest.fail("a duplicate member must abort decoding before article access")
+
+    monkeypatch.setattr(maps, "file_sha256", unexpected)
+    with pytest.raises(SourceMapError, match="duplicate JSON member") as exc:
+        load_source_map(path, roots)
+    assert PRIVATE not in "".join(traceback.format_exception(exc.value))

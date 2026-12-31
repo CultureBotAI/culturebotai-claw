@@ -247,6 +247,8 @@ paths are all claw learns about the store.
   by hash, without a suffix, which is why `media_type` is mandatory.
 - `kind` is `fulltext` or `pdf`. `rights` is a free label; claw keeps it and
   never acts on it.
+- Each JSON object must have unique member names after decoding, even inside
+  ignored metadata. A duplicate stops the check before any article is read.
 - When several entries share a reference, exactly one carries
   `"selected": true`.
 - Unknown top-level and entry fields contribute one per occurrence to
