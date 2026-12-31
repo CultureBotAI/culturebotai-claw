@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import copy
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 import test_private_scaleup_audit as fixtures
+import yaml
 from test_private_scaleup_audit import APP_ID, NOW, PrivateAPI, PublicAPI
 
 from kg_microbe_governance import automatic_private_audit as auto
@@ -262,6 +264,49 @@ def test_parent_binding_rejects_wrong_or_stale_authority(source, change):
         binding(public)
 
 
+@pytest.mark.parametrize("subject", ["current_pr", "older_pr", "merge_group"])
+@pytest.mark.parametrize("moving", ["main", "subject"])
+def test_final_binding_rejects_changes_during_last_proof(source, subject, moving):
+    public = MetadataAPI(source)
+    if subject == "merge_group":
+        public.parent.update(
+            event="merge_group", head_sha=MERGE, pull_requests=[],
+            head_branch="gh-readonly-queue/main/pr-17-fixture",
+        )
+    elif subject == "older_pr":
+        public.parent["pull_requests"] = []
+        public.pr["base"]["sha"] = "b" * 40
+
+    get = public.get
+    final = False
+    queue_sha = MERGE
+
+    def read(path):
+        nonlocal queue_sha
+        if subject == "older_pr" and "/compare/" in path:
+            proof = {"status": "ahead", "merge_base_commit": {"sha": "b" * 40}}
+        else:
+            proof = get(path)
+        if "/git/ref/heads/gh-readonly-queue/" in path:
+            proof["object"]["sha"] = queue_sha
+        # Complete the immutable proof for the original SHAs while one live ref moves.
+        last = "/git/commits/" if subject == "current_pr" else "/compare/"
+        if final and last in path:
+            if moving == "main":
+                public.current_main = "d" * 40
+            elif subject == "merge_group":
+                queue_sha = "f" * 40
+            else:
+                public.pr["merge_commit_sha"] = "f" * 40
+        return proof
+
+    public.get = read
+    assert binding(public)["checkout_sha"] == MERGE
+    final = True
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+
+
 def test_speculative_queue_entry_is_only_the_candidate(source):
     public = MetadataAPI(source)
     previous = "b" * 40
@@ -274,6 +319,17 @@ def test_speculative_queue_entry_is_only_the_candidate(source):
     assert bound["protected_main_sha"] == bound["base_sha"] == MAIN
     assert bound["checkout_sha"] == bound["source_head"] == MERGE
     assert ref in public.calls and compare in public.calls
+    # The metadata alone cannot tell us which code the two jobs actually install.
+    path = Path(__file__).resolve().parents[1] / auto.PARENT_WORKFLOW
+    workflow = yaml.safe_load(path.read_text())
+    for job in ("fleet-audit", "verified-fleet"):
+        trusted, = (
+            step["with"] for step in workflow["jobs"][job]["steps"]
+            if step.get("with", {}).get("path") == "fleet/trusted-claw"
+        )
+        assert trusted["ref"] == (
+            "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+        )
     with pytest.raises(manual.AuditError, match="producer_untrusted"):
         auto.parent_binding(public, PARENT, ATTEMPT, checkout_sha=previous)
 

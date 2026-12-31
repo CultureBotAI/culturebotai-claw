@@ -211,17 +211,21 @@ def test_complete_legacy_audits_and_required_aggregate_are_preserved():
     assert workflow_errors(WORKFLOW.read_text(), ["fleet-audit"]) == []
 
 
-def test_queue_policy_rejects_using_an_unmerged_predecessor_as_a_producer():
-    workflow = WORKFLOW.read_text()
-    unsafe = workflow.replace(
-        "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}",
-        "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha "
-        "|| github.event_name == 'push' && github.sha || 'refs/heads/main' }}",
+@pytest.mark.parametrize("job", ["fleet-audit", "verified-fleet"])
+def test_queue_policy_rejects_using_an_unmerged_predecessor_as_a_producer(job):
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    trusted, = (
+        step["with"] for step in workflow["jobs"][job]["steps"]
+        if step.get("with", {}).get("path") == "fleet/trusted-claw"
     )
-    assert unsafe != workflow
-    errors = workflow_errors(unsafe, ["fleet-audit"])
-    for job in ("fleet-audit", "verified-fleet"):
-        assert any(error.startswith(f"{job}: auxiliary checkout") for error in errors)
+    trusted["ref"] = (
+        "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha "
+        "|| github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+    )
+    errors = workflow_errors(yaml.safe_dump(workflow), ["fleet-audit"])
+    assert any(error.startswith(f"{job}: auxiliary checkout") for error in errors)
+    trusted["ref"] = "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+    assert workflow_errors(yaml.safe_dump(workflow), ["fleet-audit"]) == []
 
 
 def test_selector_and_finalizer_compute_identical_mode():

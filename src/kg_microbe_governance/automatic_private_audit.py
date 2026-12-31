@@ -36,14 +36,18 @@ def canonical(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
-def current_main(public) -> str:
-    value = public.get(f"/repos/{manual.CONTROL}/git/ref/heads/main")
+def _branch_head(public, branch: str) -> str:
+    value = public.get(f"/repos/{manual.CONTROL}/git/ref/heads/{branch}")
     check(
-        value.get("ref") == "refs/heads/main"
+        value.get("ref") == f"refs/heads/{branch}"
         and value.get("object", {}).get("type") == "commit"
         and manual.is_sha(value["object"].get("sha"))
     )
     return value["object"]["sha"]
+
+
+def current_main(public) -> str:
+    return _branch_head(public, "main")
 
 
 def public_blob(public, path: str, ref: str) -> bytes:
@@ -173,19 +177,22 @@ def parent_binding(
                 comparison.get("status") == "ahead"
                 and comparison.get("merge_base_commit", {}).get("sha") == base
             )
+        # An immutable commit proof can outlive the PR or queue entry it proves.
+        live = _pull_request(public, run)
+        check(
+            live.get("number") == pr_number
+            and live["base"].get("sha") == base
+            and live.get("merge_commit_sha") == tested
+        )
     elif event == "merge_group":
         check(run["head_branch"].startswith("gh-readonly-queue/main/"))
-        ref = public.get(f"/repos/{manual.CONTROL}/git/ref/heads/{run['head_branch']}")
-        check(
-            ref.get("ref") == "refs/heads/" + run["head_branch"]
-            and ref.get("object", {}).get("type") == "commit"
-            and ref["object"].get("sha") == source
-        )
+        check(_branch_head(public, run["head_branch"]) == source)
         comparison = public.get(f"/repos/{manual.CONTROL}/compare/{main}...{source}")
         check(
             comparison.get("merge_base_commit", {}).get("sha") == main
             and comparison.get("status") in {"ahead", "identical"}
         )
+        check(_branch_head(public, run["head_branch"]) == source)
         tested = source
     elif event in {"push", "schedule", "workflow_dispatch"}:
         check(run["head_branch"] == "main" and source == main)
@@ -194,6 +201,8 @@ def parent_binding(
         raise manual.AuditError("producer_untrusted")
     if checkout_sha is not None:
         check(manual.is_sha(checkout_sha) and checkout_sha == tested)
+    if event in {"pull_request", "merge_group"}:
+        check(current_main(public) == main)
     return {
         "repository_id": manual.CONTROL_ID,
         "workflow_id": workflow["id"],
