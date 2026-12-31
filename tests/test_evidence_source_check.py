@@ -1015,6 +1015,25 @@ def test_bad_cli_argument_does_not_echo_private_values(capfd):
     assert PRIVATE not in "".join(capfd.readouterr())
 
 
+@pytest.mark.parametrize(
+    ("what", "entry_number", "message"),
+    [
+        ("path", 0, "path cannot be inspected"),
+        ("source map", 0, "source map cannot be inspected"),
+        ("output directory", 0, "output directory cannot be inspected"),
+        ("path", 3, "source map entry 3: the mapped file cannot be read"),
+    ],
+)
+def test_refuse_inside_withholds_private_path(tmp_path, what, entry_number, message):
+    from kg_microbe_evidence.source_map import refuse_inside
+
+    private_path = tmp_path / (PRIVATE * 40)
+    with pytest.raises(SourceMapError) as exc:
+        refuse_inside(private_path, {}, what, entry=entry_number)
+    assert str(exc.value) == message
+    assert PRIVATE not in "".join(traceback.format_exception(exc.value))
+
+
 @pytest.mark.parametrize("case", ["missing", "bad-path", "hash"])
 def test_map_library_raises_only_safe_errors(setup, tmp_path, case, monkeypatch):
     from kg_microbe_evidence import source_map as maps
