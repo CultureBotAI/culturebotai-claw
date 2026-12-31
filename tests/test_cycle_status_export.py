@@ -1783,6 +1783,40 @@ def manifest_copy(path, suffix=b""):
     return path
 
 
+def manifest_with_limit(path, limit):
+    data = yaml.safe_load(MANIFEST.source.read_bytes())
+    data["mechs"][KEY]["open_pr_limit"] = limit
+    path.write_bytes(yaml.safe_dump(data, sort_keys=False).encode())
+    return path
+
+
+def test_mixed_runtimes_compare_the_unpinned_default(tmp_path, capsys, monkeypatch):
+    unpinned = clean(tmp_path)
+    pinned = make_runtime(tmp_path, name="run-two")
+    make_ledger(tmp_path, pinned)
+    write_status(pinned)
+    default = manifest_with_limit(tmp_path / "PRIVATE_DEFAULT.yaml", 25)
+    other = manifest_with_limit(tmp_path / "PRIVATE_OTHER.yaml", 37)
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(default))
+    pin_manifest(pinned, str(other))
+    for root, options, expected in ((unpinned, (), 25), (pinned, ("--manifest", other), 37)):
+        code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, *options)
+        assert code == 0 and row(json.loads(out))["open_pr_limit"]["value"] == expected, err
+    args = ("--runtime", pinned, "--runtime", unpinned, "--manifest", other, "--now", NOW)
+    code, out, err = run_cli(capsys, *args)
+    assert (code, out) == (1, ""), err
+    assert "export them separately" in err and "PRIVATE" not in err
+    # Same bytes at distinct paths can share an export.
+    copy_path = tmp_path / "PRIVATE_COPY.yaml"
+    copy_path.write_bytes(other.read_bytes())
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(copy_path))
+    code, out, err = run_cli(capsys, *args)
+    assert code == 0 and len(json.loads(out)["repositories"]) == 2, err
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(tmp_path / "PRIVATE_MISSING.yaml"))
+    code, out, err = run_cli(capsys, *args)
+    assert (code, out) == (1, "") and "cannot be read" in err and "PRIVATE" not in err
+
+
 def test_runtimes_pinning_different_manifests_are_told_to_export_separately(tmp_path, capsys):
     one = clean(tmp_path / "one")
     two = make_runtime(tmp_path / "two", name="run-two")

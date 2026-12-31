@@ -59,7 +59,7 @@ from jsonschema.validators import validator_for
 from linkml.generators.jsonschemagen import JsonSchemaGenerator
 from linkml_runtime.linkml_model.meta import SchemaDefinition
 
-from kg_microbe_fleet import FleetManifest, load_fleet_manifest
+from kg_microbe_fleet import FleetManifest, default_manifest_path, load_fleet_manifest
 from kg_microbe_workflows import (
     CLOSURE_STEPS,
     LEGACY_CLOSURE_STEPS,
@@ -1022,10 +1022,16 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
             raise ExportInputError("two runtimes belong to the same supervisor run")
         runs.append(run)
     pins = {run.manifest_pin for run in runs if run.manifest_pin is not None}
+    if pins and any(run.manifest_pin is None for run in runs):
+        # A neighbouring pin must not silently replace the supervisor's default.
+        try:
+            pins.add(_file_sha256(default_manifest_path()))
+        except (OSError, ValueError, RuntimeError) as error:
+            raise ExportInputError("the default fleet manifest cannot be read for comparison") from error
     if len(pins) > 1:
         # No single --manifest has the bytes of two different pins (#1324).
         raise ExportInputError("runtimes pin fleet manifests with different bytes; export them "
-                               "separately, each with its pinned file as --manifest")
+                               "separately, using --manifest for each pinned file")
     if pins:
         try:
             loaded = _file_sha256(manifest.source)

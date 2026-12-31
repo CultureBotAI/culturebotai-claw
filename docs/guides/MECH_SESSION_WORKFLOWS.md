@@ -393,7 +393,10 @@ supervisor's `HOME`, or a `~` pin names another file. A pin whose bytes differ, 
 regular file or larger than 64 MiB, is refused (exit 1) without naming it.
 Runtimes whose pins differ from each other cannot share one `--manifest`: the
 export refuses them together (exit 1) and says to export them separately, each
-with its own pinned file.
+with its own pinned file. When combining pinned and unpinned runtimes, the
+export also compares the default manifest with the pins. They must have
+identical bytes. Use the supervisor's `KG_MICROBE_FLEET_MANIFEST` setting
+so the export sees the same default.
 
 Each row reports the pinned parent version, stage and stage key, whether the
 stage is mandatory (derived from its key, never its number), applicability, the
