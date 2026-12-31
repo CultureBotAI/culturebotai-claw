@@ -1,6 +1,7 @@
 """Real, offline Git materialization with the production no-lazy-fetch guard."""
 
 import hashlib
+import os
 import signal
 import socket
 import subprocess
@@ -92,7 +93,7 @@ def install_local_transport(monkeypatch, remote, *, metadata_change=None, force_
             }
 
     original_git = component.git
-    original_run = subprocess.run
+    original_run = component._run_git
 
     def route(root, *arguments):
         if arguments[0] == "clone":
@@ -116,7 +117,7 @@ def install_local_transport(monkeypatch, remote, *, metadata_change=None, force_
 
     monkeypatch.setattr(component, "PublicRepositoryMetadata", Metadata)
     monkeypatch.setattr(component, "git", route)
-    monkeypatch.setattr(component.subprocess, "run", observed_run)
+    monkeypatch.setattr(component, "_run_git", observed_run)
     return metadata_calls, commands
 
 
@@ -128,7 +129,7 @@ def test_real_public_clone_materializes_both_lanes_without_lazy_fetch(
     metadata, commands = install_local_transport(monkeypatch, remote)
     monkeypatch.setenv("CLAW_AUDIT_START", str(component.time.monotonic()))
     workspace = tmp_path / "clones"
-    run = subprocess.run
+    run = component._run_git
     attempts = []
 
     def interrupt(command, **kwargs):
@@ -143,7 +144,7 @@ def test_real_public_clone_materializes_both_lanes_without_lazy_fetch(
                 raise subprocess.TimeoutExpired(["secret"], 180, output=b"secret", stderr=b"secret")
         return run(command, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", interrupt)
+    monkeypatch.setattr(component, "_run_git", interrupt)
     if timeouts == 2:
         with pytest.raises(subprocess.TimeoutExpired) as failure:
             component.clone_public(None, workspace, values)
@@ -208,7 +209,7 @@ def test_final_clone_cannot_retry_past_job_budget(monkeypatch, tmp_path, local_p
         now += kwargs["timeout"]
         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
 
-    monkeypatch.setattr(subprocess, "run", timeout)
+    monkeypatch.setattr(component, "_run_git", timeout)
     with pytest.raises(subprocess.TimeoutExpired):
         component.clone_public(None, tmp_path / "clones", values)
     assert attempts == [5]
@@ -239,6 +240,33 @@ def test_transfer_alarm_stops_at_first_address(tmp_path, monkeypatch, local_publ
             manual.public_source(manual.CANONICAL_MANIFEST_PATH, "a" * 40)
     assert attempts == [addresses[0][-1]]
     assert caught.value.code == "source_unverified"
+
+
+def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path):
+    helper = tmp_path / "git-remote-auditprobe"
+    helper.write_text(
+        '#!/bin/sh\necho $$ > "$PROBE/started"\nsleep 2\ntouch "$PROBE/survived"\n'
+    )
+    helper.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("PROBE", str(tmp_path))
+    monkeypatch.setattr(manual, "transfer_remaining", lambda budget: 1)
+    killpg = os.killpg
+    groups = []
+
+    def checked_kill(group, sig):
+        assert group != os.getpgrp()
+        assert group == os.getpgid(int((tmp_path / "started").read_text()))
+        groups.append(group)
+        killpg(group, sig)
+
+    monkeypatch.setattr(os, "killpg", checked_kill)
+    with pytest.raises(subprocess.TimeoutExpired):
+        component.git(tmp_path, "clone", "auditprobe::fixture", "attempt")
+    assert (tmp_path / "started").is_file()
+    time.sleep(1.5)
+    assert not (tmp_path / "survived").exists()
+    assert len(groups) == 1
 
 
 def test_existing_clone_workspace_is_preserved(

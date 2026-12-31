@@ -8,12 +8,13 @@ owed. The required aggregate authenticates their Actions artifact before use.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -79,15 +80,28 @@ def git(root: Path, *arguments: str) -> str:
         timeout = min(timeout, manual.transfer_remaining(CLONE_BUDGET))
         if timeout <= 0:
             raise subprocess.TimeoutExpired(["git"], 0)
-    result = subprocess.run(
+    return _run_git(
         ["git", "-c", "core.hooksPath=/dev/null", *arguments],
-        cwd=root,
-        env=_git_environment(),
-        capture_output=True,
-        timeout=timeout,
-        check=True,
+        cwd=root, env=_git_environment(), timeout=timeout,
     )
-    return result.stdout.decode().strip()
+
+
+def _run_git(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> str:
+    with subprocess.Popen(
+        command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # The new session makes this child the leader of its own group.
+            # Kill transport helpers too, before the context reaps Git.
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+        return stdout.decode().strip()
 
 
 def manifests(public, binding: dict):
