@@ -969,7 +969,11 @@ def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, c
         path.write_bytes(b"\xff" + PRIVATE.encode())
 
     inputs = snapshot(folder)
-    status = source_check.main(command(root, path, out), matcher=matcher)
+    args = command(root, path, out)
+    if case == "real-worker":
+        # This worker runs in the dev interpreter, outside the isolated CLI environment.
+        args.extend(["--validator-version", installed])
+    status = source_check.main(args, matcher=matcher)
     assert snapshot(folder) == inputs
     stdout, stderr = capfd.readouterr()
     reports = [] if case == "long-output" or not out.exists() else [p for p in out.iterdir() if p.parent != folder or p.name not in inputs]
@@ -979,6 +983,9 @@ def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, c
         assert status == 0 and stdout and not stderr
         assert {file.suffix for file in reports} == {".tsv", ".json", ".md"}
         summary = json.loads((out / "evidence_source_check_habitatmech.json").read_text())
+        if case == "real-worker":
+            assert summary["validator"]["version"] == installed
+            assert summary["validator"]["distributions"]["linkml-reference-validator"] == installed
         assert summary["source_map"]["unread_key_count"] == 2
         assert "unread_keys" not in summary["source_map"]
         assert summary["items"]["attempted"] == 2
