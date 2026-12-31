@@ -36,7 +36,7 @@ import csv
 import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Mapping, Sequence
 
 __all__ = [
     "ACCESS",
@@ -105,6 +105,13 @@ class SourceQueueProfile:
     #: Columns an ADOPTED row must have filled -- CellStructureMech requires a
     #: `script`, because a source nothing reads is not adopted.
     required_when_adopted: tuple[str, ...] = ()
+
+    @classmethod
+    def from_settings(cls, settings: Mapping[str, Any]) -> SourceQueueProfile:
+        return cls(
+            extensions=tuple(settings.get("extensions", ())),
+            required_when_adopted=tuple(settings.get("required_when_adopted", ())),
+        )
 
 
 def read_queue(path: Path) -> tuple[tuple[str, ...], list[dict[str, str]]]:

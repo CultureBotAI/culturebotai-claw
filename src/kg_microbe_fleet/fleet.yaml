@@ -1205,6 +1205,7 @@ mechs:
         status: enabled
         settings:
           queue_path: curation/source_queue.tsv
+          extensions: [structures]
       site_contract:
         status: enabled
         settings:
