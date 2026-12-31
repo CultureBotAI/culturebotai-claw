@@ -40,10 +40,10 @@ to live controller configuration to make ordinary fleet commands find it.
    apply the authorized candidate scope:
 
    ```bash
-   uv run kg-microbe-governance sync --candidate --repository stressresponsemech \
-     --target-root "$STRESSRESPONSEMECH_ROOT" --ref FULL_PUBLISHED_CLAW_SHA
-   uv run kg-microbe-governance sync --candidate --repository stressresponsemech \
-     --target-root "$STRESSRESPONSEMECH_ROOT" --ref FULL_PUBLISHED_CLAW_SHA --apply
+   uv run kg-microbe-governance sync --candidate --repository responsemech \
+     --target-root "$RESPONSEMECH_ROOT" --ref FULL_PUBLISHED_CLAW_SHA
+   uv run kg-microbe-governance sync --candidate --repository responsemech \
+     --target-root "$RESPONSEMECH_ROOT" --ref FULL_PUBLISHED_CLAW_SHA --apply
    ```
 
    This uses the existing atomic, clean-worktree synchronizer. Candidate mode
@@ -86,10 +86,10 @@ in that same admission; duplicate identities fail. Update candidate-mode checks
 to ordinary fleet mode and review the new pin. Candidate data is never loaded as
 protected deployed-audit authority, and protected audit code is not bypassed.
 
-StressResponseMech starts privately at README-only main
+ResponseMech starts privately at README-only main
 `d40c12971e9649a85c4989eb868b1d89828edffd`, repository ID `1458170146`.
 The native proposal uses response systems in `data/response_systems/*.yaml` and
-`src/stressresponsemech/schema/stressresponsemech.yaml`. The ammonia-producing
+`src/responsemech/schema/responsemech.yaml`. The ammonia-producing
 acidothermophile is an unverified research lead, not evidence for this admission.
 
 GapMech moves from preparation to a governed-files declaration. Its
