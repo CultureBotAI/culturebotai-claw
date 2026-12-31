@@ -19,7 +19,7 @@ from kg_microbe_skills.template import _identity
 from plugins.repository_settings import RepositoryConfigurationError, RepositorySettings
 
 ROOT = Path(__file__).resolve().parents[1]
-KEY = "stressresponsemech"
+KEY = "responsemech"
 PIN = "a" * 40
 
 
@@ -39,7 +39,7 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def repository(tmp_path, name="StressResponseMech"):
+def repository(tmp_path, name="ResponseMech"):
     root = tmp_path / name
     root.mkdir()
     git(root, "init", "-q")
@@ -47,7 +47,7 @@ def repository(tmp_path, name="StressResponseMech"):
     return root
 
 
-@pytest.mark.parametrize("key", ["stressresponsemech"])
+@pytest.mark.parametrize("key", ["responsemech"])
 def test_preparation_is_not_deployed_membership_or_capability_enablement(key):
     candidate = load_candidates()[key]
     assert key not in load_fleet_manifest().mechs
@@ -63,6 +63,9 @@ def test_preparation_is_not_deployed_membership_or_capability_enablement(key):
 
 def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_path):
     root = repository(tmp_path)
+    assert load_candidates()[KEY]["repository_id"] == 1458170146
+    configured = RepositorySettings.get_candidate_target(KEY, environ={"RESPONSEMECH_ROOT": str(root)})
+    assert configured.path == root
     target = RepositorySettings.get_candidate_target(KEY, root=root, environ={})
     assert target.path == root
     with pytest.raises(RepositoryConfigurationError, match="not configured"):
@@ -77,11 +80,11 @@ def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_
 
 
 @pytest.mark.parametrize(("field", "value"), [
-    ("github", "https://github.com/CultureBotAI/StressResponseMech"),
+    ("github", "https://github.com/CultureBotAI/ResponseMech"),
     ("github", "CultureBotAI/AssayMech"),
     ("package_path", "src/../escape"),
     ("package_path", "src/assaymech"),
-    ("schema_paths", ["src/stressresponsemech/schema/../escape.yaml"]),
+    ("schema_paths", ["src/responsemech/schema/../escape.yaml"]),
     ("schema_paths", ["src/foreign/schema/schema.yaml"]),
     ("record_globs", ["../data/*.yaml"]),
     ("record_globs", ["data/.git/*.yaml"]),
@@ -127,7 +130,7 @@ def fetcher(url):
     return (ROOT / url.removeprefix(prefix)).read_bytes()
 
 
-@pytest.mark.parametrize("name", ["StressResponseMech"])
+@pytest.mark.parametrize("name", ["ResponseMech"])
 def test_candidate_cli_plans_governance_at_the_declared_package_path(name, tmp_path, monkeypatch, capsys):
     root = repository(tmp_path, name)
     monkeypatch.setattr(governance, "fetch_url", fetcher)
@@ -159,7 +162,7 @@ def test_sync_and_standalone_check_require_explicit_candidate_and_exact_bytes(tm
     with pytest.raises(checker.GovernanceError, match="Unknown Mech"):
         checker.check_repository(root, fetch=fetcher, candidate=True)
     # Native CI supplies its own matching assertion; that ordinary path passes.
-    monkeypatch.setenv("GITHUB_REPOSITORY", "CultureBotAI/StressResponseMech")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "CultureBotAI/ResponseMech")
     assert checker.check_repository(root, fetch=fetcher, candidate=True) == (len(prepared.artifacts), ())
     with pytest.raises(checker.GovernanceError, match="Unknown Mech"):
         checker.check_repository(root, fetch=fetcher)
