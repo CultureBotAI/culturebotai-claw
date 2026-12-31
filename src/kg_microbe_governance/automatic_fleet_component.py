@@ -24,7 +24,11 @@ from . import private_scaleup_audit as manual
 from . import scaleup_transition as transition
 from .artifacts.scripts.check_vendored_sync import _git_environment, parse_manifest
 from .fleet_audit import _commit_at
-from .public_repository_metadata import PublicRepositoryMetadata, diagnostic_suffix
+from .public_repository_metadata import (
+    PublicMetadataFailure,
+    PublicRepositoryMetadata,
+    diagnostic_suffix,
+)
 
 LANES = ("protected", "candidate")
 ROW_FIELDS = {
@@ -622,6 +626,23 @@ def main(argv=None) -> int:
             f"public_fleet_component_failed stage={stage} code={failure_code(error)}{metadata_diagnostic}",
             file=sys.stderr,
         )
+        # The first job may request one fresh runner. Never classify stderr,
+        # a generic exit code or a failure in another phase as quota exhaustion.
+        if (
+            stage == "public_metadata"
+            and type(error) is PublicMetadataFailure
+            and metadata_diagnostic
+            and error.quota_exhausted
+            and os.environ.get("GITHUB_JOB") == "public-first"
+            and (output := os.environ.get("GITHUB_OUTPUT"))
+        ):
+            try:
+                with Path(output).open("a", encoding="utf-8") as stream:
+                    stream.write("reason=anonymous_quota_exhausted\n")
+            except OSError:
+                # A close can fail even after the marker reached the file.
+                print("public_fleet_quota_handoff_failed code=filesystem_error", file=sys.stderr)
+                return 1
         return 2
 
 
