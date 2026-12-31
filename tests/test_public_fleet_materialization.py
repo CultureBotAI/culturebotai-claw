@@ -181,7 +181,8 @@ def test_real_public_clone_materializes_both_lanes_without_lazy_fetch(
 
 @pytest.mark.parametrize(
     "metadata_change",
-    [{"private": True}, {"full_name": "Other/Repository"}, {"default_branch": "other"}],
+    [{"private": True}, {"full_name": "Other/Repository"}, {"default_branch": "other"},
+     {"visibility": "private"}, {"visibility": "internal"}],
 )
 def test_unverified_public_metadata_never_starts_git(
     tmp_path, monkeypatch, local_public_remote, metadata_change,

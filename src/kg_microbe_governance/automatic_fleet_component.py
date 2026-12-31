@@ -268,6 +268,7 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
             auto.check(
                 metadata.get("full_name") == consumer.github
                 and metadata.get("private") is False
+                and metadata.get("visibility", "public") == "public"
                 and (key != transition.KEY or (
                     metadata.get("id") == manual.PRIVATE_ID and metadata.get("visibility") == "public"
                 ))

@@ -193,6 +193,7 @@ class PublicRepositoryMetadata:
                 isinstance(value, dict)
                 and value.get("full_name") == repository
                 and value.get("private") is False
+                and value.get("visibility", "public") == "public"
                 and (repository != manual.PRIVATE or (
                     value.get("id") == manual.PRIVATE_ID and value.get("visibility") == "public"
                 ))

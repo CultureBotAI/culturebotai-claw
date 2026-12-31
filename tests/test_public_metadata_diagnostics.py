@@ -140,6 +140,9 @@ def test_diagnostic_repository_size_is_bounded():
     (b"not-json", "invalid_json"),
     (b" " * (metadata.MAX_METADATA_BYTES + 1), "response_too_large"),
     (json.dumps({"full_name": PUBLIC, "private": True, "default_branch": "main"}).encode(), "invalid_metadata"),
+    *[(json.dumps({"full_name": PUBLIC, "private": False, "default_branch": "main",
+                   "visibility": visibility}).encode(), "invalid_metadata")
+      for visibility in ("private", "internal")],
     (json.dumps({"full_name": PUBLIC + "-other", "private": False, "default_branch": "main"}).encode(), "invalid_metadata"),
     (json.dumps({"full_name": PUBLIC, "private": False, "default_branch": "other"}).encode(), "invalid_metadata"),
 ])
