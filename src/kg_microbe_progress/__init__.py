@@ -136,13 +136,16 @@ def read_json(path: Path) -> dict[str, Any]:
     """Reject symlinks, special files, duplicate keys and partial JSON writes."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(fd, "r") as stream:
-            metadata = os.fstat(stream.fileno())
+        try:
+            metadata = os.fstat(fd)
             if not stat.S_ISREG(metadata.st_mode):
                 raise ProgressError("source is not a regular file")
             if metadata.st_size > MAX_INPUT_BYTES:
                 raise ProgressError("progress input exceeds size limit")
-            value = json.load(stream, object_pairs_hook=_unique_pairs)
+            with os.fdopen(fd, "r", closefd=False) as stream:
+                value = json.load(stream, object_pairs_hook=_unique_pairs)
+        finally:
+            os.close(fd)
         if not isinstance(value, dict):
             raise ProgressError("source must be a JSON object")
         json.dumps(value, allow_nan=False)
