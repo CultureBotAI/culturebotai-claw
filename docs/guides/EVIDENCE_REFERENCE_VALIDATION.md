@@ -242,7 +242,8 @@ paths are all claw learns about the store.
   never acts on it.
 - When several entries share a reference, exactly one carries
   `"selected": true`.
-- Keys outside the format are ignored, and the summary names them.
+- Unknown top-level and entry fields contribute one per occurrence to
+  `unread_key_count`. Both their names and their values are private.
 
 `kg_microbe_evidence.source_map` rejects the map as a whole, so that no quote
 is compared and the command exits 2, if any entry has a relative or
@@ -291,8 +292,8 @@ exactly one class:
 
 An attempted item is matched against the mapped file by
 linkml-reference-validator 0.10.0 in the replay harness's separate uv
-environment, with the same network block, the same record of the Python
-version and installed distributions in the worker's header, and the same
+environment, with the same network block, the Python version and a fixed
+set of reader and matcher package versions in the header, and the same
 `--worker-timeout` (default 1800 seconds, at most 86400, after which the
 worker's process group is killed and the command exits 2; SIGTERM and SIGHUP
 are handled as in the replay). Matching runs under a default
@@ -342,8 +343,10 @@ lists, attempted, and the attempted items split into compared (match, no match)
 and not compared; the outcomes are also broken down by current gate verdict.
 "Compared" never includes "not compared". The summaries also list, per
 reference compared with, its media type, how many items used it and how many
-characters its reader returned, and they give the map's references that no
-quote-bearing item cites. A record the gate could not read
+characters its reader returned. The field
+`references_cited_by_no_quote_bearing_item` gives a count so that uncited
+map identifiers stay private. Media types outside the report allowlist are
+shown as `other`. A record the gate could not read
 is listed in the JSON summary by path, never by its error message, as in the
 replay, and makes the command exit 2.
 

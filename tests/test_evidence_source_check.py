@@ -186,7 +186,7 @@ def test_map_references_are_spelled_as_the_gate_spells_them(value, expected):
     assert normalize_reference(value) == expected
 
 
-def test_a_valid_map_loads_and_names_keys_it_does_not_read(setup):
+def test_a_valid_map_counts_unknown_keys_without_retaining_names(setup):
     _, files, roots, path = setup
     document = json.loads(path.read_text())
     document["exporter"] = "synthetic"
@@ -195,7 +195,8 @@ def test_a_valid_map_loads_and_names_keys_it_does_not_read(setup):
     assert sorted(loaded.entries) == ["DOI:10.1/ab", "DOI:10.1/cd", "PMID:1", "PMID:2", "PMID:9"]
     assert loaded.entries["PMID:1"].path == files["jats"]
     assert loaded.entry_count == 5
-    assert loaded.unread_keys == ("entries[].note", "exporter")
+    assert loaded.unread_key_count == 2
+    assert "exporter" not in repr(loaded)
 
 
 def refuse(document, files, root, tmp_path):
@@ -328,11 +329,11 @@ def test_every_class_has_its_own_count(setup):
     assert [row["source_characters"] for row in rows] == [1234] * 5 + [""]
 
 
-def test_a_mapped_reference_no_item_cites_is_reported(setup):
+def test_uncited_map_references_are_counted_without_disclosing_identifiers(setup):
     root, _, roots, path = setup
     loaded = load_source_map(path, roots)
     summary = source_check.check(source_check.collect(root, ["data/*.yaml"], CONFIG, loaded), loaded, FakeMatcher())
-    assert summary["source_map"]["references_cited_by_no_quote_bearing_item"] == ["PMID:9"]
+    assert summary["source_map"]["references_cited_by_no_quote_bearing_item"] == 1
     assert summary["source_map"]["references_cited_by_a_quote_bearing_item"] == 4
     assert [(source["reference"], source["items"], source["characters"]) for source in summary["sources"]] == [
         ("DOI:10.1/ab", 2, 1234), ("PMID:1", 2, 1234), ("PMID:2", 1, 1234)]
@@ -870,11 +871,12 @@ PRIVATE = "CedarPrivateProbe"
 
 
 @pytest.mark.parametrize("case", [
+    "success", "real-worker", "header", "unknown-reason", "unknown-format", "uncited",
     "no-map", "long-map", "not-json", "bad-utf8", "long-article", "no-article",
     "wrong-digest", "read-error", "map-error", "invalid-kind", "duplicate-choice",
     "worker-error", "forged-worker-line", "bad-result", "write-error", "long-output",
 ])
-def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, capfd, caplog, case):
+def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, capfd, caplog, case, request):
     """Check all channels together, including errors with plausible worker prefixes."""
     from kg_microbe_evidence import source_map as maps
 
@@ -893,7 +895,23 @@ def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, c
     def fault(*args, **kwargs):
         raise OSError(5, PRIVATE, str(article))
 
-    if case == "long-article":
+    if case == "real-worker":
+        installed = request.getfixturevalue("installed")
+        monkeypatch.setattr(source_check, "worker_command",
+                            lambda *args: [sys.executable, "-I", str(source_check.WORKER), installed])
+        matcher = None
+    elif case == "uncited":
+        document["entries"].append(entry(f"DOI:10.1/{PRIVATE}", article, "text/plain"))
+    elif case == "unknown-format":
+        item["media_type"] = f"application/{PRIVATE}"
+    elif case in ("header", "unknown-reason"):
+        def matcher(jobs):
+            metadata = {"validator": "linkml-reference-validator", "version": "0.10.0",
+                        PRIVATE: PRIVATE, "calls": {"html": PRIVATE}, "python": PRIVATE,
+                        "settings": {"pdf_backend": PRIVATE}, "distributions": {PRIVATE: PRIVATE}}
+            results = {job.id: ("no_match", PRIVATE if case == "unknown-reason" else "other") for job in jobs}
+            return SourceRun(metadata, results, {job.id: 123 for job in jobs})
+    elif case == "long-article":
         item["path"] = str(folder / (PRIVATE * 40))
     elif case == "no-article":
         article.unlink()
@@ -936,7 +954,16 @@ def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, c
     reports = [] if case == "long-output" or not out.exists() else list(out.iterdir())
     for channel in (stdout, stderr, caplog.text, *(p.read_text() for p in reports)):
         assert PRIVATE.casefold() not in channel.casefold()
-    assert status == 2 and stderr and not reports
+    if case in ("success", "real-worker", "header", "unknown-format", "uncited"):
+        assert status == 0 and stdout and not stderr
+        assert {file.suffix for file in reports} == {".tsv", ".json", ".md"}
+        summary = json.loads((out / "evidence_source_check_habitatmech.json").read_text())
+        assert summary["source_map"]["unread_key_count"] == 2
+        assert "unread_keys" not in summary["source_map"]
+        assert summary["items"]["attempted"] == 2
+        assert "Unknown source map fields ignored: 2." in (out / "evidence_source_check_habitatmech.md").read_text()
+    else:
+        assert status == 2 and stderr and not reports
 
 
 def test_worker_does_not_echo_untrusted_exception_text_or_class(monkeypatch):

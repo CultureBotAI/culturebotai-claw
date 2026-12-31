@@ -62,8 +62,8 @@ Matching is `SupportingTextValidator.find_text_in_reference` under a default
 of installed distributions come from `replay_worker.py`, loaded by path from
 this directory (under `-I` the directory is not importable), so the two
 workers cannot diverge. The network is blocked before the validator is
-imported, and the header names the Python version and every distribution on
-the import path.
+imported, and the header reports the Python version and the approved reader and matcher
+distribution versions.
 """
 
 from __future__ import annotations
@@ -117,6 +117,49 @@ CONTENT_TYPES = {"xml": "full_text_xml", "html": "full_text_html", "pdf": "full_
 # Read as FileSource reads a local .md file; absent from the validator's media-type table.
 TEXT_MEDIA_TYPES = frozenset({"text/markdown"})
 FIELDS = ("id", "reference", "quote", "path", "sha256", "media_type")
+
+
+# The worker protocol and the public report share this allowlist. In
+# particular, an installed package name or a reader message is not a field.
+DISTRIBUTIONS = (shared.DISTRIBUTION, "pyyaml", "pypdf", "lxml", "beautifulsoup4")
+VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)+(?:[abr]c?[0-9]+|\.post[0-9]+)?")
+REASONS = {
+    "match": {"match"},
+    "no_match": {"other", *(code for _, code in shared.REASONS if code not in BEFORE_COMPARING)},
+    "not_compared": BEFORE_COMPARING | {"unsupported_format", "media_type_mismatch", "no_full_text_reader",
+                                        "not_utf8", "extraction_failed", "no_text_extracted", "too_little_text"},
+}
+
+
+def public_header(header: dict[str, Any]) -> dict[str, Any]:
+    """Project only known metadata, including the nested dictionaries."""
+    result: dict[str, Any] = {}
+    if header.get("validator") == shared.DISTRIBUTION:
+        result["validator"] = shared.DISTRIBUTION
+    for key in ("version", "python"):
+        value = header.get(key)
+        if isinstance(value, str) and VERSION.fullmatch(value):
+            result[key] = value
+    if header.get("python_implementation") in ("CPython", "PyPy"):
+        result["python_implementation"] = header["python_implementation"]
+    if header.get("min_text_characters") == MIN_TEXT_CHARACTERS:
+        result["min_text_characters"] = MIN_TEXT_CHARACTERS
+    if "calls" in header:
+        result["calls"] = {k: v for k, v in CALLS.items() if header["calls"].get(k) == v}
+    if "distributions" in header:
+        result["distributions"] = {
+            k: value for k in DISTRIBUTIONS
+            if isinstance(value := header["distributions"].get(k), str) and VERSION.fullmatch(value)
+        }
+    if "settings" in header:
+        settings = header["settings"]
+        kept = {k: settings[k] for k in shared.MATCH_SETTINGS if type(settings.get(k)) is int}
+        if settings.get("literal_bracket_patterns") == []:
+            kept["literal_bracket_patterns"] = []
+        if settings.get("pdf_backend") in ("pypdf", "pdfplumber", "pymupdf"):
+            kept["pdf_backend"] = settings["pdf_backend"]
+        result["settings"] = kept
+    return result
 
 
 def read_text(data: bytes, media_type: str, api: Any) -> tuple[str | None, str, str, int]:
@@ -195,10 +238,10 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
     api = Validator()
     settings = {name: getattr(api.config, name, None) for name in (*shared.MATCH_SETTINGS, "pdf_backend")}
     output: list[dict[str, Any]] = [
-        {"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": CALLS,
+        public_header({"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": CALLS,
          "min_text_characters": MIN_TEXT_CHARACTERS,
          "python": platform.python_version(), "python_implementation": platform.python_implementation(),
-         "distributions": shared.installed_distributions()}]
+         "distributions": shared.installed_distributions()})]
     seen: set[int] = set()
     texts: dict[tuple[str, str, str], tuple[str | None, str, str, int]] = {}
     for number, line in enumerate(lines, start=1):

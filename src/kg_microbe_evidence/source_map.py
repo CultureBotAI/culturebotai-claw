@@ -16,7 +16,7 @@ gate's spelling (`PMID:<n>` for a PMID, a lower-case `DOI:<doi>` for a DOI), so 
 and `DOI:10.1/ab` are one key. `kind` is `fulltext` or `pdf`; `rights` is a
 free label that claw keeps but never acts on. If several entries share a
 reference, exactly one must carry `"selected": true`. Keys outside this format
-are ignored; the summary lists their names, never their values.
+are counted per occurrence. Their names and values stay out of reports.
 
 Loading fails as a whole, and then no quote is compared, when an entry's path
 is relative or not in normal form, sits within a checkout under examination or
@@ -69,7 +69,7 @@ class SourceEntry:
 class SourceMap:
     entries: Mapping[str, SourceEntry]
     entry_count: int
-    unread_keys: tuple[str, ...]
+    unread_key_count: int
 
 
 def normalize_reference(value: str) -> str | None:
@@ -205,11 +205,11 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
     raw_entries = document.get("entries")
     if not isinstance(raw_entries, list) or not raw_entries:
         raise SourceMapError("source map must list at least one entry")
-    unread = {key for key in document if key not in ("schema_version", "entries")}
+    unread = sum(key not in ("schema_version", "entries") for key in document)
     candidates: dict[str, list[tuple[SourceEntry, bool]]] = {}
     for number, raw in enumerate(raw_entries, start=1):
         entry, selected = _entry(raw, number, roots)
-        unread |= {f"entries[].{key}" for key in raw if key not in (*REQUIRED, *OPTIONAL)}
+        unread += sum(key not in (*REQUIRED, *OPTIONAL) for key in raw)
         candidates.setdefault(entry.reference, []).append((entry, selected))
     chosen: dict[str, SourceEntry] = {}
     for reference, found in sorted(candidates.items()):
@@ -221,4 +221,4 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
             raise SourceMapError(f"source map: {len(found)} entries, {len(picked)} of them selected; "
                                  "select exactly one")
         chosen[reference] = picked[0]
-    return SourceMap(chosen, len(raw_entries), tuple(sorted(unread)))
+    return SourceMap(chosen, len(raw_entries), unread)

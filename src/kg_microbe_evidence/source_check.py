@@ -72,7 +72,7 @@ from kg_microbe_evidence.replay import (
     unreadable_records,
     worker_command,
 )
-from kg_microbe_evidence.source_check_worker import PREFIX, safe_refusal
+from kg_microbe_evidence.source_check_worker import PREFIX, REASONS, public_header, safe_refusal
 from kg_microbe_evidence.source_map import SourceMap, SourceMapError, load_source_map, refuse_inside
 from kg_microbe_fleet import UniqueKeySafeLoader, load_fleet_manifest
 from kg_microbe_fleet.roots import claw_root
@@ -80,6 +80,13 @@ from plugins.repository_settings import RepositoryTarget
 
 WORKER = Path(__file__).with_name("source_check_worker.py")
 STATUSES = ("match", "no_match", "not_compared")
+MEDIA_TYPES = {"application/xml", "text/xml", "text/html", "application/pdf",
+               "text/plain", "text/markdown", "application/epub+zip"}
+SUMMARY_FIELDS = (
+    "mech", "repository", "revision", "input_state", "validator", "source_map", "sources",
+    "text_coverage", "evidence_items", "items", "no_match_reasons", "not_compared_reasons",
+    "by_gate_verdict", "unreadable_records",
+)
 # Each evidence item's class; only `attempted` items have a private verdict.
 SCOPES = ("no_quote", "no_gate_reference", "not_in_source_map", "attempted")
 TSV_COLUMNS = ("record", "location", "gate_reference", "source_reference", "quote_sha256", "gate_verdict",
@@ -225,7 +232,7 @@ def parse_worker_output(text: str, jobs: Sequence[Job], version: str) -> SourceR
     """Read the worker's answer; every job must be answered exactly once, for its own file."""
     lines = [json.loads(line) for line in text.splitlines() if line.strip()]
     if not lines or lines[0].get("validator") != VALIDATOR or lines[0].get("version") != version:
-        raise EvidenceError(f"source check worker did not report {VALIDATOR} {version}")
+        raise EvidenceError("source check worker did not report the requested validator version")
     distributions = lines[0].get("distributions")
     if (not isinstance(lines[0].get("python"), str) or not isinstance(distributions, dict)
             or not all(isinstance(k, str) and isinstance(v, str) for k, v in distributions.items())):
@@ -235,15 +242,16 @@ def parse_worker_output(text: str, jobs: Sequence[Job], version: str) -> SourceR
     characters: dict[int, int] = {}
     for row in lines[1:]:
         identifier, status, reason = row.get("id"), row.get("status"), row.get("reason")
-        if (not isinstance(identifier, int) or identifier in results or status not in STATUSES or not isinstance(reason, str)
+        if (type(identifier) is not int or identifier in results or status not in STATUSES
+                or not isinstance(reason, str) or reason not in REASONS[status]
                 or identifier not in expected or row.get("sha256") != expected[identifier]
-                or not isinstance(row.get("characters"), int)):
+                or type(row.get("characters")) is not int or row["characters"] < 0):
             raise EvidenceError("source check worker returned a malformed or repeated answer")
         results[identifier] = (status, reason)
         characters[identifier] = row["characters"]
     if set(results) != set(expected):
         raise EvidenceError("source check worker did not answer every job exactly once")
-    return SourceRun(lines[0], results, characters)
+    return SourceRun(public_header(lines[0]), results, characters)
 
 
 class _PublicError(EvidenceError):
@@ -292,7 +300,14 @@ def check(selection: Selection, source_map: SourceMap, matcher: Matcher) -> dict
     if set(run.results) != {job.id for job in jobs}:
         raise EvidenceError("matcher did not answer every compared item exactly once")
     results = {**run.results, **selection.decided}
-    version = str(run.validator.get("version", ""))
+    # Injected matchers must obey the same output policy as the subprocess.
+    for identifier, (status, reason) in run.results.items():
+        count = run.characters.get(identifier)
+        if (status not in STATUSES or reason not in REASONS[status]
+                or (count is not None and (type(count) is not int or count < 0))):
+            raise EvidenceError("source check returned an invalid outcome")
+    validator = public_header(dict(run.validator))
+    version = validator.get("version", "")
     by_id = {job.id: job for job in jobs}
     classes: Counter[str] = Counter()
     by_verdict: dict[str, Counter[str]] = {verdict: Counter() for verdict in VERDICTS}
@@ -326,16 +341,18 @@ def check(selection: Selection, source_map: SourceMap, matcher: Matcher) -> dict
         raise EvidenceError("item classes do not add up")
     entries = source_map.entries
     return {
-        "validator": dict(run.validator),
+        "validator": validator,
         "source_map": {
             "entries": source_map.entry_count,
             "references": len(entries),
             "references_cited_by_a_quote_bearing_item": len(set(entries) & selection.cited),
-            "references_cited_by_no_quote_bearing_item": sorted(set(entries) - selection.cited),
-            "unread_keys": list(source_map.unread_keys),
+            "references_cited_by_no_quote_bearing_item": len(set(entries) - selection.cited),
+            "unread_key_count": source_map.unread_key_count,
         },
         "sources": [{"reference": reference, "sha256": entries[reference].sha256,
-                     "media_type": entries[reference].media_type, "kind": entries[reference].kind,
+                     "media_type": (entries[reference].media_type
+                                    if entries[reference].media_type in MEDIA_TYPES else "other"),
+                     "kind": entries[reference].kind,
                      "items": per_source[reference], "characters": characters.get(reference)}
                     for reference in sorted(per_source)],
         "text_coverage": TEXT_COVERAGE,
@@ -369,7 +386,7 @@ def render(summary: Mapping[str, Any]) -> dict[str, str]:
         f"{validator.get('validator', VALIDATOR)} {validator.get('version', 'not run')}, default configuration.",
         f"Source map: {mapped['entries']} entries for {mapped['references']} references; "
         f"{mapped['references_cited_by_a_quote_bearing_item']} cited by a quote-bearing item, "
-        f"{len(mapped['references_cited_by_no_quote_bearing_item'])} by none.",
+        f"{mapped['references_cited_by_no_quote_bearing_item']} by none.",
         "", "| Items | Count |", "|---|---:|",
         f"| Evidence items in the gate's scope | {summary['evidence_items']} |",
         f"| Without a quote: nothing to compare | {items['without_quote']} |",
@@ -404,12 +421,12 @@ def render(summary: Mapping[str, Any]) -> dict[str, str]:
     if "min_text_characters" in validator:
         lines.extend(["", f"Text shorter than {validator['min_text_characters']} characters is not compared "
                       "(too_little_text)."])
-    if mapped["unread_keys"]:
-        lines.extend(["", "Source map keys not read: " + ", ".join(mapped["unread_keys"]) + "."])
+    if mapped["unread_key_count"]:
+        lines.extend(["", f"Unknown source map fields ignored: {mapped['unread_key_count']}."])
     if summary["unreadable_records"]:
         lines.extend(["", f"Input errors: {len(summary['unreadable_records'])} records could not be "
                       "read; their items are not counted. The JSON summary lists them by path."])
-    public = {key: value for key, value in summary.items() if key != "rows"}
+    public = {key: summary[key] for key in SUMMARY_FIELDS if key in summary}
     return {"tsv": buffer.getvalue(), "json": json.dumps(public, indent=2, sort_keys=True) + "\n",
             "md": "\n".join(lines) + "\n"}
 
