@@ -3,6 +3,7 @@
 import copy
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,55 @@ def public_report():
         },
     }
     return public, bound, values, hashes, report
+
+
+@pytest.mark.parametrize("attempt", [True, 1.0, "1", 2])
+def test_public_report_rejects_invalid_attempt(public_report, attempt):
+    _, bound, values, hashes, report = public_report
+    bound = dict(bound, run_attempt=1)
+    report["parent"] = bound
+    assert component.validate_report(auto.canonical(report), values, hashes, bound, {}) == report
+
+    report["parent"] = dict(bound, run_attempt=attempt)
+    with pytest.raises(manual.AuditError):
+        component.validate_report(auto.canonical(report), values, hashes, bound, {})
+
+
+@pytest.mark.parametrize(
+    "field", ["repository_id", "workflow_id", "run_id", "head_repository_id", "pull_request"]
+)
+def test_public_report_rejects_float_parent_identifiers(public_report, field):
+    _, bound, values, hashes, report = public_report
+    report["parent"] = {**bound, field: float(bound[field])}
+    with pytest.raises(manual.AuditError):
+        component.validate_report(auto.canonical(report), values, hashes, bound, {})
+
+
+@pytest.mark.parametrize("head", ["a" * 40, "bad"])
+def test_public_report_rejects_invalid_or_conflicting_heads(public_report, head):
+    _, bound, values, hashes, report = public_report
+    assert report["lanes"]["protected"][0]["head"] == "f" * 40
+    report["lanes"]["candidate"][0]["head"] = head
+    with pytest.raises(manual.AuditError):
+        component.validate_report(auto.canonical(report), values, hashes, bound, {})
+
+
+def test_public_report_allows_candidate_additions_and_different_counts(public_report):
+    _, bound, values, hashes, report = public_report
+    model = values["candidate"]
+    added = replace(
+        model.consumers["publicmech"],
+        key="newmech", github="CultureBotAI/NewMech", package_path="src/newmech",
+    )
+    values["candidate"] = replace(
+        model, consumers={**model.consumers, added.key: added}, artifacts=model.artifacts[:-1]
+    )
+    rows = report["lanes"]["candidate"]
+    count = len(values["candidate"].artifacts_for(added))
+    rows[0].update(expected_artifacts=count, checked_artifacts=count)
+    rows.insert(0, dict(rows[0], key=added.key, github=added.github, head="b" * 40))
+
+    assert component.validate_report(auto.canonical(report), values, hashes, bound, {}) == report
 
 
 def test_authenticated_public_report_preserves_private_incompleteness(
