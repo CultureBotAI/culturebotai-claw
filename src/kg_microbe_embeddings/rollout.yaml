@@ -461,3 +461,58 @@ mechs:
     - Measure the curated assay corpus before designing a versioned text adapter; preserve source and cross-corpus evidence distinctions.
     tracking:
     - https://github.com/CultureBotAI/culturebotai-claw/issues/426
+  rnatraitsmech:
+    revision: c9b91837b307c76cb6e22220a06693a323aad612
+    native: no_pipeline_in_audited_source
+    evidence:
+    - src/rnatraitsmech/schema/rnatraitsmech.yaml
+    - src/rnatraitsmech/site.py
+    - data/traits/rna_tetraloop.yaml
+    sets:
+      record-text:
+        modality: text
+        representation: whole_record
+        entity_type: rna_trait_class
+        state: planned
+        notes: Four proposed trait classes exist at this revision, too few for a useful map. No encoder, vectors or projection exist.
+    actions:
+    - Count reviewed trait classes before designing a versioned text recipe. Keep a trait class distinct from any observed RNA molecule.
+    tracking:
+    - https://github.com/CultureBotAI/culturebotai-claw/issues/426
+  gapmech:
+    revision: a9feb35f66ed54632888cafc9c866ff42bb442d8
+    native: no_pipeline_in_audited_source
+    evidence:
+    - src/gapmech/schema/gapmech.yaml
+    - src/gapmech/validate.py
+    - src/gapmech/site.py
+    sets:
+      record-text:
+        modality: text
+        representation: whole_record
+        entity_type: knowledge_gap
+        state: planned
+        notes: The native registry has no question records. The hub aggregates reports from other projects independently.
+    actions:
+    - Evaluate a question text map when enough reviewed native questions exist.
+    tracking:
+    - https://github.com/CultureBotAI/culturebotai-claw/issues/426
+
+  scaleupmech:
+    revision: 9152d1bca15f2f15419a2c59ff51b1cd0f6880c8
+    native: no_pipeline_in_audited_source
+    evidence:
+    - src/scaleupmech/schema/scaleupmech.yaml
+    - src/scaleupmech/validate.py
+    - src/scaleupmech/pages.py
+    sets:
+      record-text:
+        modality: text
+        representation: whole_record
+        entity_type: scale_transfer
+        state: planned
+        notes: The reviewed native inventory has no committed scale transfers.
+    actions:
+    - Evaluate a text map when enough reviewed scale-transfer records exist.
+    tracking:
+    - https://github.com/CultureBotAI/culturebotai-claw/issues/426
