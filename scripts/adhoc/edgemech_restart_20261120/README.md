@@ -1,9 +1,10 @@
 # EdgeMech coordinator restart archive
 
-The published `prepare_coordinator.py` is the **archived version**. It retains
-the logic for inspection. Every command-line invocation names this document
-and `PROVENANCE.json`, then exits with status 1 before inspecting paths,
-acquiring a lease or calling Git. No option enables the command.
+[prepare_coordinator.py.txt](prepare_coordinator.py.txt) preserves the public
+source of `prepare_coordinator.py` at `5ff012d4897a` as plain text (6,953 bytes).
+Its SHA-256 is `dabae0b27257a796f6d1cd5715b0e683843b1bd357e68566641787070ec06754`.
+The Python module and the test file that imported it have been removed.
+The November run used the private version identified below.
 
 ## November run
 
@@ -35,5 +36,5 @@ the parameterized files. The original receipts were left unchanged.
 The checks at `9b7cebc8c63f` could leave a private receipt in the new checkout
 or another repository (#1568). Git could also create intermediate directories
 inside the canonical tree while resolving a destination outside it (#1569).
-The archived command exits before either operation. The historical functions
-remain available for offline study and provide no guarantee of path isolation.
+The later command-line exit still allowed callers to import those operations.
+The text archive supplies no command or importable module.

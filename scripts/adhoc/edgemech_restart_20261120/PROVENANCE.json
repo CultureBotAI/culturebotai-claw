@@ -1,4 +1,12 @@
 {
+  "archive": {
+    "path": "prepare_coordinator.py.txt",
+    "former_path": "prepare_coordinator.py",
+    "source_revision": "5ff012d4897a07dd7de19311b62c1b685baa6d3d",
+    "sha256": "dabae0b27257a796f6d1cd5715b0e683843b1bd357e68566641787070ec06754",
+    "bytes": 6953,
+    "note": "The public source is retained only as text. The maintained entries below describe the two historical Python files at ff1c879b4c1489d613f03cbf31387f0a924d5bc3. Neither module is installed here."
+  },
   "schema_version": 1,
   "recorded_at": "2026-11-20T05:31:34.717551+00:00",
   "issue": "https://github.com/CultureBotAI/EdgeMech/issues/228",
