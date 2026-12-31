@@ -452,11 +452,19 @@ def validate_report(
     )
     transition.public_lane(values)
     private = any(transition.private_keys(manifest) for manifest in values.values())
+    parent = value["parent"]
     auto.check(
         type(value["version"]) is int
         and value["version"] == 1
         and value["kind"] == "public_fleet_component"
-        and value["parent"] == binding
+        and isinstance(parent, dict)
+        # Dict equality alone treats True and 1.0 as the integer 1.
+        and all(
+            manual.positive(parent.get(field))
+            for field, identifier in binding.items()
+            if type(identifier) is int
+        )
+        and parent == binding
         and value["manifest_sha256"] == hashes
         and value["public_component_ok"] is True
         and value["private_required"] is private
@@ -464,6 +472,7 @@ def validate_report(
         and isinstance(value["lanes"], dict)
         and set(value["lanes"]) == set(LANES)
     )
+    heads: dict[str, str] = {}
     for lane in LANES:
         manifest = values[lane]
         rows = value["lanes"][lane]
@@ -491,6 +500,9 @@ def validate_report(
                 and row["expected_artifacts"] == count
                 and type(row["checked_artifacts"]) is int
             )
+            # Both lanes use the same checkout for each shared consumer.
+            auto.check(key not in heads or heads[key] == row["head"])
+            heads[key] = row["head"]
             if row["state"] == "pending_bootstrap":
                 auto.check(
                     pending.get(lane, {}).get(key) == row["head"]
