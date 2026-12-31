@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -25,6 +27,7 @@ from . import scaleup_transition as transition
 from .artifacts.scripts.check_vendored_sync import _git_environment, parse_manifest
 from .fleet_audit import _commit_at
 from .public_repository_metadata import (
+    REPOSITORY,
     PublicMetadataFailure,
     PublicRepositoryMetadata,
     diagnostic_suffix,
@@ -255,17 +258,29 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
         # tree's blobs up front; depth one avoids history and sparse checkout
         # still limits materialized files. A blobless clone cannot do this checkout.
         with diagnostic_stage("public_clone"):
-            git(
-                workspace,
-                "clone",
-                "--no-checkout",
-                "--depth",
-                "1",
-                "--branch",
-                "main",
-                f"https://github.com/{consumer.github}.git",
-                str(target),
-            )
+            for attempt in (1, 2):
+                started = time.monotonic()
+                try:
+                    git(
+                        workspace, "clone", "--no-checkout", "--depth", "1", "--branch", "main",
+                        f"https://github.com/{consumer.github}.git", str(target),
+                    )
+                    break
+                except subprocess.TimeoutExpired:
+                    # Use only the verified public name. Never echo Git arguments or output.
+                    name = consumer.github
+                    identity = ""
+                    if (len(name) <= 200 and REPOSITORY.fullmatch(name)
+                            and name.casefold() != manual.PRIVATE.casefold()):
+                        identity = f" repository={name}"
+                    print(
+                        f"public_clone_timeout{identity} attempt={attempt} "
+                        f"elapsed_ms={int((time.monotonic() - started) * 1000)}",
+                        file=sys.stderr,
+                    )
+                    if attempt == 2:
+                        raise
+                    target = Path(tempfile.mkdtemp(prefix=".retry-", dir=workspace))
         targets = set()
         for manifest in values.values():
             if key in manifest.consumers:

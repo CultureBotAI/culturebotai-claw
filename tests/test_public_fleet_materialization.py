@@ -3,6 +3,7 @@
 import hashlib
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -116,13 +117,45 @@ def install_local_transport(monkeypatch, remote, *, metadata_change=None, force_
     return metadata_calls, commands
 
 
+@pytest.mark.parametrize("timeouts", [0, 1, 2])
 def test_real_public_clone_materializes_both_lanes_without_lazy_fetch(
-    tmp_path, monkeypatch, local_public_remote,
+    tmp_path, monkeypatch, local_public_remote, timeouts, capsys,
 ):
     remote, head, payloads, values = local_public_remote
     metadata, commands = install_local_transport(monkeypatch, remote)
-    roots = component.clone_public(None, tmp_path / "clones", values)
+    workspace = tmp_path / "clones"
+    run = subprocess.run
+    attempts = []
+
+    def interrupt(command, **kwargs):
+        if "clone" in command:
+            assert kwargs["timeout"] == 180
+            target = Path(command[-1])
+            assert target.parent == workspace and target not in attempts
+            attempts.append(target)
+            if len(attempts) <= timeouts:
+                target.mkdir(exist_ok=True)
+                (target / "partial").touch()
+                raise subprocess.TimeoutExpired(["secret"], 180, output=b"secret", stderr=b"secret")
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", interrupt)
+    if timeouts == 2:
+        with pytest.raises(subprocess.TimeoutExpired) as failure:
+            component.clone_public(None, workspace, values)
+        assert component.failure_stage(failure.value, "") == "public_clone"
+    else:
+        roots = component.clone_public(None, workspace, values)
+    assert len(attempts) == min(2, timeouts + 1)
+    assert all((p / "partial").exists() for p in attempts[:timeouts])
+    diagnostic = capsys.readouterr().err
+    assert diagnostic.count("repository=CultureBotAI/PublicMech ") == timeouts
+    assert diagnostic.count("elapsed_ms=") == timeouts
+    assert "secret" not in diagnostic and str(workspace) not in diagnostic
+    if timeouts == 2:
+        return
     target = roots["publicmech"]
+    assert target == attempts[-1]
     assert set(roots) == {"publicmech"}
     assert metadata == ["CultureBotAI/PublicMech"]
     assert sum("clone" in command for command in commands) == 1
