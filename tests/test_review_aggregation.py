@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 import subprocess
 from copy import deepcopy
 from types import SimpleNamespace
@@ -514,3 +515,85 @@ def test_cli_filters_never_hide_lineage_errors_or_overwrite(fleet_cli, monkeypat
     output.write_text("retained output")
     assert fleet_cli.fleet_main(["--mech", "fixture", "--output", str(output)]) == 1
     assert output.read_text() == "retained output"
+
+
+
+OLD = "CultureBotAI/StressResponseMech"
+CURRENT = "CultureBotAI/ResponseMech"
+
+
+def change_origin(root, name):
+    subprocess.run(["git", "-C", str(root), "remote", "set-url", "origin",
+                    f"https://github.com/{name}.git"], check=True, capture_output=True)
+
+
+@pytest.fixture
+def prior_bundle(repository, review):
+    # Model historical bytes directly. Today's writer must never mint this header.
+    review["repository"] = OLD
+    pair = repository / contract.REPORT_ROOT / review["review_id"]
+    pair.mkdir(parents=True)
+    (pair / "review.yaml").write_text(yaml.safe_dump(review, sort_keys=False))
+    (pair / "review.md").write_text(contract.render_markdown(review))
+    commit(repository)
+    change_origin(repository, CURRENT)
+    return {path: path.read_bytes() for path in pair.iterdir()}
+
+
+@pytest.mark.parametrize("operation", ["check", "list", "aggregate", "worktree"])
+def test_renamed_saved_bundle_is_read_without_rewriting(repository, prior_bundle, operation, capsys):
+    if operation in {"check", "list"}:
+        assert contract.main(["--repo-root", str(repository), operation]) == 0
+        output = json.loads(capsys.readouterr().out)
+        if operation == "list":
+            assert output[0]["repository"] == OLD
+        else:
+            assert output["valid_reviews"] == 1 and output["repository"] == CURRENT
+    else:
+        inventory = collect_repository(repository, CURRENT, ref="HEAD" if operation == "aggregate" else None)
+        report = triage([inventory])["reviews"][0]
+        assert report["repository"] == CURRENT and report["record"]["repository"] == OLD
+    assert len(prior_bundle) == 2
+    assert all(path.read_bytes() == raw for path, raw in prior_bundle.items())
+
+
+@pytest.mark.parametrize("foreign", ["Unrelated/ResponseMech", "CultureBotAI/AnotherMech"])
+def test_renamed_review_does_not_follow_a_foreign_origin(repository, prior_bundle, foreign):
+    change_origin(repository, foreign)
+    for command in ("check", "list"):
+        assert contract.main(["--repo-root", str(repository), command]) == 1
+    with pytest.raises(contract.ReviewError, match="foreign"):
+        collect_repository(repository, foreign, ref="HEAD")
+    with pytest.raises(contract.ReviewError, match="identity"):
+        collect_repository(repository, CURRENT, ref="HEAD")
+
+
+@pytest.mark.parametrize("origin", [OLD, CURRENT])
+def test_retired_name_cannot_be_used_for_a_new_save(repository, review, origin):
+    change_origin(repository, origin)
+    review["repository"] = OLD
+    with pytest.raises(contract.ReviewError, match="repository"):
+        contract.save_review(repository, review)
+    assert contract.review_paths(repository) == []
+    change_origin(repository, CURRENT)
+    review["repository"] = CURRENT
+    assert contract.save_review(repository, review).is_file()
+
+
+@pytest.mark.parametrize("previous_name", [OLD, CURRENT])
+def test_renamed_repository_lineage_keeps_original_provenance(review, previous_name):
+    first = observation(dict(review, repository=OLD))
+    previous = dict(first, repository=previous_name)
+    closed = observation(dict(review, repository=CURRENT), "closed", status="resolved", previous=[previous])
+    output = triage([surface(closed, first)])
+    assert len(output["issues"]) == 1
+    assert output["issues"][0]["status"] == "resolved"
+    assert first["repository"] == OLD
+    with pytest.raises(contract.ReviewError, match="duplicate review identity"):
+        triage([surface(dict(first, repository=CURRENT), first)])
+    with pytest.raises(contract.ReviewError, match="previous occurrences"):
+        observation(dict(review, repository=CURRENT), "both", status="resolved",
+                    previous=[first, dict(first, repository=CURRENT)])
+    with pytest.raises(contract.ReviewError, match="previous_occurrences"):
+        observation(dict(review, repository=CURRENT), "foreign", status="resolved",
+                    previous=[dict(first, repository="Other/StressResponseMech")])

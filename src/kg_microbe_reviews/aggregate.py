@@ -86,7 +86,7 @@ def collect_repository(root: Path, expected: str, *, ref: str | None = "origin/m
         markdown_path = relative.removesuffix("yaml") + "md"
         raw, markdown = reader(relative), reader(markdown_path)
         review = contract.parse_review_bundle(relative, raw, markdown)
-        if review["repository"].lower() != expected.lower():
+        if not contract.matches_saved_repository(review["repository"], expected):
             raise contract.ReviewError(f"foreign review in {expected}: {relative}")
         provenance_source = review["source"]
         provenance_key = (provenance_source["git_revision"], provenance_source["state"],
@@ -150,9 +150,9 @@ def triage(repositories: list[dict]) -> dict:
         for report in repository.get("reports", []):
             review = report["record"]
             contract.validate_review(review)
-            if repository["repository"].lower() != review["repository"].lower():
+            if not contract.matches_saved_repository(review["repository"], name):
                 raise contract.ReviewError("review identity disagrees with its inventory repository")
-            review_key = (review["repository"].lower(), review["review_id"])
+            review_key = (name.lower(), review["review_id"])
             if review_key in review_ids:
                 raise contract.ReviewError(f"duplicate review identity: {review_key}")
             review_ids.add(review_key)
@@ -171,7 +171,7 @@ def triage(repositories: list[dict]) -> dict:
                                                 "changed_inputs", "unavailable_inputs")},
             })
             for finding in review["findings"]:
-                key = _occurrence_key(review["repository"], review["review_id"], finding["finding_id"])
+                key = _occurrence_key(name, review["review_id"], finding["finding_id"])
                 occurrences[key] = {
                     "repository": name, "review_id": review["review_id"],
                     "finished_at": review["finished_at"], "path": report["path"],
@@ -179,7 +179,7 @@ def triage(repositories: list[dict]) -> dict:
                     "source_provenance": provenance,
                     "actions": [a for a in review["actions"] if finding["finding_id"] in a["finding_ids"]],
                 }
-                groups[(review["repository"].lower(), finding["issue_key"])].append(key)
+                groups[(name.lower(), finding["issue_key"])].append(key)
     issues = []
     for (repo, issue_key), keys in sorted(groups.items()):
         children: dict[tuple, set] = defaultdict(set)
@@ -193,7 +193,8 @@ def triage(repositories: list[dict]) -> dict:
                 errors.append({"review_id": key[1], "finding_id": key[2],
                                "error": "source provenance " + item["source_provenance"]["status"]})
             for previous in item["finding"].get("previous_occurrences", []):
-                predecessor = _occurrence_key(previous["repository"], previous["review_id"], previous["finding_id"])
+                # validate_review already bound each predecessor to this same repository.
+                predecessor = _occurrence_key(repo, previous["review_id"], previous["finding_id"])
                 prior = occurrences.get(predecessor)
                 error = None
                 if item["source_provenance"]["status"] not in {"working_tree_attestation", "git_commit_verified"}:

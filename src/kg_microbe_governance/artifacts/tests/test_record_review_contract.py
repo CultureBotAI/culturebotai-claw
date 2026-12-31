@@ -42,7 +42,7 @@ def test_every_saved_structured_bundle_is_valid(reviews):
     reviews.assert_append_only(ROOT, os.environ.get("RECORD_REVIEW_BASE", "HEAD"))
     for path in reviews.review_paths(ROOT):
         review = reviews.read_review(ROOT, path)
-        assert review["repository"].lower() == identity.lower()
+        assert reviews.matches_saved_repository(review["repository"], identity)
 
 
 @pytest.fixture

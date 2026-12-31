@@ -90,7 +90,7 @@
       "source": "src/kg_microbe_governance/artifacts/scripts/check_vendored_sync.py",
       "target": "scripts/check_vendored_sync.py",
       "consumers": "all",
-      "sha256": "46991f135932dceefb18d9f203ab4005254b2718752c5bf08c8f062c55eb7a0b",
+      "sha256": "84114cc7bab3661fa15a75f52589d06ec8c1dfab8c90cb85552568cba8569f1c",
       "mode": "0644"
     },
     {
@@ -309,7 +309,7 @@
       "source": "src/kg_microbe_governance/artifacts/scripts/record_review.py",
       "target": "scripts/record_review.py",
       "consumers": "all",
-      "sha256": "95a4ec41e38ec47ba3578e76838c46a0adbf47e49ad3636524735d08cfcb1c4d",
+      "sha256": "2edd8062b311e8cde5c1d20409285335ff05ef7960d6f18743d36bcc530174a7",
       "mode": "0644"
     },
     {
@@ -345,7 +345,7 @@
         "gapmech",
         "scaleupmech"
       ],
-      "sha256": "7be08e684dcd235ddeae8f3c6a5d45b0ee74a60d1c1818cc81467e38901e5d56",
+      "sha256": "1c30207674c19090a3b8c3aa5125cfcc2bdb4993fa64ad23edfb539ad0e64b55",
       "mode": "0644"
     },
     {

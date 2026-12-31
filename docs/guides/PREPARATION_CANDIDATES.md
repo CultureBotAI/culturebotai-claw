@@ -86,6 +86,21 @@ in that same admission; duplicate identities fail. Update candidate-mode checks
 to ordinary fleet mode and review the new pin. Candidate data is never loaded as
 protected deployed-audit authority, and protected audit code is not bypassed.
 
+## ResponseMech rename and review history
+
+1. Set the worktree origin to `CultureBotAI/ResponseMech`. Both the previous
+   `CultureBotAI/StressResponseMech` registration and this registration identify
+   GitHub repository `1458170146`. The earlier name is evidence for saved
+   reviews and their predecessor links only.
+2. Use the candidate key `responsemech` and set `RESPONSEMECH_ROOT` to the
+   checkout. Keep the current name in the review profile and all new saves.
+3. After the canonical change lands, advance the pin and synchronize the
+   governed checker in candidate mode. Recheck the unchanged YAML and Markdown
+   pairs. The standalone checker includes the verified registry tuple so a
+   consumer needs neither a live API lookup nor a local alias file.
+   An origin alone does not establish a numeric ID. Verify both registrations
+   before adding any rename and update the registry and checker together.
+
 ResponseMech starts privately at README-only main
 `d40c12971e9649a85c4989eb868b1d89828edffd`, repository ID `1458170146`.
 The native proposal uses response systems in `data/response_systems/*.yaml` and

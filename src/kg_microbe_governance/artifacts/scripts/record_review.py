@@ -38,6 +38,20 @@ REPORT_ROOT = "reviews/structured"
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schema/record_review.yaml"
 OPEN_STATUSES = frozenset({"open", "deferred"})
 
+# Offline projection of verified previous/current GitHub names and repository IDs.
+# Pin updates copy this file alone. The claw tests bind these tuples to candidates.json.
+SAVED_REVIEW_RENAMES = (
+    ("CultureBotAI/StressResponseMech", "CultureBotAI/ResponseMech", 1458170146),
+)
+
+
+def matches_saved_repository(saved: str, current: str) -> bool:
+    """Accept a historical header or predecessor only in the named successor."""
+    return saved.lower() == current.lower() or any(
+        saved.lower() == old.lower() and current.lower() == new.lower()
+        for old, new, _ in SAVED_REVIEW_RENAMES
+    )
+
 
 class ReviewError(ValueError):
     """A review cannot be trusted as a structured observation."""
@@ -313,10 +327,12 @@ def validate_review(review: dict, schema_path: Path = SCHEMA_PATH) -> None:
                     or not set(finding["target_ids"]) <= disposition_assessed):
                 raise ReviewError("terminal findings require actually reviewed, evidence-assessed targets")
         predecessors = finding.get("previous_occurrences", [])
-        _unique([(p["repository"].lower(), p["review_id"], p["finding_id"]) for p in predecessors],
+        # All predecessors must belong to this repository. The two spellings
+        # of a single predecessor must not count as two distinct observations.
+        _unique([(p["review_id"], p["finding_id"]) for p in predecessors],
                 "previous occurrences")
         for previous in predecessors:
-            if (previous["repository"].lower() != review["repository"].lower()
+            if (not matches_saved_repository(previous["repository"], review["repository"])
                     or previous["review_id"] == review["review_id"]):
                 raise ReviewError("previous_occurrences must identify an earlier review in this repository")
         if finding["status"] in OPEN_STATUSES and finding["severity"] in {"blocker", "major"}:
@@ -484,7 +500,10 @@ def inspect_source(root: Path, targets: list[dict], extra_inputs: Sequence[str] 
 
 
 def assert_current_source(root: Path, review: dict) -> None:
-    if repository_identity(root).lower() != review["repository"].lower():
+    identity = repository_identity(root).lower()
+    if identity != review["repository"].lower() or any(
+        identity == old.lower() for old, _, _ in SAVED_REVIEW_RENAMES
+    ):
         raise ReviewError("review repository does not match the worktree origin")
     source = review["source"]
     if source["state"] == "working_tree":
@@ -786,7 +805,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             records = []
             for relative in paths:
                 review = read_review(args.repo_root, relative, args.schema)
-                if review["repository"].lower() != identity.lower():
+                if not matches_saved_repository(review["repository"], identity):
                     raise ReviewError(f"foreign review found in {identity}: {relative}")
                 records.append({"path": relative, **{key: review[key] for key in (
                     "review_id", "repository", "kind", "finished_at", "completion", "verdict",
