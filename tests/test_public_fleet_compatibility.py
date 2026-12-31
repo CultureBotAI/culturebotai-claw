@@ -139,6 +139,23 @@ def test_historical_adapter_absence_only_allows_public_only(tmp_path, protected,
 
 
 @pytest.mark.parametrize("root", ["control", "fleet/trusted-claw"])
+@pytest.mark.parametrize("step", [0, 1], ids=["selector", "finalizer"])
+def test_duplicate_manifest_identity_is_confidential(tmp_path, root, step):
+    env = setup(tmp_path)
+    path = tmp_path / root / auto.MANIFEST_PATH
+    document = json.loads(path.read_bytes())
+    identity = "Example/Undisclosed"
+    for key in ("first", "second"):
+        document["consumers"][key] = {"github": identity, "package_path": "src/" + key}
+    path.write_text(json.dumps(document))
+    result = shell(steps()[step], tmp_path, dict(env, AUTOMATIC_AVAILABLE="false"))
+    assert result.returncode != 0
+    assert identity not in result.stdout + result.stderr
+    assert result.stderr.strip() == "Invalid audit manifest"
+    assert not (tmp_path / "automatic-verifier-called").exists()
+
+
+@pytest.mark.parametrize("root", ["control", "fleet/trusted-claw"])
 @pytest.mark.parametrize("raw", [None, b"{}", b"not json", b'{"consumers":{},"consumers":{}}'])
 def test_missing_or_malformed_either_manifest_never_selects_compatibility(tmp_path, root, raw):
     env = setup(tmp_path)

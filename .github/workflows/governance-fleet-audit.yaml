@@ -82,7 +82,10 @@ jobs:
 
           trusted = Path("fleet/trusted-claw")
           manifest_path = "src/kg_microbe_governance/vendored_artifacts.json"
-          manifests = [parse_manifest((root / manifest_path).read_bytes()) for root in (Path("control"), trusted)]
+          try:
+              manifests = [parse_manifest((root / manifest_path).read_bytes()) for root in (Path("control"), trusted)]
+          except (OSError, ValueError):
+              raise SystemExit("Invalid audit manifest") from None
           private_key = private_repository.rsplit("/", 1)[-1].casefold()
           for manifest in manifests:
               for key, consumer in manifest.consumers.items():
@@ -577,7 +580,10 @@ jobs:
 
           trusted = Path("fleet/trusted-claw")
           manifest_path = "src/kg_microbe_governance/vendored_artifacts.json"
-          manifests = [parse_manifest((root / manifest_path).read_bytes()) for root in (Path("control"), trusted)]
+          try:
+              manifests = [parse_manifest((root / manifest_path).read_bytes()) for root in (Path("control"), trusted)]
+          except (OSError, ValueError):
+              raise SystemExit("Invalid audit manifest") from None
           private_key = private_repository.rsplit("/", 1)[-1].casefold()
           for manifest in manifests:
               for key, consumer in manifest.consumers.items():
