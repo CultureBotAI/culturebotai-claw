@@ -99,17 +99,18 @@ def test_queue_and_protected_runtime_still_require_the_public_gate(jobs):
     assert gate["needs"] == ["candidate-contracts", "public-first"]
     assert gate["name"] == "public-fleet"
     assert first["outputs"] == {"disposition": "${{ steps.classify.outputs.disposition }}"}
-    assert first["steps"][:5] == gate["steps"][:5]
-    assert first["steps"][4]["id"] == "automatic"
+    assert first["steps"][:6] == gate["steps"][:6]
+    assert first["steps"][0]["run"] == '''echo "CLAW_AUDIT_START=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"'''
+    assert first["steps"][5]["id"] == "automatic"
     for job in (first, gate):
         assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 20
         assert job["permissions"] == {"contents": "read", "actions": "read"}
         assert "if" not in job and not job.get("continue-on-error")
         assert not any(s.get("continue-on-error") for s in job["steps"])
-        assert [s.get("id") for s in job["steps"][5:7]] == ["audit", "publish"]
-    assert len(first["steps"]) == 8 and first["steps"][7]["id"] == "classify"
-    assert gate["steps"][7]["id"] == "require-complete"
-    assert "if" not in first["steps"][7] and "if" not in gate["steps"][7]
+        assert [s.get("id") for s in job["steps"][6:8]] == ["audit", "publish"]
+    assert len(first["steps"]) == 9 and first["steps"][8]["id"] == "classify"
+    assert gate["steps"][8]["id"] == "require-complete"
+    assert "if" not in first["steps"][8] and "if" not in gate["steps"][8]
     audit = step(first, "audit")
     assert audit["if"] == "steps.automatic.outputs.available == 'true'"
     assert step(gate, "audit") == {**audit, "if": (

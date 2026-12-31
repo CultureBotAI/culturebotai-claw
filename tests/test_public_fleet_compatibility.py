@@ -206,10 +206,10 @@ def test_complete_legacy_audits_and_required_aggregate_are_preserved():
     }
     first = current["jobs"]["public-first"]
     assert first["needs"] == old_public["needs"]
-    assert first["steps"][:4] == public["steps"][:4] == old_public["steps"][:4]
-    assert public["steps"][4]["id"] == "automatic"
-    assert public["steps"][8:] == old_public["steps"][7:]
-    audit, publish = public["steps"][5:7]
+    assert first["steps"][1:5] == public["steps"][1:5] == old_public["steps"][:4]
+    assert public["steps"][5]["id"] == "automatic"
+    assert public["steps"][9:] == old_public["steps"][7:]
+    audit, publish = public["steps"][6:8]
     assert audit["env"] == old_public["steps"][5]["env"]
     assert {k: v for k, v in publish.items() if k not in {"id", "if"}} == {
         k: v for k, v in old_public["steps"][6].items() if k != "if"

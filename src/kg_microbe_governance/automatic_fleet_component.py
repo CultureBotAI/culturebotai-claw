@@ -33,6 +33,7 @@ from .public_repository_metadata import (
     diagnostic_suffix,
 )
 
+CLONE_BUDGET = 15 * 60  # Leave five minutes for verification and publication.
 LANES = ("protected", "candidate")
 ROW_FIELDS = {
     "key",
@@ -73,12 +74,17 @@ def diagnostic_stage(stage: str) -> Iterator[None]:
 
 
 def git(root: Path, *arguments: str) -> str:
+    timeout = 180.0
+    if arguments[0] in {"clone", "sparse-checkout", "checkout"}:
+        timeout = min(timeout, manual.transfer_remaining(CLONE_BUDGET))
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(["git"], 0)
     result = subprocess.run(
         ["git", "-c", "core.hooksPath=/dev/null", *arguments],
         cwd=root,
         env=_git_environment(),
         capture_output=True,
-        timeout=180,
+        timeout=timeout,
         check=True,
     )
     return result.stdout.decode().strip()
@@ -243,7 +249,8 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
     workspace.mkdir(parents=True, exist_ok=False)
     for key, consumer in sorted(consumers.items()):
         with diagnostic_stage("public_metadata"):
-            metadata = metadata_client.get(consumer.github)
+            with manual.transfer_window(manual.transfer_remaining(CLONE_BUDGET)):
+                metadata = metadata_client.get(consumer.github)
             auto.check(
                 metadata.get("full_name") == consumer.github
                 and metadata.get("private") is False
@@ -278,7 +285,8 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
                         f"elapsed_ms={int((time.monotonic() - started) * 1000)}",
                         file=sys.stderr,
                     )
-                    if attempt == 2:
+                    if (attempt == 2 or "CLAW_AUDIT_START" not in os.environ
+                            or manual.transfer_remaining(CLONE_BUDGET) <= 0):
                         raise
                     target = Path(tempfile.mkdtemp(prefix=".retry-", dir=workspace))
         targets = set()

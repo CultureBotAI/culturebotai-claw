@@ -79,7 +79,7 @@ def test_native_cli_preserves_http_failure_with_bounded_diagnostics(monkeypatch,
     actual = invoke(monkeypatch, tmp_path, capsys, error)
     assert actual == (
         "public_fleet_component_failed stage=public_metadata code=transport_refused"
-        " repository=CultureBotAI/PublicMech category=http_error http_status=403"
+        " category=http_error http_status=403"
         " rate_limit=60 rate_remaining=0 rate_reset=1794718296"
         " reason=anonymous_quota_exhausted action=rerun_after_reset\n"
     )
@@ -101,7 +101,7 @@ def test_http_status_alone_never_retries_follows_or_passes(monkeypatch, tmp_path
 ])
 def test_connection_exception_text_never_printed(monkeypatch, tmp_path, capsys, error, category):
     actual = invoke(monkeypatch, tmp_path, capsys, error)
-    assert actual.endswith(f"repository={PUBLIC} category={category}\n")
+    assert PUBLIC not in actual and actual.endswith(f" category={category}\n")
 
 
 @pytest.mark.parametrize("value", [SENTINEL, "-1", "1.5", "١", "0\n" + SENTINEL,
@@ -156,5 +156,5 @@ def test_response_validation_failures_keep_original_fatal_code(monkeypatch, raw,
         metadata.PublicRepositoryMetadata({PUBLIC}).get(PUBLIC)
     assert caught.value.code == "transport_refused"
     assert metadata.diagnostic_suffix(caught.value) == (
-        f" repository={PUBLIC} category={category} http_status=200"
+        f" category={category} http_status=200"
     )

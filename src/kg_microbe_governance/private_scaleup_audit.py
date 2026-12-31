@@ -13,13 +13,15 @@ import io
 import json
 import os
 import re
+import signal
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from pathlib import Path
@@ -61,6 +63,32 @@ class AuditError(ValueError):
 def require(condition: bool, code: str) -> None:
     if not condition:
         raise AuditError(code)
+
+
+def transfer_remaining(budget: int) -> float:
+    """Both jobs stamp their monotonic start before checkout, including setup time."""
+    now = time.monotonic()
+    start = float(os.environ.get("CLAW_AUDIT_START", now))
+    require(0 <= start <= now, "source_unverified")
+    return start + budget - now
+
+
+@contextmanager
+def transfer_window(seconds: float) -> Iterator[float]:
+    """Interrupt even a blocking header or chunk read in the single-threaded Linux CLI."""
+    require(seconds > 0, "source_unverified")
+
+    def expired(*_):
+        raise TimeoutError
+
+    deadline = time.monotonic() + seconds
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield deadline
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def digest(value: bytes) -> str:

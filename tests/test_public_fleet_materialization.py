@@ -123,6 +123,7 @@ def test_real_public_clone_materializes_both_lanes_without_lazy_fetch(
 ):
     remote, head, payloads, values = local_public_remote
     metadata, commands = install_local_transport(monkeypatch, remote)
+    monkeypatch.setenv("CLAW_AUDIT_START", str(component.time.monotonic()))
     workspace = tmp_path / "clones"
     run = subprocess.run
     attempts = []
@@ -188,6 +189,26 @@ def test_unverified_public_metadata_never_starts_git(
     with pytest.raises(manual.AuditError, match="source_unverified"):
         component.clone_public(None, tmp_path / "refused", values)
     assert commands == []
+
+
+def test_final_clone_cannot_retry_past_job_budget(monkeypatch, tmp_path, local_public_remote):
+    remote, _, _, values = local_public_remote
+    install_local_transport(monkeypatch, remote)
+    monkeypatch.setenv("CLAW_AUDIT_START", "0")
+    now = 895  # Setup and earlier consumers have spent all but five seconds.
+    monkeypatch.setattr(component.time, "monotonic", lambda: now)
+    attempts = []
+
+    def timeout(command, **kwargs):
+        nonlocal now
+        attempts.append(kwargs["timeout"])
+        now += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    with pytest.raises(subprocess.TimeoutExpired):
+        component.clone_public(None, tmp_path / "clones", values)
+    assert attempts == [5]
 
 
 def test_existing_clone_workspace_is_preserved(
