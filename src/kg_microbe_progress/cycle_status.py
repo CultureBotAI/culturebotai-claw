@@ -98,8 +98,8 @@ DEFAULT_MAX_AGE_SECONDS = 900
 FUTURE_TOLERANCE_SECONDS = 60
 CLAW_KEY = "claw"
 CLAW_GITHUB = "CultureBotAI/culturebotai-claw"
-# A fleet manifest (loaded or pinned) is hashed in chunks, never past the cap
-# read_json applies to every other input (#1326). The packaged one is ~120 KiB.
+# Hash runtime pins in bounded chunks (#1326). The loader supplies the digest
+# of the bytes it parsed, even if the source path has since been replaced.
 MAX_MANIFEST_BYTES = MAX_INPUT_BYTES
 HASH_CHUNK_BYTES = 1 << 16
 # Parent versions with a packaged template. Anything else fails closed per row.
@@ -986,7 +986,7 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
     Raises ExportInputError (exit 1) for anything that makes the runtime
     identity untrustworthy; row-scoped corruption is reported in the row. A
     runtime whose config pins a manifest is refused unless that file's bytes are
-    the bytes of ``manifest.source``: identities and the unfrozen open-PR limit
+    the bytes parsed by the fleet loader: identities and the unfrozen open-PR limit
     must come from the same manifest the supervisor used. Runtimes whose pins
     differ from each other cannot share one export and are refused with their
     own message.
@@ -1033,11 +1033,9 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
         raise ExportInputError("runtimes pin fleet manifests with different bytes; export them "
                                "separately, using --manifest for each pinned file")
     if pins:
-        try:
-            loaded = _file_sha256(manifest.source)
-        except (OSError, ValueError) as error:
-            raise ExportInputError("the loaded fleet manifest cannot be read for comparison") from error
-        if pins != {loaded}:
+        if manifest.source_sha256 is None:
+            raise ExportInputError("pinned runtimes require a fleet manifest with a source digest")
+        if pins != {manifest.source_sha256}:
             raise ExportInputError("a runtime config pins a fleet manifest whose bytes differ from the "
                                    "loaded manifest; pass the pinned file with --manifest")
     # A run is in scope only through a selected target; a run the projection

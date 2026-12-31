@@ -1817,6 +1817,35 @@ def test_mixed_runtimes_compare_the_unpinned_default(tmp_path, capsys, monkeypat
     assert (code, out) == (1, "") and "cannot be read" in err and "PRIVATE" not in err
 
 
+def test_manifest_pin_matches_parsed_bytes_after_source_replacement(tmp_path):
+    root = clean(tmp_path)
+    source = manifest_with_limit(tmp_path / "fleet.yaml", 37)
+    # A digest of newline-normalized text would lose the CRs.
+    original = source.read_bytes().replace(b"\n", b"\r\n")
+    source.write_bytes(original)
+    loaded = load_fleet_manifest(source)
+    assert loaded.get(KEY).open_pr_limit == 37
+    manifest_with_limit(tmp_path / "replacement.yaml", 73).replace(source)
+    pin_manifest(root, str(source))
+    assert load_fleet_manifest(source) is loaded
+    with pytest.raises(cs.ExportInputError, match="bytes differ"):
+        export(root, manifest=loaded)
+    # A separate copy of the original bytes still proves the cached limit.
+    copy_path = tmp_path / "original.yaml"
+    copy_path.write_bytes(original)
+    pin_manifest(root, str(copy_path))
+    document, code = export(root, manifest=loaded)
+    assert code == 0 and row(document)["open_pr_limit"]["value"] == 37
+
+
+def test_pinned_export_requires_a_digest_from_the_loader(tmp_path):
+    root = clean(tmp_path)
+    pin_manifest(root, str(MANIFEST.source))
+    # A constructed manifest can name the right file but contain different limits.
+    with pytest.raises(cs.ExportInputError, match="digest"):
+        export(root, manifest=fleet({}, {KEY: 37}))
+
+
 def test_runtimes_pinning_different_manifests_are_told_to_export_separately(tmp_path, capsys):
     one = clean(tmp_path / "one")
     two = make_runtime(tmp_path / "two", name="run-two")

@@ -384,9 +384,10 @@ uv run kg-microbe-workflows cycle-status-export \
 
 `--manifest` defaults to the file `KG_MICROBE_FLEET_MANIFEST` names, else the
 packaged manifest. The configuration recipe above always pins `manifest_path`,
-so the export compares the pinned file's SHA-256 with the bytes of the manifest
-it loaded: a pin with the same bytes as that default, wherever it lives, needs
-no `--manifest`; for a pin with other bytes, pass that file as `--manifest`. A
+so the export compares the pinned file's SHA-256 with the digest of the exact
+bytes the fleet loader parsed. Replacing the file cannot change a cached
+manifest's digest. A pin with the same bytes as the default needs no
+`--manifest`. For a pin with other bytes, pass that file as `--manifest`. A
 leading `~` in a pin is expanded as the supervisor's manifest loader expands
 it, but against the exporting process's `HOME`: run the export with the
 supervisor's `HOME`, or a `~` pin names another file. A pin whose bytes differ, or one that is relative, unreadable, not a
