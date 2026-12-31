@@ -188,6 +188,15 @@ def test_complete_legacy_audits_and_required_aggregate_are_preserved():
     old = yaml.safe_load(raw)
     current = yaml.safe_load(WORKFLOW.read_text())
     assert current["jobs"]["candidate-contracts"] == old["jobs"]["candidate-contracts"]
+    # Only migrate the two archived trusted refs. Check the exact replacement
+    # in both jobs via the workflow contract and the queue policy below.
+    for job in ("fleet-audit", "verified-fleet"):
+        for step in old["jobs"][job]["steps"]:
+            if step.get("with", {}).get("path") == "fleet/trusted-claw":
+                step["with"]["ref"] = (
+                    "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha "
+                    "|| github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+                )
     old_public = old["jobs"]["fleet-audit"]
     public = current["jobs"]["fleet-audit"]
     assert {k: v for k, v in public.items() if k != "steps"} == {k: v for k, v in old_public.items() if k != "steps"}

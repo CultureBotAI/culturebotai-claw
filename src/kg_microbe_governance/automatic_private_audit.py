@@ -149,7 +149,7 @@ def parent_binding(
         head_repository_id = pr["head"].get("repo", {}).get("id")
         check(
             manual.positive(head_repository_id)
-            and base == main
+            and manual.is_sha(base)
             and pr["head"]["sha"] == source
             and manual.is_sha(pr.get("merge_commit_sha"))
         )
@@ -161,8 +161,18 @@ def parent_binding(
             commit.get("sha") == tested
             and isinstance(parents, list)
             and len(parents) == 2
-            and [row.get("sha") for row in parents] == [base, source]
+            and [row.get("sha") for row in parents] == [main, source]
         )
+        # The PR snapshot can lag the tested merge. Keep it in the receipt as
+        # metadata only, and require GitHub to prove it precedes current main.
+        if base != main:
+            comparison = public.get(
+                f"/repos/{manual.CONTROL}/compare/{base}...{main}?per_page=1"
+            )
+            check(
+                comparison.get("status") == "ahead"
+                and comparison.get("merge_base_commit", {}).get("sha") == base
+            )
     elif event == "merge_group":
         check(run["head_branch"].startswith("gh-readonly-queue/main/"))
         ref = public.get(f"/repos/{manual.CONTROL}/git/ref/heads/{run['head_branch']}")

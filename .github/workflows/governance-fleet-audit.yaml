@@ -37,15 +37,13 @@ jobs:
           path: control
           persist-credentials: false
 
-      # Pull requests use their exact protected-base commit as the trusted audit
-      # runner, merge groups use their exact base SHA, main pushes use their
-      # triggering commit, and schedules/manual
-      # runs use main even if workflow_dispatch selected another candidate ref.
-      # A downstream pin never selects executable audit or install code.
+      # A PR's recorded base can lag its tested merge. Install from protected
+      # main and verify the merge parents independently. Main pushes use their
+      # triggering commit and merge groups still use the queue base.
       - name: Check out trusted claw revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || 'main' }}
+          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || 'refs/heads/main' }}
           path: fleet/trusted-claw
           fetch-depth: 0
           persist-credentials: false
@@ -460,7 +458,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || 'main' }}
+          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || 'refs/heads/main' }}
           path: fleet/trusted-claw
           fetch-depth: 0
           persist-credentials: false

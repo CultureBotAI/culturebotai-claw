@@ -167,6 +167,36 @@ def verify(public, source):
     )
 
 
+@pytest.mark.parametrize("recorded", [True, False])
+def test_older_pr_snapshot_needs_current_merge_and_proven_ancestry(source, recorded):
+    public = MetadataAPI(source)
+    old = "b" * 40
+    public.pr["base"]["sha"] = public.parent["pull_requests"][0]["base"]["sha"] = old
+    if not recorded:
+        public.parent["pull_requests"] = []  # The run in #1225 used commit associations.
+    compare = f"/repos/{manual.CONTROL}/compare/{old}...{MAIN}?per_page=1"
+    proof = {"status": "ahead", "merge_base_commit": {"sha": old}}
+    get = public.get
+    public.get = lambda path: proof if path == compare else get(path)
+
+    bound = binding(public)
+    assert bound["base_sha"] == old  # Keep the snapshot as data in the receipt.
+    assert bound["protected_main_sha"] == MAIN
+    assert bound["checkout_sha"] == MERGE and bound["source_head"] == HEAD
+    assert auto.parent_binding(public, PARENT, ATTEMPT) == bound  # Protected preflight.
+
+    public.merge["parents"][0]["sha"] = old
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+    public.merge["parents"][0]["sha"] = MAIN
+    proof["merge_base_commit"]["sha"] = HEAD
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+    proof.update(merge_base_commit={"sha": old}, status="diverged")
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+
+
 def test_fork_pr_empty_run_association_uses_exact_commit_association_not_branch_guess(
     source,
 ):

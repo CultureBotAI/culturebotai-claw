@@ -82,8 +82,11 @@ checkouts.
 An auxiliary checkout must name a literal 40-character commit, with two
 exceptions:
 
-- **claw's own trusted audit base:** `fleet/trusted-claw` at the event's base
-  commit.
+- **Claw's fleet audit** uses `fleet/trusted-claw` at protected `refs/heads/main`
+  for PRs, schedules and manual runs, the triggering SHA for main pushes and the
+  queue base for merge groups. A PR's recorded base may lag only if GitHub proves
+  it is an ancestor of main and the tested merge has exactly current main and the
+  PR head as its parents, in that order.
 - **A claw checkout at a step output** (`${{ steps.<id>.outputs.ref }}`), only
   when the whole workflow file is byte-identical to a claw-governed workflow
   artifact.
