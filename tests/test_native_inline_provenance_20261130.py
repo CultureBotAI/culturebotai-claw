@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -87,3 +88,102 @@ def test_absent_category_does_not_hide_invalid_existing_entry(tmp_path, kind):
         (workspace / "notes").write_bytes(b"not a directory")
     with pytest.raises(ValueError, match="symlink" if kind == "symlink" else "directory"):
         MODULE.capture(raw, workspace, tmp_path / "capture")
+
+
+@pytest.fixture
+def capture_inputs(tmp_path):
+    raw, workspace = tmp_path / "raw", tmp_path / "work"
+    raw.mkdir()
+    (workspace / "outputs").mkdir(parents=True)
+    events = [
+        {"timestamp": "01", "payload": {"id": "fixture"}},
+        {"timestamp": "02", "payload": {"type": "custom_tool_call", "name": "exec",
+                                        "input": 'tools.exec_command({cmd:"fixture"})'}},
+    ]
+    (raw / "fixture-rollout.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+    return raw, workspace
+
+
+@pytest.mark.parametrize("where", ["raw", "raw-subdir", "workspace", "outputs", "case-alias"])
+def test_capture_refuses_either_input_before_creating_output(capture_inputs, where):
+    raw, workspace = capture_inputs
+    (raw / "nested").mkdir()
+    parent = {"raw": raw, "raw-subdir": raw / "nested", "workspace": workspace,
+              "outputs": workspace / "outputs", "case-alias": workspace.with_name("WORK")}[where]
+    if where == "case-alias" and not parent.exists():
+        pytest.skip("case-sensitive volume")
+    output = parent / "capture"
+    with pytest.raises(ValueError, match="outside both inputs"):
+        MODULE.capture(raw, workspace, output)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("kind", ["checkout", "gitfile", "ignored", "metadata", "bare", "broken-marker"])
+def test_capture_refuses_git_storage_before_creating_output(capture_inputs, tmp_path, kind):
+    raw, workspace = capture_inputs
+    root = tmp_path / "repository"
+    if kind == "broken-marker":
+        root.mkdir()
+        (root / ".git").symlink_to(tmp_path / "absent")
+    else:
+        options = {"bare": ["--bare"], "gitfile": ["--separate-git-dir", str(tmp_path / "metadata")]}
+        subprocess.run(["git", "init", "-q", *options.get(kind, []), str(root)], check=True)
+    parent = root / ".git" if kind == "metadata" else root / "nested"
+    parent.mkdir(exist_ok=True)
+    if kind == "ignored":
+        (root / ".gitignore").write_text("nested/\n")
+    output = parent / "private"
+    with pytest.raises(ValueError, match="outside Git"):
+        MODULE.capture(raw, workspace, output)
+    assert not output.exists()
+
+
+def test_private_sibling_named_like_input_is_allowed(capture_inputs, tmp_path):
+    raw, workspace = capture_inputs
+    output = tmp_path / "work-private"
+    manifest = MODULE.capture(raw, workspace, output)
+    assert output.stat().st_mode & 0o777 == 0o700
+    assert not manifest["workspace_files"]
+    assert len(manifest["literal_command_candidates"]) == 1
+    assert (output / "command-0001.shell.txt").read_bytes() == b"fixture"
+
+
+def test_capture_refuses_explicit_work_tree_without_git_marker(capture_inputs, tmp_path, monkeypatch):
+    raw, workspace = capture_inputs
+    root = tmp_path / "detached"
+    root.mkdir()
+    metadata = tmp_path / "repository"
+    subprocess.run(["git", "init", "--bare", "-q", str(metadata)], check=True)
+    monkeypatch.setenv("GIT_DIR", str(metadata))
+    monkeypatch.setenv("GIT_WORK_TREE", str(root))
+    output = root / "private"
+    with pytest.raises(ValueError, match="outside Git"):
+        MODULE.capture(raw, workspace, output)
+    assert not output.exists()
+
+
+def test_refuse_before_collecting_private_events(capture_inputs, monkeypatch):
+    raw, workspace = capture_inputs
+    output = workspace / "outputs" / "capture"
+    monkeypatch.setattr(MODULE, "collect", lambda _: pytest.fail("read events before checking output"))
+    with pytest.raises(ValueError, match="outside both inputs"):
+        MODULE.capture(raw, workspace, output)
+    assert not output.exists()
+
+
+def test_git_marker_appearing_during_collection_stops_publication(capture_inputs, tmp_path, monkeypatch):
+    raw, workspace = capture_inputs
+    parent = tmp_path / "private"
+    parent.mkdir()
+    output = parent / "capture"
+    collect = MODULE.collect
+
+    def add_checkout(directory):
+        result = collect(directory)
+        (parent / ".git").mkdir()
+        return result
+
+    monkeypatch.setattr(MODULE, "collect", add_checkout)
+    with pytest.raises(ValueError, match="outside Git"):
+        MODULE.capture(raw, workspace, output)
+    assert not output.exists()

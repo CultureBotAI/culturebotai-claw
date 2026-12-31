@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -89,13 +90,43 @@ def collect(raw_dir: Path) -> tuple[list[dict], list[dict]]:
     return streams, commands
 
 
-def capture(raw_dir: Path, workspace: Path, output: Path) -> dict:
-    if raw_dir.resolve(strict=True) != raw_dir or workspace.resolve(strict=True) != workspace:
-        raise ValueError("input roots must be absolute real directories")
-    if output.parent.resolve(strict=True) != output.parent or output.is_symlink() or output.exists():
+def _present(path: Path) -> bool:
+    """Count dangling links as markers and propagate inspection failures."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _private_output(raw_dir: Path, workspace: Path, output: Path) -> None:
+    if output.parent.resolve(strict=True) != output.parent or _present(output):
         raise ValueError("output must be a new directory under a real existing parent")
+
+    # The leaf is fresh. Compare existing ancestors by identity so that volume
+    # aliases and case differences cannot hide an input or explicit worktree.
+    explicit = [Path(os.environ[key]).resolve(strict=True)
+                for key in ("GIT_WORK_TREE", "GIT_DIR") if os.environ.get(key)]
+    for parent in output.parents:
+        if parent.samefile(raw_dir) or parent.samefile(workspace):
+            raise ValueError("private capture must be outside both inputs")
+        # Reject whole checkouts (including ignored paths), gitfiles, bare
+        # repositories and detached worktree metadata without running Git.
+        metadata = _present(parent / "HEAD") and (
+            _present(parent / "commondir") or (_present(parent / "objects") and _present(parent / "refs"))
+        )
+        if _present(parent / ".git") or metadata or any(parent.samefile(path) for path in explicit):
+            raise ValueError("private capture must be outside Git worktrees and metadata")
+
+
+def capture(raw_dir: Path, workspace: Path, output: Path) -> dict:
+    if any(root.resolve(strict=True) != root or not root.is_dir() for root in (raw_dir, workspace)):
+        raise ValueError("input roots must be absolute real directories")
+    _private_output(raw_dir, workspace, output)
     streams, commands = collect(raw_dir)
     started = datetime.now(timezone.utc).isoformat()
+    # Reading the frozen streams can take time. Recheck immediately before creation.
+    _private_output(raw_dir, workspace, output)
     output.mkdir(mode=0o700)
     manifest = {"schema": "native-inline-source-capture/v2", "started_at_utc": started,
                 "raw_dir": str(raw_dir), "workspace": str(workspace), "streams": streams,

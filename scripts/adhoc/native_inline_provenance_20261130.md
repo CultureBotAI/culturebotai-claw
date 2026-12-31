@@ -13,6 +13,15 @@ implementation, a substitute execution receipt, or a provider executor. It reads
 explicitly copied native streams and an owned workspace; it has no subprocess,
 JavaScript evaluation, network, replay, approval or Git-operation path.
 
+## Current destination requirements
+
+Use a fresh private directory with an existing real parent outside both the
+frozen stream directory and the workspace. The helper checks the ancestors
+before reading streams and again before creating the directory. It refuses
+Git worktrees, including ignored paths, and Git metadata. The historical
+storage location below describes an earlier run. Choose a separate directory
+outside the checkout for new captures.
+
 ## Exact private source and input/output provenance
 
 The owned repository retains the original sources under
@@ -109,12 +118,12 @@ separate audits; preserving their producer code does not approve their content.
 | Parent command-event snapshot | `127e7d9a1578fec0a99205882afe490d8f58ad01cba45ca2f881d8f6a0e10ed6` |
 | Parent native rollout snapshot | `6f37211540e343a961a5015426fc686d612ac7e6f1407e99d44193f58998abca` |
 | Source/linkage/current-file-pin manifest | `8a4ee8a3a0753bc13155b11f83d95e2d14e02ac32e3f5de6fe08cd63b91281b1` |
-| Maintained v2 capture program actually used | `3745ae42b466a91df7830a13b2a71d9b67f45554c7a3481b82d3c311293c43e5` |
+| Terminal v2 helper at `aea2787d416d` | `3745ae42b466a91df7830a13b2a71d9b67f45554c7a3481b82d3c311293c43e5` |
 | Complete 649-entry captured-source readback | `eadc500a696437cbfdd8b2cc07b499590c5e133d911e1034126d64065c391fb5` |
 
 ## Validation and limits
 
-Six focused offline test cases verify byte-preserving extraction, refusal to extract
+At `070d8804397a`, six focused offline test cases verified byte-preserving extraction, refusal to extract
 an unquoted or unterminated heredoc, exact native event linkage, exclusion of
 inherited commands, retention of unresolved dynamic calls, partial-line handling,
 and refusal to overwrite a completed capture. An adversarial fixture combines
@@ -152,7 +161,7 @@ scientific computation was repeated.
 | Command-event snapshot | `a0f20231f10e618d5ad791de6aff1cf9b8f501ba902368cb12f45d3fa83f7340` |
 | Native rollout snapshot | `d5ee4689f7b8790f903a150b60f9b804df7d6a2666bb60e8c6d18f4842e622a9` |
 | Source/linkage/current-file-pin manifest | `39bd32b68531c6f70122b86facacb5494520407d8b997fdf96beefca25c25e1c` |
-| Reviewed absent-category capture successor actually used | `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da` |
+| Absent-category helper at `070d8804397a` | `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da` |
 | Complete 194-entry source readback | `b249ce68dea7cc9d3f2c7e07f08cc7240572f3872cb5138c1d1900633aa5fbff` |
 
 A third completed worker's source was separately captured at
@@ -180,7 +189,7 @@ persistence, merge permission or change to scientific thresholds.
 ## Subsequent completed cohort: saved sources and terminal captures
 
 Three further terminal workspaces were captured on 2026-11-30 using the same
-reviewed helper `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da`.
+helper at `070d8804397a` with SHA-256 `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da`.
 Each complete native stream and command-event stream was copied and compared with
 its original. Capture occurred after the corresponding genuine terminal event;
 the observations below are preservation counts, not scientific acceptance.
