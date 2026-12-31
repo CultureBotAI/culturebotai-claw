@@ -1,15 +1,13 @@
-"""Prepare one isolated EdgeMech coordinator from pinned PR metadata.
+"""Archived version of the coordinator helper for EdgeMech issue 228.
 
-Purpose/date/issue: parameterized successor to the private 2026-11-20 restart
-bootstrap, CultureBotAI/EdgeMech#228. Inputs: explicit CLAW root, selected/prior
-PR JSON, request, fresh destination/receipt and branch. Output: one isolated
-clone plus a private actual checkout receipt. Requires config validation and
-explicit --apply; uses RepositorySettings and a short EdgeMech lock. It does not
-launch a worker, answer prompts, merge, or change the canonical checkout.
-Historical source and receipts remain private; see README.md and PROVENANCE.json.
+README.md and PROVENANCE.json document the 2026-11-20 restart and identify
+the private originals. The implementation below is retained for inspection.
 """
-from __future__ import annotations
 
+if __name__ == "__main__":
+    raise SystemExit("Historical record only. See README.md and PROVENANCE.json.")
+
+# Historical implementation, including the former argument parser.
 import argparse
 import hashlib
 import json
@@ -128,14 +126,10 @@ def prepare(*, claw_root: Path, selection_file: Path, prior_selection_file: Path
     return record
 
 
-def main() -> None:
+def _historical_main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("claw-root", "selection-file", "prior-selection-file", "request", "destination", "receipt"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--branch", required=True)
     parser.add_argument("--apply", action="store_true")
     print(json.dumps(prepare(**vars(parser.parse_args())), indent=2))
-
-
-if __name__ == "__main__":
-    main()

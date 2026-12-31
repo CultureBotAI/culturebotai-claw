@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,7 +56,7 @@ def bootstrap(tmp_path, monkeypatch):
     request = tmp_path / "REQUEST.md"
     request.write_text("Explicit test request")
     receipt, destination = tmp_path / "receipt.json", tmp_path / "coordinator"
-    state = {"lease": False, "calls": []}
+    state = {"lease": False}
     repo = SimpleNamespace(is_dirty=lambda **kwargs: False, head=SimpleNamespace(commit=SimpleNamespace(hexsha="c" * 40)))
     target = SimpleNamespace(path=tmp_path / "canonical", expected_repository="CultureBotAI/EdgeMech", open=lambda: repo)
     target.path.mkdir()
@@ -79,7 +81,6 @@ def bootstrap(tmp_path, monkeypatch):
     monkeypatch.setattr(prepare, "LockManager", manager)
 
     def run(argv, cwd=None):
-        state["calls"].append(argv)
         if argv[:2] == ["git", "clone"]:
             assert state["lease"]
             Path(argv[-1]).mkdir()
@@ -110,52 +111,27 @@ def test_prepare_uses_resolved_target_lease_and_actual_receipt(bootstrap):
         prepare.prepare(**options)
 
 
-@pytest.mark.parametrize("field", ["destination", "receipt"])
-@pytest.mark.parametrize("route", ["direct", "parent-link", "dot-dot", "missing-parent", "case-alias"])
-def test_canonical_output_is_refused_before_clone(bootstrap, tmp_path, field, route):
-    options, canonical, state = bootstrap
-    parent = canonical
-    if route == "parent-link":
-        parent = tmp_path / "alias"
-        parent.symlink_to(canonical, target_is_directory=True)
-    elif route == "dot-dot":
-        (tmp_path / "other").mkdir()
-        parent = tmp_path / "other" / ".." / canonical.name
-    elif route == "missing-parent":
-        parent = canonical / "missing"
-    elif route == "case-alias":
-        parent = canonical.with_name(canonical.name.upper())
-        if not parent.exists() or not parent.samefile(canonical):
-            pytest.skip("case-sensitive volume")
-    options[field] = parent / options[field].name
-    with pytest.raises(ValueError, match="outside the canonical checkout"):
-        prepare.prepare(**options)
-    assert not any(cmd[:2] == ["git", "clone"] for cmd in state["calls"])
-    assert not state["lease"]
-    assert not options["destination"].exists()
-    assert not options["receipt"].exists()
-    assert not list(canonical.iterdir())
+def test_archived_cli_writes_nothing(bootstrap, tmp_path):
+    options, _, _ = bootstrap
+    # A Git invocation, even a probe, would leave evidence in the snapshot.
+    git = tmp_path / "git"
+    git.write_text("#!/bin/sh\n: > git-invoked\nexit 1\n")
+    git.chmod(0o700)
+    env = {"PATH": str(tmp_path), "HOME": str(tmp_path), "PYTHONPATH": str(ROOT / "src"),
+           "OPENCLAW_WORKSPACE": str(tmp_path / "workspace"), "TMPDIR": str(tmp_path)}
+    former_args = ["--apply"]
+    for key, value in options.items():
+        if key != "apply":
+            former_args.extend(["--" + key.replace("_", "-"), str(value)])
 
+    def snapshot():
+        return {p.relative_to(tmp_path): p.read_bytes() if p.is_file() else None
+                for p in tmp_path.rglob("*")}
 
-def test_check_receipt_again_if_parent_changes_during_clone(bootstrap, tmp_path, monkeypatch):
-    options, canonical, state = bootstrap
-    parent = tmp_path / "private"
-    parent.mkdir()
-    link = tmp_path / "alias"
-    link.symlink_to(parent, target_is_directory=True)
-    options["receipt"] = link / "receipt.json"
-    run = prepare.run
-
-    def retarget(argv, cwd=None):
-        result = run(argv, cwd)
-        if argv[:2] == ["git", "clone"]:
-            link.unlink()
-            link.symlink_to(canonical, target_is_directory=True)
-        return result
-
-    monkeypatch.setattr(prepare, "run", retarget)
-    with pytest.raises(ValueError, match="outside the canonical checkout"):
-        prepare.prepare(**options)
-    assert not state["lease"]
-    assert options["destination"].is_dir()
-    assert not list(canonical.iterdir())
+    before = snapshot()
+    for args in (former_args, [], ["--help"], ["--apply"]):
+        result = subprocess.run([sys.executable, "-B", "-s", DIRECTORY / "prepare_coordinator.py", *args],
+                                env=env, cwd=tmp_path, capture_output=True, text=True, timeout=10)
+        assert snapshot() == before
+        assert result.returncode == 1 and not result.stdout
+        assert result.stderr == "Historical record only. See README.md and PROVENANCE.json.\n"
