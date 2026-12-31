@@ -34,6 +34,7 @@ import os
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -50,8 +51,49 @@ _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*
 MAX_LINKS = 40
 
 
+class _Problem(Enum):
+    LINKS = f"passes through more than {MAX_LINKS} links"
+    MECH = "is within the Mech checkout"
+    CLAW = "is within the claw checkout"
+    CHECKOUT = "is within the checkout"
+    GIT = "is within a git checkout"
+    OBJECT = "must be an object"
+    REQUIRED = "{field} must be nonempty text"
+    SELECTION = "selected must be true or false"
+    REFERENCE = "reference must be PMID:<number> or a DOI"
+    KIND = f"kind must be one of {', '.join(KINDS)}"
+    MEDIA = "media_type must be a type/subtype media type"
+    DIGEST = "sha256 must be 64 lowercase hexadecimal digits"
+    RELATIVE = "path must be absolute"
+    NORMAL = "path must be normalized"
+    ABSENT = "no file at the mapped path"
+    UNREADABLE = "the mapped file cannot be read"
+    MISMATCH = "the mapped file does not hash to the entry's sha256"
+    DUPLICATE = "source map contains a duplicate JSON member"
+    JSON = "source map cannot be read as JSON"
+    DOCUMENT = "source map must be a JSON object"
+    VERSION = f"source map schema_version must be {SCHEMA_VERSION}"
+    EMPTY = "source map must list at least one entry"
+    CHOICE = "source map: {total} entries, {selected} of them selected; select exactly one"
+
+
 class SourceMapError(EvidenceError):
-    """The source map cannot be used as it stands, so nothing is compared."""
+    """Only a known problem and its constrained fields may reach the command."""
+
+    def __init__(self, problem: _Problem, *, entry: int = 0, field: str = "",
+                 what: str = "", total: int = 0, selected: int = 0) -> None:
+        if (not isinstance(problem, _Problem) or any(type(n) is not int for n in (entry, total, selected))
+                or (field and field not in REQUIRED)):
+            super().__init__("source map is invalid")
+            return
+        message = problem.value.format(field=field, total=total, selected=selected)
+        if what:
+            label = what if what in ("output directory", "source map") else "path"
+            message = f"{label} {message}"
+        if entry:
+            separator = " " if problem is _Problem.OBJECT else ": "
+            message = f"source map entry {entry}{separator}{message}"
+        super().__init__(message)
 
 
 @dataclass(frozen=True)
@@ -99,7 +141,7 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return status.st_dev, status.st_ino
 
 
-def _places(path: Path, what: str) -> Iterator[Path]:
+def _places(path: Path, what: str, entry: int) -> Iterator[Path]:
     """Every directory `path` could be said to lie in, the path itself included.
 
     That is each ancestor of the path as written, of every link it passes
@@ -114,13 +156,13 @@ def _places(path: Path, what: str) -> Iterator[Path]:
             break
         hop = hop.parent / os.readlink(hop)
     else:
-        raise SourceMapError(f"{what} passes through more than {MAX_LINKS} links")
+        raise SourceMapError(_Problem.LINKS, what=what, entry=entry)
     resolved = path.resolve()
     yield resolved
     yield from resolved.parents
 
 
-def refuse_inside(path: Path, roots: Mapping[str, Path], what: str) -> None:
+def refuse_inside(path: Path, roots: Mapping[str, Path], what: str, *, entry: int = 0) -> None:
     """Raise if `path` lies inside any named root or inside any git checkout.
 
     Containment is decided by identity, not by spelling: the device and inode
@@ -132,14 +174,14 @@ def refuse_inside(path: Path, roots: Mapping[str, Path], what: str) -> None:
     `.git` directory, or the `.git` file of a worktree or submodule) is a
     checkout too, whatever repository it belongs to, and is refused as well.
     """
-    places = list(dict.fromkeys(_places(path, what)))
+    places = list(dict.fromkeys(_places(path, what, entry)))
     identities = {_identity(place) for place in places} - {None}
     for name, root in roots.items():
         if _identity(root) in identities:
-            label = name if name in {"Mech checkout", "claw checkout"} else "checkout"
-            raise SourceMapError(f"{what} is within the {label}")
+            problem = {"Mech checkout": _Problem.MECH, "claw checkout": _Problem.CLAW}.get(name, _Problem.CHECKOUT)
+            raise SourceMapError(problem, what=what, entry=entry)
     if any(os.path.lexists(place / ".git") for place in places):
-        raise SourceMapError(f"{what} is within a git checkout")
+        raise SourceMapError(_Problem.GIT, what=what, entry=entry)
 
 
 def file_sha256(path: Path) -> str:
@@ -151,41 +193,40 @@ def file_sha256(path: Path) -> str:
 
 
 def _entry(raw: object, number: int, roots: Mapping[str, Path]) -> tuple[SourceEntry, bool]:
-    where = f"source map entry {number}"
     if not isinstance(raw, dict):
-        raise SourceMapError(f"{where} must be an object")
+        raise SourceMapError(_Problem.OBJECT, entry=number)
     for name in REQUIRED:
         value = raw.get(name)
         if not isinstance(value, str) or not value.strip():
-            raise SourceMapError(f"{where}: {name} must be nonempty text")
+            raise SourceMapError(_Problem.REQUIRED, entry=number, field=name)
     selected = raw.get("selected", False)
     if not isinstance(selected, bool):
-        raise SourceMapError(f"{where}: selected must be true or false")
+        raise SourceMapError(_Problem.SELECTION, entry=number)
     reference = normalize_reference(raw["reference"])
     if reference is None:
-        raise SourceMapError(f"{where}: reference must be PMID:<number> or a DOI")
+        raise SourceMapError(_Problem.REFERENCE, entry=number)
     if raw["kind"] not in KINDS:
-        raise SourceMapError(f"{where}: kind must be one of {', '.join(KINDS)}")
+        raise SourceMapError(_Problem.KIND, entry=number)
     if not _MEDIA_TYPE.fullmatch(raw["media_type"]):
-        raise SourceMapError(f"{where}: media_type must be a type/subtype media type")
+        raise SourceMapError(_Problem.MEDIA, entry=number)
     if not _SHA256.fullmatch(raw["sha256"]):
-        raise SourceMapError(f"{where}: sha256 must be 64 lowercase hexadecimal digits")
+        raise SourceMapError(_Problem.DIGEST, entry=number)
     path = Path(raw["path"])
     if not path.is_absolute():
-        raise SourceMapError(f"{where}: path must be absolute")
+        raise SourceMapError(_Problem.RELATIVE, entry=number)
     if str(path) != raw["path"] or ".." in path.parts:
-        raise SourceMapError(f"{where}: path must be normalized")
+        raise SourceMapError(_Problem.NORMAL, entry=number)
     try:
-        refuse_inside(path, roots, f"{where}: path")
+        refuse_inside(path, roots, "path", entry=number)
         if not path.is_file():
-            raise SourceMapError(f"{where}: no file at the mapped path")
+            raise SourceMapError(_Problem.ABSENT, entry=number)
         actual = file_sha256(path)
     except SourceMapError:
         raise
     except (OSError, ValueError, RuntimeError):
-        raise SourceMapError(f"{where}: the mapped file cannot be read") from None
+        raise SourceMapError(_Problem.UNREADABLE, entry=number) from None
     if actual != raw["sha256"]:
-        raise SourceMapError(f"{where}: the mapped file does not hash to the entry's sha256")
+        raise SourceMapError(_Problem.MISMATCH, entry=number)
     entry = SourceEntry(reference, path, raw["sha256"], raw["kind"], raw["media_type"].lower(), raw["rights"])
     return entry, selected
 
@@ -195,7 +236,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise SourceMapError("source map contains a duplicate JSON member")
+            raise SourceMapError(_Problem.DUPLICATE)
         result[key] = value
     return result
 
@@ -211,15 +252,15 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
     except SourceMapError:
         raise
     except (OSError, ValueError, RecursionError):
-        raise SourceMapError("source map cannot be read as JSON") from None
+        raise SourceMapError(_Problem.JSON) from None
     if not isinstance(document, dict):
-        raise SourceMapError("source map must be a JSON object")
+        raise SourceMapError(_Problem.DOCUMENT)
     version = document.get("schema_version")
     if type(version) is not int or version != SCHEMA_VERSION:
-        raise SourceMapError(f"source map schema_version must be {SCHEMA_VERSION}")
+        raise SourceMapError(_Problem.VERSION)
     raw_entries = document.get("entries")
     if not isinstance(raw_entries, list) or not raw_entries:
-        raise SourceMapError("source map must list at least one entry")
+        raise SourceMapError(_Problem.EMPTY)
     unread = sum(key not in ("schema_version", "entries") for key in document)
     candidates: dict[str, list[tuple[SourceEntry, bool]]] = {}
     for number, raw in enumerate(raw_entries, start=1):
@@ -233,8 +274,7 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
             continue
         picked = [entry for entry, selected in found if selected]
         if len(picked) != 1:
-            raise SourceMapError(f"source map: {len(found)} entries, {len(picked)} of them selected; "
-                                 "select exactly one")
+            raise SourceMapError(_Problem.CHOICE, total=len(found), selected=len(picked))
         chosen[reference] = picked[0]
     inputs = tuple(entry.path for group in candidates.values() for entry, _ in group)
     return SourceMap(chosen, len(raw_entries), unread, (path, *inputs))

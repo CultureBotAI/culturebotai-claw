@@ -255,8 +255,23 @@ def parse_worker_output(text: str, jobs: Sequence[Job], version: str) -> SourceR
     return SourceRun(public_header(lines[0]), results, characters)
 
 
+_TIMEOUT = f"--worker-timeout must be more than 0 and at most {WORKER_TIMEOUT_MAX:g} seconds"
+_UNKNOWN = "unknown Mech"
+_DISABLED = "evidence validation is not enabled, so the gate selects nothing"
+_WITHHELD = "check failed, details withheld"
+
+
 class _PublicError(EvidenceError):
-    """Only fixed command diagnostics and validated worker refusals."""
+    """Construct diagnostics from fixed messages or validated worker fields."""
+
+    def __init__(self, message: str = "", *, worker_exit: int | None = None, refusal: str = "") -> None:
+        if type(worker_exit) is int:
+            detail = (PREFIX + refusal if safe_refusal(refusal)
+                      else "no message of its own on stderr; any other output there is withheld")
+            super().__init__(f"source check worker exited {worker_exit}: {detail}")
+        else:
+            super().__init__(message if type(message) is str and message in (_TIMEOUT, _UNKNOWN, _DISABLED)
+                             else _WITHHELD)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -267,9 +282,8 @@ class _Parser(argparse.ArgumentParser):
 def _worker_failure(code: int, stderr: str) -> EvidenceError:
     for line in stderr.splitlines():
         if line.startswith(PREFIX) and safe_refusal(line[len(PREFIX):]):
-            return _PublicError(f"source check worker exited {code}: {line}")
-    return _PublicError(f"source check worker exited {code}: no message of its own on stderr; "
-                        "any other output there is withheld")
+            return _PublicError(worker_exit=code, refusal=line[len(PREFIX):])
+    return _PublicError(worker_exit=code)
 
 
 def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None,
@@ -449,14 +463,13 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
     args = parser.parse_args(argv)
     try:
         if not 0 < args.worker_timeout <= WORKER_TIMEOUT_MAX:  # also refuses nan and inf
-            raise _PublicError("--worker-timeout must be more than 0 and at most "
-                                f"{WORKER_TIMEOUT_MAX:g} seconds")
+            raise _PublicError(_TIMEOUT)
         mech = load_fleet_manifest().mechs.get(args.mech)
         if mech is None:
-            raise _PublicError("unknown Mech")
+            raise _PublicError(_UNKNOWN)
         capability = mech.capability(CAPABILITY)
         if capability is None or not capability.is_enabled:
-            raise _PublicError("evidence validation is not enabled, so the gate selects nothing")
+            raise _PublicError(_DISABLED)
         config = EvidenceConfig.from_settings(capability.settings)
         target = RepositoryTarget(mech.key, args.root.expanduser().resolve(), mech.github)
         revision = target.open().head.commit.hexsha
@@ -474,12 +487,14 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
         write_reports(output, f"evidence_source_check_{mech.key}", render(summary),
                       inputs=source_map.input_paths)
     except (SourceMapError, _PublicError) as exc:
-        print(f"evidence source check: {exc}", file=sys.stderr)
+        # A subclass may override __str__ with arbitrary private text.
+        detail = str(exc) if type(exc) in (SourceMapError, _PublicError) else _WITHHELD
+        print(f"evidence source check: {detail}", file=sys.stderr)
         return 2
     except Exception:
         # The underlying path, JSON, loader and matcher errors may all contain
         # private data. Never interpolate their messages, types or tracebacks.
-        print("evidence source check: check failed; details withheld", file=sys.stderr)
+        print(f"evidence source check: {_WITHHELD}", file=sys.stderr)
         return 2
     items, compared = summary["items"], summary["items"]["compared"]
     print(f"{mech.key} at {revision}: {items['quote_bearing']} quote-bearing items; "

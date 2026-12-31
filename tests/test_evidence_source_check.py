@@ -875,7 +875,7 @@ PRIVATE = "CedarPrivateProbe"
     "success", "real-worker", "header", "unknown-reason", "unknown-format", "uncited",
     "no-map", "long-map", "not-json", "duplicate-key", "bad-utf8", "long-article", "no-article",
     "wrong-digest", "read-error", "map-error", "invalid-kind", "duplicate-choice",
-    "worker-error", "forged-worker-line", "bad-result", "write-error", "long-output",
+    "worker-error", "forged-worker-line", "bad-result", "map-exception", "command-exception", "write-error", "long-output",
 ])
 def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, capfd, caplog, case, request):
     """Check all channels together, including errors with plausible worker prefixes."""
@@ -933,6 +933,13 @@ def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, c
         script = f"import sys; sys.stderr.write('source check worker: {PRIVATE}'); sys.exit(2)"
         monkeypatch.setattr(source_check, "worker_command", lambda *a: [sys.executable, "-I", "-c", script])
         matcher = None
+    elif case == "map-exception":
+        def map_failure(*args):
+            raise SourceMapError(PRIVATE)
+        monkeypatch.setattr(source_check, "load_source_map", map_failure)
+    elif case == "command-exception":
+        def matcher(jobs):
+            raise source_check._PublicError(PRIVATE)
     elif case == "bad-result":
         def matcher(jobs):
             raise EvidenceError(PRIVATE)
