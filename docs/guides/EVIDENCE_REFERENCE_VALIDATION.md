@@ -353,12 +353,11 @@ printed. Libraries can write text from the file they read to the console: the
 validator's PDF reader logs raw bytes of the page it could not parse. So the
 worker disables logging, ignores warnings and points its standard output and
 error descriptors at the null device before importing the validator, and
-writes its own lines through duplicates of the original descriptors. Every
-line the worker writes to stderr starts with `source check worker: `, and when
-the worker fails the command prints only such a line; anything else on the
-worker's stderr, uv's output included, is withheld. An error the worker
-does not expect is reported by its class name alone, because its message or
-traceback could quote the file or the quote. The command exits 0
+writes its own lines through duplicates of the original descriptors. The
+caller accepts only fixed refusal formats after the worker prefix. Diagnostic
+fields can include an entry or line number and a controlled reason. Paths,
+map values, parser messages, library output and unexpected exception details
+are withheld. The command exits 0
 for any counts and 2 when it cannot stand behind them.
 
 `tests/test_evidence_source_check.py` runs the worker under the validator the

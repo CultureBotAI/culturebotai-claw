@@ -47,7 +47,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import yaml
 
@@ -72,14 +72,13 @@ from kg_microbe_evidence.replay import (
     unreadable_records,
     worker_command,
 )
-from kg_microbe_evidence.source_map import SourceMap, load_source_map, refuse_inside
-from kg_microbe_fleet import FleetManifestError, UniqueKeySafeLoader, load_fleet_manifest
+from kg_microbe_evidence.source_check_worker import PREFIX, safe_refusal
+from kg_microbe_evidence.source_map import SourceMap, SourceMapError, load_source_map, refuse_inside
+from kg_microbe_fleet import UniqueKeySafeLoader, load_fleet_manifest
 from kg_microbe_fleet.roots import claw_root
-from plugins.repository_settings import RepositoryConfigurationError, RepositoryTarget
+from plugins.repository_settings import RepositoryTarget
 
 WORKER = Path(__file__).with_name("source_check_worker.py")
-# The start of every stderr line the worker writes itself (`source_check_worker.PREFIX`).
-WORKER_PREFIX = "source check worker: "
 STATUSES = ("match", "no_match", "not_compared")
 # Each evidence item's class; only `attempted` items have a private verdict.
 SCOPES = ("no_quote", "no_gate_reference", "not_in_source_map", "attempted")
@@ -247,13 +246,30 @@ def parse_worker_output(text: str, jobs: Sequence[Job], version: str) -> SourceR
     return SourceRun(lines[0], results, characters)
 
 
+class _PublicError(EvidenceError):
+    """Only fixed command diagnostics and validated worker refusals."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        self.exit(2, "evidence source check: invalid arguments (see --help)\n")
+
+
+def _worker_failure(code: int, stderr: str) -> EvidenceError:
+    for line in stderr.splitlines():
+        if line.startswith(PREFIX) and safe_refusal(line[len(PREFIX):]):
+            return _PublicError(f"source check worker exited {code}: {line}")
+    return _PublicError(f"source check worker exited {code}: no message of its own on stderr; "
+                        "any other output there is withheld")
+
+
 def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None,
                timeout: float = WORKER_TIMEOUT) -> Matcher:
     """Compare through the worker in the replay harness's separate uv environment.
 
     `run_worker` gives the worker a process group of its own and kills the
     group after `timeout` seconds or on an interrupt. If the worker fails, only
-    a stderr line starting with `WORKER_PREFIX` is shown: the worker writes
+    a recognized refusal with the worker prefix is shown: the worker writes
     nothing else there, and anything else (uv's output, or a library's, which
     can quote the file read) is withheld.
     """
@@ -264,7 +280,7 @@ def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None,
         with tempfile.TemporaryDirectory(prefix="evidence-source-check-") as directory:
             stdout = run_worker(worker_command(version, python, WORKER), payload, cwd=directory,
                                 env=environment, timeout=timeout, label="source check worker",
-                                prefix=WORKER_PREFIX)
+                                failure=_worker_failure)
         return parse_worker_output(stdout, jobs, version)
     return match
 
@@ -416,7 +432,7 @@ def write_outputs(rendered: Mapping[str, str], output: Path, mech: str) -> None:
 
 
 def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = _Parser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--mech", required=True)
     parser.add_argument("--root", type=Path, required=True,
                         help="exact Mech checkout, with origin identity verified")
@@ -432,14 +448,14 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
     args = parser.parse_args(argv)
     try:
         if not 0 < args.worker_timeout <= WORKER_TIMEOUT_MAX:  # also refuses nan and inf
-            raise EvidenceError("--worker-timeout must be more than 0 and at most "
+            raise _PublicError("--worker-timeout must be more than 0 and at most "
                                 f"{WORKER_TIMEOUT_MAX:g} seconds")
         mech = load_fleet_manifest().mechs.get(args.mech)
         if mech is None:
-            raise EvidenceError(f"unknown Mech: {args.mech}")
+            raise _PublicError("unknown Mech")
         capability = mech.capability(CAPABILITY)
         if capability is None or not capability.is_enabled:
-            raise EvidenceError(f"{args.mech}: evidence validation is not enabled, so the gate selects nothing")
+            raise _PublicError("evidence validation is not enabled, so the gate selects nothing")
         config = EvidenceConfig.from_settings(capability.settings)
         target = RepositoryTarget(mech.key, args.root.expanduser().resolve(), mech.github)
         revision = target.open().head.commit.hexsha
@@ -455,8 +471,13 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
                    "input_state": "checkout working tree", **summary}
         write_outputs(render(summary), output, mech.key)
-    except (EvidenceError, FleetManifestError, RepositoryConfigurationError, OSError, ValueError) as exc:
+    except (SourceMapError, _PublicError) as exc:
         print(f"evidence source check: {exc}", file=sys.stderr)
+        return 2
+    except Exception:
+        # The underlying path, JSON, loader and matcher errors may all contain
+        # private data. Never interpolate their messages, types or tracebacks.
+        print("evidence source check: check failed; details withheld", file=sys.stderr)
         return 2
     items, compared = summary["items"], summary["items"]["compared"]
     print(f"{mech.key} at {revision}: {items['quote_bearing']} quote-bearing items; "

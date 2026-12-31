@@ -133,7 +133,8 @@ def refuse_inside(path: Path, roots: Mapping[str, Path], what: str) -> None:
     identities = {_identity(place) for place in places} - {None}
     for name, root in roots.items():
         if _identity(root) in identities:
-            raise SourceMapError(f"{what} is within the {name}")
+            label = name if name in {"Mech checkout", "claw checkout"} else "checkout"
+            raise SourceMapError(f"{what} is within the {label}")
     if any(os.path.lexists(place / ".git") for place in places):
         raise SourceMapError(f"{what} is within a git checkout")
 
@@ -160,7 +161,6 @@ def _entry(raw: object, number: int, roots: Mapping[str, Path]) -> tuple[SourceE
     reference = normalize_reference(raw["reference"])
     if reference is None:
         raise SourceMapError(f"{where}: reference must be PMID:<number> or a DOI")
-    where = f"{where} ({reference})"
     if raw["kind"] not in KINDS:
         raise SourceMapError(f"{where}: kind must be one of {', '.join(KINDS)}")
     if not _MEDIA_TYPE.fullmatch(raw["media_type"]):
@@ -172,13 +172,15 @@ def _entry(raw: object, number: int, roots: Mapping[str, Path]) -> tuple[SourceE
         raise SourceMapError(f"{where}: path must be absolute")
     if str(path) != raw["path"] or ".." in path.parts:
         raise SourceMapError(f"{where}: path must be normalized")
-    refuse_inside(path, roots, f"{where}: path")
-    if not path.is_file():
-        raise SourceMapError(f"{where}: no file at the mapped path")
     try:
+        refuse_inside(path, roots, f"{where}: path")
+        if not path.is_file():
+            raise SourceMapError(f"{where}: no file at the mapped path")
         actual = file_sha256(path)
-    except OSError as exc:
-        raise SourceMapError(f"{where}: the mapped file cannot be read ({exc.strerror})") from exc
+    except SourceMapError:
+        raise
+    except (OSError, ValueError, RuntimeError):
+        raise SourceMapError(f"{where}: the mapped file cannot be read") from None
     if actual != raw["sha256"]:
         raise SourceMapError(f"{where}: the mapped file does not hash to the entry's sha256")
     entry = SourceEntry(reference, path, raw["sha256"], raw["kind"], raw["media_type"].lower(), raw["rights"])
@@ -193,8 +195,8 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
     """
     try:
         document: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        raise SourceMapError(f"source map cannot be read as JSON: {exc}") from exc
+    except (OSError, ValueError, RecursionError):
+        raise SourceMapError("source map cannot be read as JSON") from None
     if not isinstance(document, dict):
         raise SourceMapError("source map must be a JSON object")
     version = document.get("schema_version")
@@ -216,7 +218,7 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
             continue
         picked = [entry for entry, selected in found if selected]
         if len(picked) != 1:
-            raise SourceMapError(f"{reference}: {len(found)} entries, {len(picked)} of them selected; "
+            raise SourceMapError(f"source map: {len(found)} entries, {len(picked)} of them selected; "
                                  "select exactly one")
         chosen[reference] = picked[0]
     return SourceMap(chosen, len(raw_entries), tuple(sorted(unread)))

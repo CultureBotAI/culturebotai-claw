@@ -198,22 +198,14 @@ def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> Match
 _DECORATION = re.compile(r"^[^\w`'\"(\[<]+")
 
 
-def worker_diagnostic(stderr: str, prefix: str | None = None) -> str:
+def worker_diagnostic(stderr: str) -> str:
     """The line of the worker's stderr that says what went wrong.
 
     uv states its error first and adds hints after it, and the worker's own
     refusal is one line, so this is the first line with a letter or digit in it,
     skipping uv's `warning:` lines and uv's box-drawing decoration. A Python
     traceback states its error last, so after a traceback it is the last line.
-
-    With `prefix`, only a line that starts with it is the worker's own, and the
-    first such line is returned; every other line, uv's and any library's
-    included, is withheld, because a library's line can quote what the worker
-    read. With no such line a fixed message says so.
     """
-    if prefix is not None:
-        own = [line.strip() for line in stderr.splitlines() if line.startswith(prefix)]
-        return own[0] if own else "no message of its own on stderr; any other output there is withheld"
     lines = [_DECORATION.sub("", line.strip()) for line in stderr.splitlines()]
     lines = [line for line in lines if line and not line.startswith("warning:")]
     if not lines:
@@ -261,7 +253,8 @@ def _exit_on_termination() -> dict[int, Any]:
 
 
 def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[str, str],
-               timeout: float, label: str = "replay worker", prefix: str | None = None) -> str:
+               timeout: float, label: str = "replay worker",
+               failure: Callable[[int, str], EvidenceError] | None = None) -> str:
     """Run the worker in a process group of its own and return its stdout.
 
     If it has not finished within `timeout` seconds, the group is killed and the
@@ -274,8 +267,8 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
     cleanup (`_exit_on_termination` says when they do not), and the previous
     handlers are restored when it returns.
 
-    A failure is reported with one line of the worker's stderr, chosen by
-    `worker_diagnostic`; with `prefix`, only a line the worker wrote itself.
+    A private worker supplies its own failure formatter so that arbitrary
+    stderr never reaches a replay diagnostic.
     """
     replaced = _exit_on_termination()
     try:
@@ -296,7 +289,9 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
         for number, handler in replaced.items():
             signal.signal(number, handler)
     if process.returncode:
-        raise EvidenceError(f"{label} exited {process.returncode}: {worker_diagnostic(stderr, prefix)}")
+        if failure is not None:
+            raise failure(process.returncode, stderr)
+        raise EvidenceError(f"{label} exited {process.returncode}: {worker_diagnostic(stderr)}")
     return stdout
 
 

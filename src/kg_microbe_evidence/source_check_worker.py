@@ -17,7 +17,7 @@ device; its JSON lines and its one-line refusal go to duplicates of the
 original two descriptors, and the refusal always starts with `PREFIX`. A
 reader's log line can quote the file it read (the validator's PDF reader logs
 raw content-stream bytes), and the caller shows only lines carrying that
-prefix.
+prefix and matching a fixed refusal format.
 
 A file is read once per run. Its bytes are hashed first, and if the hash is no
 longer the one in the map the run stops. The same bytes then go to the
@@ -74,6 +74,7 @@ import json
 import logging
 import os
 import platform
+import re
 import sys
 import warnings
 from importlib.metadata import version
@@ -255,6 +256,19 @@ def own_streams() -> tuple[TextIO, TextIO]:
     return out, err
 
 
+# A prefix is not evidence that an arbitrary line is safe to print. This
+# grammar is shared with the caller. No free-text component is permitted.
+_REFUSAL = re.compile(
+    r"input line [0-9]+(?: is not a source check job|: the mapped file "
+    r"(?:cannot be read|no longer has the sha256 the map records))"
+    r"|linkml-reference-validator [0-9]+(?:\.[0-9]+)+ is installed; expected [0-9]+(?:\.[0-9]+)+"
+)
+
+
+def safe_refusal(message: str) -> bool:
+    return _REFUSAL.fullmatch(message) is not None
+
+
 def main(argv: list[str] | None = None, *, out: TextIO | None = None, err: TextIO | None = None) -> int:
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
@@ -265,12 +279,13 @@ def main(argv: list[str] | None = None, *, out: TextIO | None = None, err: TextI
     try:
         output = run(args[0], sys.stdin.read().splitlines())
     except WorkerError as exc:
-        print(f"{PREFIX}{exc}", file=err)
+        refusal = str(exc) if safe_refusal(str(exc)) else "worker refused the input"
+        print(f"{PREFIX}{refusal}", file=err)
         return 2
     except Exception as exc:
-        # The message or traceback of an error from the validator or a reader
-        # could quote the article or the quote, so only the class is named.
-        print(f"{PREFIX}unexpected {type(exc).__name__}; its message is withheld", file=err)
+        # Even a dynamically constructed exception class can contain input.
+        kind = "RuntimeError" if type(exc) is RuntimeError else "failure"
+        print(f"{PREFIX}unexpected {kind}; its message is withheld", file=err)
         return 2
     out.write("".join(json.dumps(row, sort_keys=True) + "\n" for row in output))
     return 0

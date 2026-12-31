@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 
 import pytest
@@ -863,3 +864,120 @@ def test_cli_refuses_a_mech_without_the_gate(habitat, tmp_path, capsys):
     root, _, path = habitat
     assert source_check.main(command(root, path, tmp_path / "o", "traitmech"), matcher=never) == 2
     assert "not enabled" in capsys.readouterr().err
+
+
+PRIVATE = "CedarPrivateProbe"
+
+
+@pytest.mark.parametrize("case", [
+    "no-map", "long-map", "not-json", "bad-utf8", "long-article", "no-article",
+    "wrong-digest", "read-error", "map-error", "invalid-kind", "duplicate-choice",
+    "worker-error", "forged-worker-line", "bad-result", "write-error", "long-output",
+])
+def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, capfd, caplog, case):
+    """Check all channels together, including errors with plausible worker prefixes."""
+    from kg_microbe_evidence import source_map as maps
+
+    root, _, _ = habitat
+    folder = tmp_path / PRIVATE
+    folder.mkdir()
+    path = folder / f"{PRIVATE}.json"
+    article = folder / f"{PRIVATE}.txt"
+    article.write_text(f"{PRIVATE} {BODY}")
+    out = tmp_path / f"out-{PRIVATE}"
+    item = entry("PMID:1", article, "text/plain", rights=PRIVATE)
+    item[PRIVATE] = str(article)
+    document = {"schema_version": 1, "entries": [item], str(article): PRIVATE}
+    matcher = FakeMatcher()
+
+    def fault(*args, **kwargs):
+        raise OSError(5, PRIVATE, str(article))
+
+    if case == "long-article":
+        item["path"] = str(folder / (PRIVATE * 40))
+    elif case == "no-article":
+        article.unlink()
+    elif case == "wrong-digest":
+        item["sha256"] = "0" * 64
+    elif case == "read-error":
+        monkeypatch.setattr(maps, "file_sha256", fault)
+    elif case == "map-error":
+        monkeypatch.setattr(source_check, "load_source_map", fault)
+    elif case == "invalid-kind":
+        item.update(reference=f"DOI:10.1/{PRIVATE}", kind=PRIVATE)
+    elif case == "duplicate-choice":
+        item["reference"] = f"DOI:10.1/{PRIVATE}"
+        document["entries"].append(item.copy())
+    elif case == "worker-error":
+        matcher = fault
+    elif case == "forged-worker-line":
+        script = f"import sys; sys.stderr.write('source check worker: {PRIVATE}'); sys.exit(2)"
+        monkeypatch.setattr(source_check, "worker_command", lambda *a: [sys.executable, "-I", "-c", script])
+        matcher = None
+    elif case == "bad-result":
+        def matcher(jobs):
+            raise EvidenceError(PRIVATE)
+    elif case == "write-error":
+        monkeypatch.setattr(source_check.os, "replace", fault)
+    elif case == "long-output":
+        out = folder / (PRIVATE * 40)
+    save(path, document)
+    if case == "no-map":
+        path.unlink()
+    elif case == "long-map":
+        path = folder / (PRIVATE * 40)
+    elif case == "not-json":
+        path.write_text("{" + PRIVATE)
+    elif case == "bad-utf8":
+        path.write_bytes(b"\xff" + PRIVATE.encode())
+
+    status = source_check.main(command(root, path, out), matcher=matcher)
+    stdout, stderr = capfd.readouterr()
+    reports = [] if case == "long-output" or not out.exists() else list(out.iterdir())
+    for channel in (stdout, stderr, caplog.text, *(p.read_text() for p in reports)):
+        assert PRIVATE.casefold() not in channel.casefold()
+    assert status == 2 and stderr and not reports
+
+
+def test_worker_does_not_echo_untrusted_exception_text_or_class(monkeypatch):
+    from kg_microbe_evidence import source_check_worker as worker
+
+    for fault in (worker.WorkerError(PRIVATE), type(PRIVATE, (Exception,), {})(PRIVATE)):
+        def explode(*args):
+            raise fault
+
+        monkeypatch.setattr(worker, "run", explode)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        assert worker.main(["0.10.0"], out=stdout, err=stderr) == 2
+        assert PRIVATE not in stdout.getvalue() + stderr.getvalue()
+
+
+def test_bad_cli_argument_does_not_echo_private_values(capfd):
+    with pytest.raises(SystemExit) as exc:
+        source_check.main(["--worker-timeout", PRIVATE])
+    assert exc.value.code == 2
+    assert PRIVATE not in "".join(capfd.readouterr())
+
+
+@pytest.mark.parametrize("case", ["missing", "bad-path", "hash"])
+def test_map_library_raises_only_safe_errors(setup, tmp_path, case, monkeypatch):
+    from kg_microbe_evidence import source_map as maps
+
+    _, _, roots, path = setup
+    article = tmp_path / PRIVATE
+    article.write_text(BODY)
+    row = entry("PMID:1", article, "text/plain")
+    if case == "missing":
+        path = tmp_path / (PRIVATE + ".json")
+    elif case == "bad-path":
+        row["path"] = str(tmp_path / (PRIVATE * 40))
+    else:
+        def fault(_):
+            raise PermissionError(13, PRIVATE, str(article))
+        monkeypatch.setattr(maps, "file_sha256", fault)
+    if case != "missing":
+        save(path, {"schema_version": 1, "entries": [row]})
+    with pytest.raises(SourceMapError) as exc:
+        load_source_map(path, roots)
+    assert PRIVATE not in "".join(traceback.format_exception(exc.value))
