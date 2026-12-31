@@ -60,10 +60,13 @@ from kg_microbe_evidence import (
     VERDICTS,
     EvidenceConfig,
     EvidenceError,
+    FileId,
     bears_quote,
     iter_evidence,
     normalize,
     parse_cache_text,
+    read_input_bytes,
+    read_input_text,
     validate_corpus,
 )
 from kg_microbe_evidence.reports import write_reports
@@ -119,7 +122,8 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def collect(root: Path, globs: Sequence[str], config: EvidenceConfig) -> tuple[dict[str, Any], list[Pair], list[bool]]:
+def collect(root: Path, globs: Sequence[str], config: EvidenceConfig,
+            opened: set[FileId] | None = None) -> tuple[dict[str, Any], list[Pair], list[bool]]:
     """Run the gate, then recover the quote and abstract of every compared item.
 
     Returns the gate's own report, one pair per compared row (its id is the
@@ -129,10 +133,10 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig) -> tuple[d
     recovered pair must give the gate's verdict. Any difference raises.
     """
     root = root.resolve()
-    report = validate_corpus(root, globs, config)
+    report = validate_corpus(root, globs, config, opened=opened)
     items: dict[str, dict[str, object]] = {}
     for record in sorted({row["record"] for row in report["results"]}):
-        document = yaml.load((root / record).read_text(encoding="utf-8"), Loader=UniqueKeySafeLoader)
+        document = yaml.load(read_input_text(root / record, opened), Loader=UniqueKeySafeLoader)
         items[record] = {location: item for location, item in iter_evidence(document, config.evidence_fields)
                          if config.selects(location)}
     pairs: list[Pair] = []
@@ -149,7 +153,7 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig) -> tuple[d
         quote = first_quote(item, config)
         if _sha256(quote.encode()) != row["quote_sha256"]:
             raise EvidenceError(f"{where}: quote does not hash as the gate recorded")
-        raw = (root / row["cache_path"]).read_bytes()
+        raw = read_input_bytes(root / row["cache_path"], opened)
         if _sha256(raw) != row["cache_sha256"]:
             raise EvidenceError(f"{where}: cache does not hash as the gate recorded")
         kind, identifier = row["reference"].split(":", 1)
@@ -447,7 +451,8 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
         config = EvidenceConfig.from_settings(capability.settings)
         target = RepositoryTarget(mech.key, args.root.expanduser().resolve(), mech.github)
         revision = target.open().head.commit.hexsha
-        report, pairs, quote_bearing = collect(target.path, mech.record_globs, config)
+        opened: set[FileId] = set()
+        report, pairs, quote_bearing = collect(target.path, mech.record_globs, config, opened)
         summary = replay(report, pairs, quote_bearing,
                          matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
@@ -462,7 +467,8 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
             for cache in {row["cache_path"] for row in report["results"] if row["cache_path"]}:
                 yield target.path / cache
 
-        write_reports(args.output_dir, f"evidence_replay_{mech.key}", render(summary), inputs=inputs())
+        write_reports(args.output_dir, f"evidence_replay_{mech.key}", render(summary),
+                      inputs=inputs(), opened=opened)
     except (EvidenceError, FleetManifestError, RepositoryConfigurationError, OSError, ValueError) as exc:
         print(f"evidence replay: {exc}", file=sys.stderr)
         return 2
