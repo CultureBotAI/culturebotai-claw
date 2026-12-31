@@ -188,19 +188,55 @@ def test_complete_legacy_audits_and_required_aggregate_are_preserved():
     old = yaml.safe_load(raw)
     current = yaml.safe_load(WORKFLOW.read_text())
     assert current["jobs"]["candidate-contracts"] == old["jobs"]["candidate-contracts"]
+    # Only migrate the two archived trusted refs. Check the exact replacement
+    # in both jobs via the workflow contract and the queue policy below.
+    for job in ("fleet-audit", "verified-fleet"):
+        for step in old["jobs"][job]["steps"]:
+            if step.get("with", {}).get("path") == "fleet/trusted-claw":
+                step["with"]["ref"] = (
+                    "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+                )
     old_public = old["jobs"]["fleet-audit"]
     public = current["jobs"]["fleet-audit"]
-    assert {k: v for k, v in public.items() if k != "steps"} == {k: v for k, v in old_public.items() if k != "steps"}
-    old_steps = {s.get("name"): s for s in old_public["steps"]}
-    current_steps = {s.get("name"): s for s in public["steps"]}
-    assert current_steps.keys() == old_steps.keys()
-    for name, step in old_steps.items():
-        if step.get("id") != "automatic":
-            assert current_steps[name] == step, name
+    # Only the automatic route can hand off. Keep every legacy step, the
+    # install pins, the candidate contract and the required aggregate intact.
+    assert {k: v for k, v in public.items() if k != "steps"} == {
+        **{k: v for k, v in old_public.items() if k != "steps"},
+        "needs": ["candidate-contracts", "public-first"],
+    }
+    first = current["jobs"]["public-first"]
+    assert first["needs"] == old_public["needs"]
+    assert first["steps"][:4] == public["steps"][:4] == old_public["steps"][:4]
+    assert public["steps"][4]["id"] == "automatic"
+    assert public["steps"][8:] == old_public["steps"][7:]
+    audit, publish = public["steps"][5:7]
+    assert audit["env"] == old_public["steps"][5]["env"]
+    assert {k: v for k, v in publish.items() if k not in {"id", "if"}} == {
+        k: v for k, v in old_public["steps"][6].items() if k != "if"
+    }
     assert current["jobs"]["verified-fleet"]["steps"][:-1] == old["jobs"]["verified-fleet"]["steps"][:-1]
     for key in ("needs", "if", "name", "permissions"):
         assert current["jobs"]["verified-fleet"][key] == old["jobs"]["verified-fleet"][key]
     assert workflow_errors(WORKFLOW.read_text(), ["fleet-audit"]) == []
+
+
+@pytest.mark.parametrize("job", ["public-first", "fleet-audit", "verified-fleet"])
+def test_queue_policy_rejects_using_an_unmerged_predecessor_as_a_producer(job):
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    # Detach the shared YAML anchor so only the selected attempt is mutated.
+    workflow["jobs"][job] = copy.deepcopy(workflow["jobs"][job])
+    trusted, = (
+        step["with"] for step in workflow["jobs"][job]["steps"]
+        if step.get("with", {}).get("path") == "fleet/trusted-claw"
+    )
+    trusted["ref"] = (
+        "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha "
+        "|| github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+    )
+    errors = workflow_errors(yaml.safe_dump(workflow), ["fleet-audit"])
+    assert errors == [f"{job}: auxiliary checkout needs an immutable full commit SHA"]
+    trusted["ref"] = "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+    assert workflow_errors(yaml.safe_dump(workflow), ["fleet-audit"]) == []
 
 
 def test_selector_and_finalizer_compute_identical_mode():
