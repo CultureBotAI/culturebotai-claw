@@ -452,6 +452,39 @@ def test_native_history_marker_alone_does_not_accept_or_retry(setup, monkeypatch
     assert "action" not in supervisor.decide(setup.ledger, setup.observation)
 
 
+@pytest.mark.parametrize("busy", ["native execution is busy", "busy, background, or queued terminal state"])
+def test_waiting_blocker_guide_matches_busy_sweep_with_invalid_review(setup, monkeypatch, busy):
+    from kg_microbe_fleet import load_fleet_manifest
+    from kg_microbe_progress.cycle_status import build_export
+
+    instance = make_instance(setup, monkeypatch, lambda *_: pytest.fail("must not type"))
+    instance.save(setup.target, setup.ledger)
+    supervisor.atomic_json(setup.runtime / "config.json", setup.config)
+    directory = instance.directory(setup.target)
+    setup.observation.update(ready=False, readiness_reason=busy)
+
+    def waiting_code(reason):
+        instance.sweep(apply=False)
+        ledger = json.loads((directory / "ledger.json").read_text())
+        assert (ledger["phase"], ledger["blocked_reason"]) == ("waiting", reason)
+        document, _ = build_export([setup.runtime], manifest=load_fleet_manifest(),
+                                   now=datetime.now(timezone.utc))
+        return document["repositories"][0]["status"]["blocker_code"]
+
+    ordinary = waiting_code(busy)
+    setup.receipt["review"]["remaining_findings"] = 1
+    supervisor.atomic_json(directory / "completion.json", setup.receipt)
+    review_error = "review incomplete, has findings, or does not cover final head"
+    repaired = waiting_code(review_error)
+    assert (ordinary, repaired) == ("agent_busy", "none")
+
+    # The guide's waiting examples must agree with the two observed exports.
+    guide = (Path(__file__).parents[1] / "docs/guides/MECH_SESSION_WORKFLOWS.md").read_text()
+    section = guide.split("## Exporting cycle status", 1)[1].split("\n## ", 1)[0]
+    assert f"| `decide()` | `{busy}` | `{ordinary}` |" in section
+    assert f"| `repair_decision()` | `{review_error}` | `{repaired}` |" in section
+
+
 def test_observe_mode_never_sends_and_archived_receipt_does_not_block_new_stage(setup, monkeypatch):
     instance = make_instance(setup, monkeypatch, lambda *_: pytest.fail("observe must not type"))
     instance.save(setup.target, setup.ledger)

@@ -39,10 +39,9 @@ COUNTERS = (
     "open_prs", "closed_prs", "no_change_goals",
 )
 MAX_INPUT_BYTES = 64 * 1024 * 1024
-# The readiness reasons the supervisor records verbatim as a waiting decision's
-# reason (and so the ledger's blocked_reason) when the agent is busy: the return
-# value of terminal_busy_reason, and observe()'s "native execution is " + the
-# native execution state "busy" (scripts/mech_session_supervisor.py; #1333).
+# decide() records these exact readiness reasons for a busy agent. On a failed
+# receipt check, repair_decision() can instead save the validation error while
+# waiting. Classify the ledger reason only, even if the agent is busy (#1359).
 AGENT_BUSY_REASONS = frozenset({
     "busy, background, or queued terminal state", "native execution is busy",
 })

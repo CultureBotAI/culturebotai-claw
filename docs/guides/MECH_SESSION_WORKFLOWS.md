@@ -417,6 +417,19 @@ while the adversarial review
 and checkout readiness stay required, as the supervisor's receipt validation
 demands. `durability_alert` warns only of an alert the observation reports; a
 missing, uncollected, unknown or invalid observation warns `durability_unverified`.
+
+For a busy agent in `waiting`, `blocker_code` follows the reason saved in the
+ledger. The readiness check records the busy reason directly. If a new,
+unarchived completion receipt fails review validation, the repair decision
+records the receipt error even while the agent is busy. The export reports
+only the code. A code of `none` does not establish readiness.
+
+| Waiting decision | Ledger `blocked_reason` | Exported `blocker_code` |
+|---|---|---|
+| `decide()` | `native execution is busy` | `agent_busy` |
+| `decide()` | `busy, background, or queued terminal state` | `agent_busy` |
+| `repair_decision()` | `review incomplete, has findings, or does not cover final head` | `none` |
+
 `latest_tick` is the supervisor's `status.json` tick. Each sweep saves the ledger
 with a new `last_observed_at`, scans session durability and only then rewrites
 `status.json`, so for part of every sweep `status.json` still holds the previous

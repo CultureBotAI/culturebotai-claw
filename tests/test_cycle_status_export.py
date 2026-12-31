@@ -1980,7 +1980,7 @@ BUSY_SCREEN = "PRIVATE_OUTPUT\n\n  thinking...  (esc to interrupt)\n"
 
 
 def test_agent_busy_derives_from_the_supervisor_decision(tmp_path):
-    # The supervisor's waiting decision carries its readiness reason verbatim:
+    # The supervisor's decide() readiness check records its reason verbatim:
     # terminal_busy_reason's text, or "native execution is " + the native
     # execution state (observe(), SUP:2391-2394). The ledger saves that reason
     # as blocked_reason (SUP:2908-2909). Only these whole reasons are agent_busy.
