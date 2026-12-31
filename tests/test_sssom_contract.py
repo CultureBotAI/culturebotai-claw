@@ -247,6 +247,8 @@ CLAW_ROOT = Path(__file__).resolve().parents[1]
 #: skip, so it fails in both directions and can only shrink: when a Mech
 #: declares its extensions or adds a curie_map, the test says so.
 CORPUS = {
+    "dufmech": ("exports/sssom/dufmech.sssom.tsv", {}),
+    "pathwaymech": ("output/sssom/source_mappings.sssom.tsv", {}),
     "mediaingredientmech": (
         "mappings/ingredient_mappings.sssom.tsv",
         {"UNDECLARED_EXTENSION": 1},
@@ -266,15 +268,18 @@ CORPUS = {
     "culturemech#unmapped": ("output/unmapped_after_exact.sssom.tsv", {}),
     "traitmech": (
         "proposals/metpo_traitmech_v11/metpo_proposal_mappings.sssom.tsv",
-        {"NO_CURIE_MAP": 1, "CONFIDENCE_NOT_A_NUMBER": 5},
+        {"NO_CURIE_MAP": 1, "CONFIDENCE_NOT_A_NUMBER": 4},
     ),
 }
 
 
+def test_every_enabled_sssom_export_has_a_baseline():
+    assert {key.partition("#")[0] for key in CORPUS} == set(MANIFEST.with_capability("sssom_export"))
+
+
 @pytest.mark.parametrize(("key", "spec"), sorted(CORPUS.items()))
 def test_the_real_files_report_exactly_what_was_measured(key, spec):
-    """The measured baseline, kept. Eight findings across five files; anything
-    else means the corpus moved or the rule did, and both are worth knowing."""
+    """Changes to either the measured corpus or the rule must be visible."""
     relative, expected = spec
     mech = key.split("#")[0]
     try:

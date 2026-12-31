@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_fleet.roots import MechRootError, resolve_mech_root
 from kg_microbe_source_queue import (
     CORE_COLUMNS,
@@ -169,9 +170,16 @@ def test_a_row_without_a_source_id_is_reported(tmp_path: Path):
     assert "MISSING_SOURCE_ID" in codes(check_queue(queue(tmp_path, row(source_id=""))))
 
 
-# -- against the two real queues --------------------------------------------
+# -- against the published queues -------------------------------------------
 
 REAL = {
+    "dufmech": (
+        SourceQueueProfile(
+            extensions=("implementation", "reviewed_on", "review_basis", "script", "artifacts", "license_url"),
+            required_when_adopted=("script", "artifacts", "license_url", "review_basis"),
+        ),
+        {},
+    ),
     "antibioticmech": (
         SourceQueueProfile(extensions=("structures",)),
         {"REDISTRIBUTION_SPELLING": 1},
@@ -192,6 +200,10 @@ REAL = {
         {"REDISTRIBUTION_SPELLING": 4},
     ),
 }
+
+
+def test_every_enabled_source_queue_has_a_baseline():
+    assert set(REAL) == set(load_fleet_manifest().with_capability("source_queue"))
 
 
 @pytest.mark.parametrize(("mech", "spec"), sorted(REAL.items()))
