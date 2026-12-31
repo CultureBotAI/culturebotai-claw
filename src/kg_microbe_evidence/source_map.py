@@ -36,9 +36,16 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
-from kg_microbe_evidence import _PMID, EvidenceError, normalize_doi
+from kg_microbe_evidence import (
+    _PMID,
+    EvidenceError,
+    FileId,
+    file_id,
+    normalize_doi,
+    read_input_text,
+)
 
 SCHEMA_VERSION = 1
 KINDS = ("fulltext", "pdf")
@@ -106,6 +113,7 @@ class SourceEntry:
     kind: str
     media_type: str
     rights: str
+    identity: FileId = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -115,6 +123,7 @@ class SourceMap:
     unread_key_count: int
     # A report must also leave unselected and uncited files alone.
     input_paths: tuple[Path, ...] = field(repr=False)
+    input_ids: frozenset[FileId] = field(repr=False)
 
 
 def normalize_reference(value: str) -> str | None:
@@ -132,13 +141,13 @@ def normalize_reference(value: str) -> str | None:
     return f"DOI:{doi}" if doi else None
 
 
-def _identity(path: Path) -> tuple[int, int] | None:
+def _identity(path: Path) -> FileId | None:
     """The device and inode of what `path` names after links, or None if nothing is there."""
     try:
         status = path.stat()
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return status.st_dev, status.st_ino
+    return file_id(status)
 
 
 def _places(path: Path, what: str, entry: int) -> Iterator[Path]:
@@ -184,11 +193,10 @@ def refuse_inside(path: Path, roots: Mapping[str, Path], what: str, *, entry: in
         raise SourceMapError(_Problem.GIT, what=what, entry=entry)
 
 
-def file_sha256(path: Path) -> str:
+def file_sha256(stream: BinaryIO) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(block)
+    for block in iter(lambda: stream.read(1 << 20), b""):
+        digest.update(block)
     return digest.hexdigest()
 
 
@@ -220,14 +228,17 @@ def _entry(raw: object, number: int, roots: Mapping[str, Path]) -> tuple[SourceE
         refuse_inside(path, roots, "path", entry=number)
         if not path.is_file():
             raise SourceMapError(_Problem.ABSENT, entry=number)
-        actual = file_sha256(path)
+        with path.open("rb") as stream:
+            identity = file_id(os.fstat(stream.fileno()))
+            actual = file_sha256(stream)
     except SourceMapError:
         raise
     except (OSError, ValueError, RuntimeError):
         raise SourceMapError(_Problem.UNREADABLE, entry=number) from None
     if actual != raw["sha256"]:
         raise SourceMapError(_Problem.MISMATCH, entry=number)
-    entry = SourceEntry(reference, path, raw["sha256"], raw["kind"], raw["media_type"].lower(), raw["rights"])
+    entry = SourceEntry(reference, path, raw["sha256"], raw["kind"], raw["media_type"].lower(),
+                        raw["rights"], identity)
     return entry, selected
 
 
@@ -247,8 +258,9 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
     `roots` names the checkouts no mapped file may lie in, for example
     `{"Mech checkout": ..., "claw checkout": ...}`.
     """
+    opened: set[FileId] = set()
     try:
-        document: Any = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        document: Any = json.loads(read_input_text(path, opened), object_pairs_hook=_unique_object)
     except SourceMapError:
         raise
     except (OSError, ValueError, RecursionError):
@@ -265,6 +277,7 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
     candidates: dict[str, list[tuple[SourceEntry, bool]]] = {}
     for number, raw in enumerate(raw_entries, start=1):
         entry, selected = _entry(raw, number, roots)
+        opened.add(entry.identity)
         unread += sum(key not in (*REQUIRED, *OPTIONAL) for key in raw)
         candidates.setdefault(entry.reference, []).append((entry, selected))
     chosen: dict[str, SourceEntry] = {}
@@ -277,4 +290,4 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
             raise SourceMapError(_Problem.CHOICE, total=len(found), selected=len(picked))
         chosen[reference] = picked[0]
     inputs = tuple(entry.path for group in candidates.values() for entry, _ in group)
-    return SourceMap(chosen, len(raw_entries), unread, (path, *inputs))
+    return SourceMap(chosen, len(raw_entries), unread, (path, *inputs), frozenset(opened))

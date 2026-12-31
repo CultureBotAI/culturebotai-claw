@@ -46,6 +46,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -57,9 +58,11 @@ from kg_microbe_evidence import (
     VERDICTS,
     EvidenceConfig,
     EvidenceError,
+    FileId,
     bears_quote,
     iter_evidence,
     normalize_doi,
+    read_input_text,
     validate_corpus,
 )
 from kg_microbe_evidence.replay import (
@@ -115,6 +118,7 @@ class Job:
     path: str
     sha256: str
     media_type: str
+    identity: FileId | None = dataclass_field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -174,7 +178,8 @@ def cited_references(item: Mapping[str, Any], config: EvidenceConfig) -> list[st
     return list(dict.fromkeys([*pmids, *dois]))
 
 
-def collect(root: Path, globs: Sequence[str], config: EvidenceConfig, source_map: SourceMap) -> Selection:
+def collect(root: Path, globs: Sequence[str], config: EvidenceConfig, source_map: SourceMap,
+            opened: set[FileId] | None = None) -> Selection:
     """Run the gate, then pair each quote-bearing item that cites a mapped reference with its file.
 
     A recovered quote must hash as the gate recorded, and where the gate's
@@ -182,10 +187,10 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig, source_map
     raises.
     """
     root = root.resolve()
-    report = validate_corpus(root, globs, config)
+    report = validate_corpus(root, globs, config, opened=opened)
     items: dict[str, dict[str, object]] = {}
     for record in sorted({row["record"] for row in report["results"]}):
-        document = yaml.load((root / record).read_text(encoding="utf-8"), Loader=UniqueKeySafeLoader)
+        document = yaml.load(read_input_text(root / record, opened), Loader=UniqueKeySafeLoader)
         items[record] = {location: item for location, item in iter_evidence(document, config.evidence_fields)
                          if config.selects(location)}
     entries = source_map.entries
@@ -225,7 +230,8 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig, source_map
             decided[index] = ("not_compared", "conflicting_references")
             continue
         entry = entries[candidates[0]]
-        jobs.append(Job(index, entry.reference, quote, str(entry.path), entry.sha256, entry.media_type))
+        jobs.append(Job(index, entry.reference, quote, str(entry.path), entry.sha256,
+                        entry.media_type, entry.identity))
     return Selection(report, jobs, scope, decided, frozenset(cited))
 
 
@@ -479,13 +485,14 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
         map_path = args.source_map.expanduser().absolute()
         refuse_inside(map_path, roots, "source map")
         source_map = load_source_map(map_path, roots)
-        selection = collect(target.path, mech.record_globs, config, source_map)
+        opened = set(source_map.input_ids)
+        selection = collect(target.path, mech.record_globs, config, source_map, opened)
         summary = check(selection, source_map,
                         matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
                    "input_state": "checkout working tree", **summary}
         write_reports(output, f"evidence_source_check_{mech.key}", render(summary),
-                      inputs=source_map.input_paths)
+                      inputs=source_map.input_paths, opened=opened)
     except (SourceMapError, _PublicError) as exc:
         # A subclass may override __str__ with arbitrary private text.
         detail = str(exc) if type(exc) in (SourceMapError, _PublicError) else _WITHHELD

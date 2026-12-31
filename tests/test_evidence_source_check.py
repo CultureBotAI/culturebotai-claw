@@ -1066,6 +1066,81 @@ def test_reports_protect_every_map_input_before_any_publication(habitat, tmp_pat
     assert snapshot(out) == original
 
 
+@pytest.mark.parametrize("role", ["map", "selected", "uncited", "unselected"])
+@pytest.mark.parametrize("change", ["retarget", "unlink", "during_open"])
+def test_protect_file_actually_read_through_changed_link(
+    habitat, tmp_path, capfd, monkeypatch, role, change
+):
+    root, files, path = habitat
+    out = tmp_path / PRIVATE
+    out.mkdir()
+    for ext in ("tsv", "json", "md"):
+        (out / f"evidence_source_check_habitatmech.{ext}").write_text("previous")
+    link = tmp_path / "active"
+    if role == "map":
+        source = path
+        target = out / "evidence_source_check_habitatmech.json"
+        path = link
+    else:
+        source = files["notes"]
+        target = out / "evidence_source_check_habitatmech.md"
+        document = json.loads(path.read_text())
+        entries = document["entries"]
+        if role == "unselected":
+            entries[0]["selected"] = True
+            entries.append(entry("PMID:1", source, "text/markdown", selected=False))
+        entries[{"selected": 1, "uncited": 3, "unselected": -1}[role]]["path"] = str(link)
+        save(path, document)
+
+    original = source.read_bytes()
+    target.write_bytes(original)
+    before = snapshot(out)
+    link.symlink_to(source if change == "during_open" else target)
+    real_open = Path.open
+
+    def redirect_only_while_opening(file, *args, **kwargs):
+        if change != "during_open" or file != link:
+            return real_open(file, *args, **kwargs)
+        # Both pathname lookups see the safe copy. Only fstat sees the actual input.
+        link.unlink()
+        link.symlink_to(target)
+        try:
+            return real_open(file, *args, **kwargs)
+        finally:
+            link.unlink()
+            link.symlink_to(source)
+
+    matcher = FakeMatcher()
+
+    def compare(jobs):
+        result = matcher(jobs)
+        if change != "during_open":
+            link.unlink()
+            if change == "retarget":
+                link.symlink_to(source)
+        return result
+
+    monkeypatch.setattr(Path, "open", redirect_only_while_opening)
+    assert source_check.main(command(root, path, out), matcher=compare) == 2
+    assert len(matcher.calls) == 1
+    assert PRIVATE not in "".join(capfd.readouterr())
+    assert snapshot(out) == before
+    assert source.read_bytes() == target.read_bytes() == original
+
+
+def test_worker_refuses_a_different_file_with_identical_bytes(setup, installed, tmp_path):
+    root, files, roots, path = setup
+    loaded = load_source_map(path, roots)
+    jobs = source_check.collect(root, ["data/*.yaml"], CONFIG, loaded).jobs
+    job = next(job for job in jobs if job.path == str(files["jats"]))
+    replacement = tmp_path / "copy"
+    replacement.write_bytes(files["jats"].read_bytes())
+    replacement.replace(files["jats"])
+    completed = run_worker(installed, [job])
+    assert completed.returncode == 2 and completed.stdout == ""
+    assert completed.stderr == "source check worker: input line 1: the mapped file changed identity\n"
+
+
 @pytest.mark.parametrize("hard", [True, False])
 def test_private_report_link_is_refused_without_partial_publication(habitat, tmp_path, hard):
     root, files, path = habitat

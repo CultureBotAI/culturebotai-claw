@@ -3,7 +3,9 @@
 `kg_microbe_evidence.source_check` runs this as `python -I source_check_worker.py
 VERSION` inside the same isolated environment as the replay worker: only the
 validator is installed there, never claw. Each stdin line is one JSON job,
-`{"id", "reference", "quote", "path", "sha256", "media_type"}`. Stdout carries
+`{"id", "reference", "quote", "path", "sha256", "media_type"}`. Jobs from
+a validated map also carry the opened file's `identity` (device and inode).
+The worker checks it on the stream it reads and keeps it private. Stdout carries
 a header naming the installed validator, its matching settings, the call used
 per format and the least text worth comparing with, then one
 `{"id", "status", "reason", "sha256", "characters"}` line per job, with
@@ -19,7 +21,7 @@ reader's log line can quote the file it read (the validator's PDF reader logs
 raw content-stream bytes), and the caller shows only lines carrying that
 prefix and matching a fixed refusal format.
 
-A file is read once per run. Its bytes are hashed first, and if the hash is no
+A file is read once per run. Its bytes are hashed, and if the hash is no
 longer the one in the map the run stops. The same bytes then go to the
 validator's own readers, picked from the declared media type with the
 validator's `etl.acquire.resolve_format` (mapped files are usually stored under
@@ -260,7 +262,12 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
         key = (path, sha256, media_type)
         if key not in texts:
             try:
-                data = Path(path).read_bytes()
+                with Path(path).open("rb") as stream:
+                    # A symlink can be rebound to a byte-identical copy after map validation.
+                    info = os.fstat(stream.fileno())
+                    if job.get("identity") is not None and job["identity"] != [info.st_dev, info.st_ino]:
+                        raise WorkerError(f"input line {number}: the mapped file changed identity")
+                    data = stream.read()
             except OSError as exc:
                 raise WorkerError(f"input line {number}: the mapped file cannot be read") from exc
             if hashlib.sha256(data).hexdigest() != sha256:
@@ -303,7 +310,7 @@ def own_streams() -> tuple[TextIO, TextIO]:
 # grammar is shared with the caller. No free-text component is permitted.
 _REFUSAL = re.compile(
     r"input line [0-9]+(?: is not a source check job|: the mapped file "
-    r"(?:cannot be read|no longer has the sha256 the map records))"
+    r"(?:cannot be read|changed identity|no longer has the sha256 the map records))"
     r"|linkml-reference-validator [0-9]+(?:\.[0-9]+)+ is installed; expected [0-9]+(?:\.[0-9]+)+"
 )
 
