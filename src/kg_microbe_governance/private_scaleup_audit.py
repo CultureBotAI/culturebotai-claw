@@ -199,24 +199,6 @@ class GitHubRead:
         return parse_json(self.request(path))
 
 
-def _read_source(response, deadline: float) -> bytes:
-    """Keep body reads within the same budget as both attempts and the wait."""
-    data = bytearray()
-    while len(data) <= MAX_BLOB:
-        remaining = deadline - time.monotonic()
-        require(remaining > 0, "source_unverified")
-        try:
-            response.fp.raw._sock.settimeout(remaining)  # CPython HTTPS socket
-        except AttributeError:
-            pass
-        chunk = response.read1(min(65536, MAX_BLOB + 1 - len(data)))
-        if not chunk:
-            require(time.monotonic() <= deadline, "source_unverified")
-            return bytes(data)
-        data.extend(chunk)
-    raise AuditError("source_unverified")
-
-
 def public_source(path: str, ref: str) -> bytes:
     require(is_sha(ref) and (path == CANONICAL_MANIFEST_PATH or path.startswith(
         "src/kg_microbe_governance/artifacts/"))
@@ -224,23 +206,27 @@ def public_source(path: str, ref: str) -> bytes:
         and not any(char in path for char in "\r\n#?"), "source_unverified")
     try:
         url = f"https://raw.githubusercontent.com/{CONTROL}/{ref}/{path}"
-        opener = urllib.request.build_opener(NoRedirect())
-        deadline = time.monotonic() + 30
-        for attempt in (1, 2):
-            remaining = deadline - time.monotonic()
-            require(remaining > 0, "source_unverified")
-            try:
-                with opener.open(url, timeout=remaining) as response:
-                    return _read_source(response, deadline)
-            except urllib.error.HTTPError as error:
-                error.close()
-                if error.geturl() != url or error.code not in RETRY_HTTP_STATUSES:
-                    raise
-                print(f"public_source_temporary_error http_status={error.code} attempt={attempt}",
-                      file=sys.stderr)
-                if attempt == 2 or time.monotonic() + 2 >= deadline:
-                    raise
-                time.sleep(2)
+        # Keep three minutes of either producer job for private checks and upload.
+        with transfer_window(min(30, transfer_remaining(7 * 60))) as deadline:
+            opener = urllib.request.build_opener(NoRedirect())
+            for attempt in (1, 2):
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, "source_unverified")
+                try:
+                    with opener.open(url, timeout=remaining) as response:
+                        raw = response.read(MAX_BLOB + 1)
+                    require(len(raw) <= MAX_BLOB and time.monotonic() <= deadline, "source_unverified")
+                    return raw
+                except urllib.error.HTTPError as error:
+                    error.close()
+                    if error.geturl() != url or error.code not in RETRY_HTTP_STATUSES:
+                        raise
+                    print(f"public_source_temporary_error http_status={error.code} attempt={attempt}",
+                          file=sys.stderr)
+                    if (attempt == 2 or "CLAW_AUDIT_START" not in os.environ
+                            or time.monotonic() + 2 >= deadline):
+                        raise
+                    time.sleep(2)
     except (OSError, ValueError, urllib.error.URLError):
         pass
     raise AuditError("source_unverified")

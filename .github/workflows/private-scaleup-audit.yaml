@@ -24,6 +24,7 @@ jobs:
       SCALEUP_AUDIT_APP_ID: ${{ vars.SCALEUP_AUDIT_APP_ID }}
       SUBJECT_HEAD: ${{ inputs.subject_head }}
     steps:
+      - run: echo "CLAW_AUDIT_START=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"
       - name: Checkout protected producer only
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
