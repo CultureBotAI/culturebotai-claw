@@ -20,6 +20,13 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/governance-fleet-audit.yaml"
 
 
+def test_protected_bootstrap_refs_skip_the_installed_scaleup_registry():
+    refs = component.bootstrap_refs(ROOT)
+    assert "scaleupmech" not in refs
+    assert {"edgemech", "cofactormech", "assaymech", "rnatraitsmech", "gapmech"} <= refs.keys()
+    assert all(manual.is_sha(ref) for ref in refs.values())
+
+
 @pytest.fixture
 def public_report():
     source = fixtures.source.__wrapped__()

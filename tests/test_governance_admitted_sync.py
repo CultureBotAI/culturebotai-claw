@@ -168,7 +168,7 @@ def test_retained_fixture_provenance_matches_every_sealed_source():
 
 def test_every_evolved_admitted_payload_has_authentic_retained_bytes():
     """#1221: canonical evolution must not erase any sealed consumer source."""
-    for consumer in ("edgemech", "cofactormech", "assaymech"):
+    for consumer in ("edgemech", "cofactormech", "assaymech", "rnatraitsmech", "gapmech", "scaleupmech"):
         path = ROOT / f"src/kg_microbe_governance/releases/{consumer}-infrastructure-source-manifest.json"
         for artifact in parse_manifest(path.read_bytes()).artifacts:
             assert hashlib.sha256(frozen_payload(artifact)).hexdigest() == artifact.sha256

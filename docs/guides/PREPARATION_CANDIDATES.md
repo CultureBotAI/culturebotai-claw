@@ -9,8 +9,8 @@ Scaleup policy remains separate; it cannot be copied to invent a new identity.
 
 The registry is a closed, packaged declaration: exact key, GitHub identity and
 repository ID, root environment variable, package/schema/record paths, inspected
-initial main SHA, and a disabled or inapplicable decision for every current fleet
-capability. Repository ID and initial SHA retain admission evidence; Git remote
+main SHA, and a disabled or inapplicable decision for every current fleet
+capability. Repository ID and inspected SHA retain admission evidence; Git remote
 validation still authenticates the owner/repository identity, not a live GitHub
 ID lookup. Recheck live metadata before publication and before a later admission.
 Paths describe the proposed native layout, while capability reasons describe
@@ -91,3 +91,9 @@ StressResponseMech starts privately at README-only main
 The native proposal uses response systems in `data/response_systems/*.yaml` and
 `src/stressresponsemech/schema/stressresponsemech.yaml`. The ammonia-producing
 acidothermophile is an unverified research lead, not evidence for this admission.
+
+GapMech moves from preparation to a governed-files declaration. Its
+[admission guide](GAPMECH_ADMISSION.md) records the identity, source and release checks.
+
+RNATraitsMech was prepared here and has moved to the fleet. Its
+[admission guide](RNATRAITSMECH_ADMISSION.md) keeps the record.
