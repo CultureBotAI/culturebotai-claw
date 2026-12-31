@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -56,10 +57,23 @@ def test_wheel_packages_canonical_manifests_and_payloads(tmp_path: Path, review)
     with tarfile.open(source_archives[0], "r:gz") as source_archive:
         source_names = {name.split("/", 1)[1] for name in source_archive.getnames() if "/" in name}
     assert "src/kg_microbe_fleet/fleet.yaml" in source_names
+    facet_assets = (
+        "kg_microbe_browser/facets.py",
+        "kg_microbe_browser/assets/record-facets.js",
+        "kg_microbe_browser/assets/record-facets.css",
+        "kg_microbe_browser/assets/record-facets-release.json",
+    )
+    assert all("src/" + asset in source_names for asset in facet_assets)
     assert "src/kg_microbe_embeddings/rollout.yaml" in source_names
     assert "src/kg_microbe_merge_queue/__init__.py" in source_names
     assert "src/kg_microbe_merge_queue/__main__.py" in source_names
     assert "src/kg_microbe_merge_queue/policy.json" in source_names
+    viewer_dir = "kg_microbe_embeddings/viewer/"
+    viewer_release = json.loads((REPOSITORY_ROOT / "src" / viewer_dir / "release.json").read_bytes())
+    assert viewer_release["format_version"] == 1
+    assert set(viewer_release["files"]) == {"viewer.js", "viewer.css"}
+    for filename in ["release.json", *viewer_release["files"]]:
+        assert "src/" + viewer_dir + filename in source_names
     governance_document = json.loads(
         (REPOSITORY_ROOT / "src/kg_microbe_governance/vendored_artifacts.json").read_text(
             encoding="utf-8"
@@ -118,11 +132,20 @@ def test_wheel_packages_canonical_manifests_and_payloads(tmp_path: Path, review)
     unpacked = tmp_path / "unpacked"
     with zipfile.ZipFile(wheels[0]) as wheel:
         names = set(wheel.namelist())
+        for asset in facet_assets:
+            assert wheel.read(asset) == (REPOSITORY_ROOT / "src" / asset).read_bytes()
         assert "kg_microbe_fleet/fleet.yaml" in names
         assert (
             wheel.read("kg_microbe_embeddings/rollout.yaml")
             == (REPOSITORY_ROOT / "src/kg_microbe_embeddings/rollout.yaml").read_bytes()
         )
+        assert wheel.read(viewer_dir + "release.json") == (
+            REPOSITORY_ROOT / "src" / viewer_dir / "release.json"
+        ).read_bytes()
+        for filename, checksum in viewer_release["files"].items():
+            contents = wheel.read(viewer_dir + filename)
+            assert contents == (REPOSITORY_ROOT / "src" / viewer_dir / filename).read_bytes()
+            assert hashlib.sha256(contents).hexdigest() == checksum
         assert "kg_microbe_merge_queue/__init__.py" in names
         assert "kg_microbe_merge_queue/__main__.py" in names
         assert "kg_microbe_merge_queue/policy.json" in names
