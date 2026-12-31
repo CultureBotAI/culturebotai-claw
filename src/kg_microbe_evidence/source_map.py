@@ -64,6 +64,7 @@ class _Problem(Enum):
     CLAW = "is within the claw checkout"
     CHECKOUT = "is within the checkout"
     GIT = "is within a git checkout"
+    INSPECTION = "cannot be inspected"
     OBJECT = "must be an object"
     REQUIRED = "{field} must be nonempty text"
     SELECTION = "selected must be true or false"
@@ -183,14 +184,24 @@ def refuse_inside(path: Path, roots: Mapping[str, Path], what: str, *, entry: in
     `.git` directory, or the `.git` file of a worktree or submodule) is a
     checkout too, whatever repository it belongs to, and is refused as well.
     """
-    places = list(dict.fromkeys(_places(path, what, entry)))
-    identities = {_identity(place) for place in places} - {None}
-    for name, root in roots.items():
-        if _identity(root) in identities:
-            problem = {"Mech checkout": _Problem.MECH, "claw checkout": _Problem.CLAW}.get(name, _Problem.CHECKOUT)
-            raise SourceMapError(problem, what=what, entry=entry)
-    if any(os.path.lexists(place / ".git") for place in places):
-        raise SourceMapError(_Problem.GIT, what=what, entry=entry)
+    try:
+        places = list(dict.fromkeys(_places(path, what, entry)))
+        identities = {_identity(place) for place in places} - {None}
+        for name, root in roots.items():
+            if _identity(root) in identities:
+                problem = {"Mech checkout": _Problem.MECH, "claw checkout": _Problem.CLAW}.get(
+                    name, _Problem.CHECKOUT
+                )
+                raise SourceMapError(problem, what=what, entry=entry)
+        if any(os.path.lexists(place / ".git") for place in places):
+            raise SourceMapError(_Problem.GIT, what=what, entry=entry)
+    except SourceMapError:
+        raise
+    except (OSError, ValueError, RuntimeError):
+        # Direct callers need the same privacy boundary as the map reader.
+        if entry:
+            raise SourceMapError(_Problem.UNREADABLE, entry=entry) from None
+        raise SourceMapError(_Problem.INSPECTION, what=what) from None
 
 
 def file_sha256(stream: BinaryIO) -> str:
