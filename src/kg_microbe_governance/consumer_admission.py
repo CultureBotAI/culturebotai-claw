@@ -18,6 +18,7 @@ import yaml
 
 from kg_microbe_fleet import UniqueKeySafeLoader, parse_fleet_manifest
 
+from . import scaleup_transition
 from .artifacts.scripts.check_vendored_sync import (
     CANONICAL_MANIFEST_PATH,
     Consumer,
@@ -47,6 +48,21 @@ SPECS = (AdmissionSpec(
     "src/kg_microbe_governance/releases/assaymech-infrastructure-admission-v1.json",
     "src/kg_microbe_governance/releases/assaymech-infrastructure-source-manifest.json",
     "assaymech-post-cutoff-infrastructure-v1",
+), AdmissionSpec(
+    Consumer("rnatraitsmech", "CultureBotAI/RNATraitsMech", "src/rnatraitsmech"),
+    "src/kg_microbe_governance/releases/rnatraitsmech-infrastructure-admission-v1.json",
+    "src/kg_microbe_governance/releases/rnatraitsmech-infrastructure-source-manifest.json",
+    "rnatraitsmech-post-cutoff-infrastructure-v1",
+), AdmissionSpec(
+    Consumer("gapmech", "CultureBotAI/GapMech", "src/gapmech"),
+    "src/kg_microbe_governance/releases/gapmech-infrastructure-admission-v1.json",
+    "src/kg_microbe_governance/releases/gapmech-infrastructure-source-manifest.json",
+    "gapmech-post-cutoff-infrastructure-v1",
+), AdmissionSpec(
+    Consumer("scaleupmech", "CultureBotAI/ScaleupMech", "src/scaleupmech"),
+    "src/kg_microbe_governance/releases/scaleupmech-infrastructure-admission-v1.json",
+    "src/kg_microbe_governance/releases/scaleupmech-infrastructure-source-manifest.json",
+    "scaleupmech-post-cutoff-infrastructure-v1",
 ),)
 FIELDS = frozenset({
     "version", "admission_id", "authority", "consumer", "source_ref",
@@ -128,6 +144,12 @@ def compose(
         policy = parse_policy(content, spec)
         source_content = read(spec.snapshot)
         source = parse_manifest(source_content)
+        if spec.consumer.key == "scaleupmech":
+            # A declaration cannot choose a different public installation or
+            # repurpose the original private audit as evidence of admission.
+            if (policy["source_ref"] != scaleup_transition.PUBLIC_SOURCE
+                    or sha(source_content) != scaleup_transition.SOURCE_MANIFEST_SHA256):
+                raise GovernanceError("ScaleupMech requires the reviewed public registration")
         if (policy["historical_declaration_sha256"] != sha(historical_policy)
                 or policy["historical_manifest_sha256"] != sha(historical_raw)
                 or policy["edge_declaration_sha256"] != sha(edge_content)
@@ -281,6 +303,10 @@ def bootstrap_pending(root: Path, admission: Admission, *, committed_only: bool 
 
     consumer, source = admission.spec.consumer, admission.source
     root = _validate_target_repository(root, consumer)
+    # ScaleupMech already has governed files. Even at the historical revision
+    # in the declaration, it must authenticate a complete installation.
+    if consumer.key == "scaleupmech":
+        return False
     main = _commit_at(root, "refs/remotes/origin/main")
     if main != admission.policy["bootstrap_main_ref"]:
         return False

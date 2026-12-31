@@ -12,6 +12,7 @@ import pytest
 import kg_microbe_governance as governance
 from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_governance import candidates as candidates_module
+from kg_microbe_governance.__main__ import main as governance_cli
 from kg_microbe_governance.artifacts.scripts import check_vendored_sync as checker
 from kg_microbe_governance.candidates import load_candidates, registry_bytes
 from kg_microbe_skills.template import _identity
@@ -38,25 +39,26 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def repository(tmp_path):
-    root = tmp_path / "StressResponseMech"
+def repository(tmp_path, name="StressResponseMech"):
+    root = tmp_path / name
     root.mkdir()
     git(root, "init", "-q")
-    git(root, "remote", "add", "origin", "https://github.com/CultureBotAI/StressResponseMech.git")
+    git(root, "remote", "add", "origin", f"https://github.com/CultureBotAI/{name}.git")
     return root
 
 
-def test_preparation_is_not_deployed_membership_or_capability_enablement():
-    candidate = load_candidates()[KEY]
-    assert KEY not in load_fleet_manifest().mechs
-    assert KEY not in manifest().consumers
+@pytest.mark.parametrize("key", ["stressresponsemech"])
+def test_preparation_is_not_deployed_membership_or_capability_enablement(key):
+    candidate = load_candidates()[key]
+    assert key not in load_fleet_manifest().mechs
+    assert key not in manifest().consumers
     assert set(candidate["capabilities"]) == set(load_fleet_manifest().capability_catalogue)
     assert {value["status"] for value in candidate["capabilities"].values()} <= {"disabled", "not_applicable"}
     with pytest.raises(RepositoryConfigurationError, match="Unknown repository"):
-        RepositorySettings.from_environment(environ={}).get_target(KEY)
-    identity = _identity(KEY)
+        RepositorySettings.from_environment(environ={}).get_target(key)
+    identity = _identity(key)
     assert identity["candidate"] is True
-    assert identity["values"]["schema_paths"] == "`src/stressresponsemech/schema/stressresponsemech.yaml`"
+    assert identity["values"]["schema_paths"] == f"`src/{key}/schema/{key}.yaml`"
 
 
 def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_path):
@@ -123,6 +125,21 @@ def fetcher(url):
     prefix = f"https://raw.githubusercontent.com/CultureBotAI/culturebotai-claw/{PIN}/"
     assert url.startswith(prefix)
     return (ROOT / url.removeprefix(prefix)).read_bytes()
+
+
+@pytest.mark.parametrize("name", ["StressResponseMech"])
+def test_candidate_cli_plans_governance_at_the_declared_package_path(name, tmp_path, monkeypatch, capsys):
+    root = repository(tmp_path, name)
+    monkeypatch.setattr(governance, "fetch_url", fetcher)
+    assert governance_cli([
+        "sync", "--candidate", "--repository", name.lower(),
+        "--target-root", str(root), "--ref", PIN, "--json",
+    ]) == 0
+    changes = json.loads(capsys.readouterr().out)
+    paths = {row["path"] for row in changes}
+    assert f"src/{name.lower()}/schema/mech_shared.yaml" in paths
+    assert "scripts/check_vendored_sync.py" in paths
+    assert all(not (root / path).exists() for path in paths)
 
 
 def test_sync_and_standalone_check_require_explicit_candidate_and_exact_bytes(tmp_path, monkeypatch):

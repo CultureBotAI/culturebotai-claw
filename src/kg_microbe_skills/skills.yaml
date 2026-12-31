@@ -70,6 +70,11 @@ skills:
   feba-integration:
     scope: domain
     reason: FEBA functional-enrichment import into MIM.
+  fleet-activity-status:
+    scope: fleet
+    reason: >-
+      Tables the last week's PR, branch, issue, CI and merge activity across claw
+      and the manifest-defined Mechs.
   fleet-branch-status:
     scope: fleet
     reason: >-

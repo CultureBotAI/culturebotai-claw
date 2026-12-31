@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from kg_microbe_governance import automatic_private_audit as auto
+from kg_microbe_governance.artifacts.scripts.check_vendored_sync import parse_manifest
 from kg_microbe_merge_queue import workflow_errors
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,10 +42,16 @@ def steps():
 
 
 def setup(tmp_path, *, adapter="known", protected=False, candidate=False, version="3cf"):
+    # Model the legacy private identity without its public-only native tests.
+    # Keep every other live consumer, including GapMech, in both lanes.
     original = json.loads((ROOT / auto.MANIFEST_PATH).read_bytes())
+    original["consumers"].pop("scaleupmech")
+    for artifact in original["artifacts"]:
+        consumers = artifact["consumers"]
+        if isinstance(consumers, list) and "scaleupmech" in consumers:
+            consumers.remove("scaleupmech")
     for root, private in (("control", candidate), ("fleet/trusted-claw", protected)):
         document = copy.deepcopy(original)
-        document["consumers"].pop("scaleupmech", None)
         if private:
             document["consumers"]["scaleupmech"] = {
                 "github": "CultureBotAI/ScaleupMech", "package_path": "src/scaleupmech",
@@ -52,6 +59,9 @@ def setup(tmp_path, *, adapter="known", protected=False, candidate=False, versio
         target = tmp_path / root / auto.MANIFEST_PATH
         target.parent.mkdir(parents=True)
         target.write_text(json.dumps(document))
+        cohort = parse_manifest(target.read_bytes())
+        assert "gapmech" in cohort.consumers
+        assert ("scaleupmech" in cohort.consumers) is private
     trusted = tmp_path / "fleet/trusted-claw/src/kg_microbe_governance"
     if adapter != "absent":
         for name, digest in KNOWN_ADAPTERS[version].items():

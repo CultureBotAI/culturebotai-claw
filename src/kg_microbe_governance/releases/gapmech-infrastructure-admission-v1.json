@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "admission_id": "gapmech-post-cutoff-infrastructure-v1",
+  "authority": "infrastructure_only",
+  "consumer": {
+    "key": "gapmech",
+    "github": "CultureBotAI/GapMech",
+    "package_path": "src/gapmech"
+  },
+  "source_ref": "13e804579c96308047a1c2665bcc016b4b56596b",
+  "source_manifest_sha256": "6fbe780a14efc99fb443c3fc9383a7267d6b9fbf563399a98ddf33177e5ab205",
+  "bootstrap_main_ref": "11db46f1e5e170947fd9bfcdb2710585eb2299fa",
+  "fleet_entry_sha256": "997039fedb913a69c8b63663cbe8758fbddc084622e288f044c6f30eefc300ec",
+  "historical_declaration_sha256": "89a362436eb3df0f3b4bfdb9feeaf9a258b2476291e565a744568b41f9445697",
+  "historical_manifest_sha256": "368edbac106cb49c0a4159a87c07eeba4a5ed79c343ff042c0ddbc1b6b990ebb",
+  "edge_declaration_sha256": "1d65bcbe0b6697c20cff09af817f2e864e564e8f62303ed76c30383072fc705f",
+  "required_artifacts": [
+    "backlog_loop_contract",
+    "chemical_formula_helper",
+    "curation_history_schema",
+    "curation_timestamp_contract",
+    "deep_research_contract",
+    "id_label_empty_adapter_contract",
+    "id_label_plausibility_contract",
+    "id_label_unknown_prefix_contract",
+    "id_label_validator",
+    "merge_integrity_verifier",
+    "merge_integrity_workflow",
+    "merge_queue_admission_controller",
+    "merge_queue_admission_workflow",
+    "pr_shepherd_workflow",
+    "record_review_contract",
+    "record_review_guide",
+    "record_review_helper",
+    "record_review_schema",
+    "shared_mech_schema",
+    "skill_frontmatter_contract",
+    "vendored_checker",
+    "vendored_checker_launcher"
+  ]
+}

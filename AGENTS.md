@@ -54,6 +54,9 @@ manifest when no source checkout is present:
 - EdgeMech (`EDGEMECH_ROOT`)
 - CofactorMech (`COFACTORMECH_ROOT`) — admission pending; see the admission guide
 - AssayMech (`ASSAYMECH_ROOT`) — admission pending; see the admission guide
+- RNATraitsMech (`RNATRAITSMECH_ROOT`) — governed files only; see the admission guide
+- GapMech (`GAPMECH_ROOT`) — governed files only
+- ScaleupMech (`SCALEUPMECH_ROOT`) — governed files only, subject to the protected source and native installation checks
 
 You do not need every Mech cloned. `openclaw-cli config validate` reports an
 unset root as "not configured locally" rather than a failure; pass
@@ -586,6 +589,8 @@ because they carry literal data the path rules would misread.
 - [Fleet repository cleanup](.claude/skills/fleet-repo-crud-cleanup/SKILL.md)
   inventories ignored/untracked clutter across current Mechs, preserves research
   and recovery state, and separates review from authorized file/Git actions.
+- [Fleet activity status](.claude/skills/fleet-activity-status/SKILL.md) tables what
+  was opened, merged and closed in the last week, with CI and merge times.
 - [Fleet issue status](.claude/skills/fleet-issue-status/SKILL.md) inventories
   Claw and the manifest's Mechs in descending open-issue-count order, with
   Markdown, TSV, and JSON review columns. It is the common intake for issue
