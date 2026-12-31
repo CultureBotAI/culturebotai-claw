@@ -33,6 +33,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - &audit-start
+        name: Record the public audit start time
         run: echo "CLAW_AUDIT_START=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"
       - &checkout-event
         name: Check out candidate workflow revision
