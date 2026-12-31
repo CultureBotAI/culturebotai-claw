@@ -1,14 +1,13 @@
-"""Offline, append-only capture of literal commands from frozen native logs.
+"""Archived version of the 2026-11-30 inline capture helper for EdgeMech issue 228.
 
-Purpose/date: preserve used inline source, 2026-11-30; EdgeMech issue228.
-Inputs: an explicitly selected directory of copied *rollout.jsonl streams and
-one owned workspace. Outputs: PRIVATE source copies, linkage and current file
-pins under a new directory. Never evaluates JavaScript, invokes a command,
-fetches a source, reconstructs missing source, or certifies scientific results.
+See native_inline_provenance_20261130.md for the runs and the hashes of
+the programs that produced them. The code below is retained for inspection.
 """
 
-from __future__ import annotations
+if __name__ == "__main__":
+    raise SystemExit("Historical record only. See native_inline_provenance_20261130.md.")
 
+# Historical implementation, including the former argument parser.
 import argparse
 import hashlib
 import json
@@ -180,7 +179,7 @@ def capture(raw_dir: Path, workspace: Path, output: Path) -> dict:
     return manifest
 
 
-def main() -> None:
+def _historical_main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--raw-dir", type=Path, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
@@ -190,7 +189,3 @@ def main() -> None:
     print(json.dumps({"literal_command_candidates": len(result["literal_command_candidates"]), "streams": len(result["streams"]),
                       "python_bodies": sum(len(x["python_bodies"]) for x in result["literal_command_candidates"]),
                       "workspace_file_pins": len(result["workspace_files"])}))
-
-
-if __name__ == "__main__":
-    main()

@@ -1,26 +1,26 @@
-# Native inline-source preservation
+# Native inline-source preservation archive
 
-Prepared 2026-11-30 for [EdgeMech issue228](https://github.com/CultureBotAI/EdgeMech/issues/228).
+This file documents the 2026-11-30 captures for [EdgeMech issue 228](https://github.com/CultureBotAI/EdgeMech/issues/228).
 
-Purpose: retain the actual inline acquisition, source parsing and receipt-writing
-code used by a prospective scientific worker and its source helpers. The original
-commands ran through the native session. They were not rerun to prepare this
-capture. Their success or scientific validity is not inferred from preservation.
+The published file is the **archived version** of
+`capture_native_inline_provenance_20261130.py`. Every invocation of the
+script from the command line names this document and exits with
+status 1 before parsing arguments, inspecting paths or writing files.
+No option enables capture. The implementation remains readable for review.
 
-`capture_native_inline_provenance_20261130.py` is the maintained **offline capture
-program**, written after those commands ran. It is not their original acquisition
-implementation, a substitute execution receipt, or a provider executor. It reads
-explicitly copied native streams and an owned workspace; it has no subprocess,
-JavaScript evaluation, network, replay, approval or Git-operation path.
+The helper hashes below identify the versions that ran in November. The
+interim program was retained privately. The terminal captures used the
+versions at `aea2787d416d` and `070d8804397a`. The published archive has
+different bytes. The captures preserved source and event evidence without
+replaying commands or assessing their scientific validity.
 
-## Current destination requirements
+## Limits of the historical path checks
 
-Use a fresh private directory with an existing real parent outside both the
-frozen stream directory and the workspace. The helper checks the ancestors
-before reading streams and again before creating the directory. It refuses
-Git worktrees, including ignored paths, and Git metadata. The historical
-storage location below describes an earlier run. Choose a separate directory
-outside the checkout for new captures.
+The later checks at `5e915058bd9b` could miss a worktree selected through
+`GIT_DIR` or `core.worktree` without a local marker (#1570). They could also
+miss a separate or linked object store (#1571). Those checks cannot establish
+that an output location is private. The storage locations below describe
+past runs only.
 
 ## Exact private source and input/output provenance
 
@@ -89,7 +89,7 @@ not final campaign completeness or scientific coverage.
 
 The actual interim capture-program version is retained privately alongside the
 snapshot. Independent review identified that literal matching alone cannot prove
-execution and unrelated literals could mask a dynamic call. The maintained v2
+execution and unrelated literals could mask a dynamic call. The v2
 manifest therefore labels all matches as candidates, makes execution status
 explicitly unestablished and conservatively reports unsupported/dynamic call
 shapes even when other literals exist. Its source also corrects import whitespace.
@@ -118,7 +118,7 @@ separate audits; preserving their producer code does not approve their content.
 | Parent command-event snapshot | `127e7d9a1578fec0a99205882afe490d8f58ad01cba45ca2f881d8f6a0e10ed6` |
 | Parent native rollout snapshot | `6f37211540e343a961a5015426fc686d612ac7e6f1407e99d44193f58998abca` |
 | Source/linkage/current-file-pin manifest | `8a4ee8a3a0753bc13155b11f83d95e2d14e02ac32e3f5de6fe08cd63b91281b1` |
-| Terminal v2 helper at `aea2787d416d` | `3745ae42b466a91df7830a13b2a71d9b67f45554c7a3481b82d3c311293c43e5` |
+| Terminal v2 helper used at `aea2787d416d` | `3745ae42b466a91df7830a13b2a71d9b67f45554c7a3481b82d3c311293c43e5` |
 | Complete 649-entry captured-source readback | `eadc500a696437cbfdd8b2cc07b499590c5e133d911e1034126d64065c391fb5` |
 
 ## Validation and limits
@@ -130,7 +130,7 @@ and refusal to overwrite a completed capture. An adversarial fixture combines
 comment and unused-object literals with a dynamic actual call and requires the
 ambiguity to remain visible. Removing the inherited-event filter
 in a separate source copy causes the test to fail in a fresh pytest process.
-The maintained helper and tests pass the repository's pinned Ruff check.
+The helper and tests at that revision passed the pinned Ruff check.
 
 The first test invocation lacked its explicitly chosen durable temporary parent
 and failed during fixture setup; the parent was created and the focused tests
@@ -141,11 +141,10 @@ The first capture of a second completed worker retained its raw streams and
 extracted source files, then stopped without a completion manifest
 because the original helper unnecessarily required every category directory.
 That worker had no `notes` directory. The failed partial capture remains intact.
-The maintained helper now records an absent category as `absent_at_capture`;
-existing symlinks and non-directory entries still fail. It does not create empty
-directories in the worker workspace or infer missing historical evidence. Tests
-cover a genuinely missing directory, a dangling symlink and a regular file;
-restoring the absent-directory refusal fails the regression in a fresh process.
+The version at `070d8804397a` recorded an absent category as `absent_at_capture`
+and rejected symlinks and non-directory entries. It left the workspace unchanged.
+The historical tests covered a missing directory, a dangling symlink and a
+regular file. Restoring the absent-directory refusal failed the regression.
 
 The separately reviewed repair completed that worker's offline capture at
 2026-11-30T20:06:36Z from the unchanged frozen terminal streams. A new extraction
@@ -161,7 +160,7 @@ scientific computation was repeated.
 | Command-event snapshot | `a0f20231f10e618d5ad791de6aff1cf9b8f501ba902368cb12f45d3fa83f7340` |
 | Native rollout snapshot | `d5ee4689f7b8790f903a150b60f9b804df7d6a2666bb60e8c6d18f4842e622a9` |
 | Source/linkage/current-file-pin manifest | `39bd32b68531c6f70122b86facacb5494520407d8b997fdf96beefca25c25e1c` |
-| Absent-category helper at `070d8804397a` | `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da` |
+| Absent-category helper used at `070d8804397a` | `ac2bc07b6eba4ce76fa2ef9abfafbecbe90ec5ec4cbfd845f835b93479e0a9da` |
 | Complete 194-entry source readback | `b249ce68dea7cc9d3f2c7e07f08cc7240572f3872cb5138c1d1900633aa5fbff` |
 
 A third completed worker's source was separately captured at
@@ -181,10 +180,9 @@ This was offline preservation only; scientific result validation is separate.
 
 The parser supports the observed JSON double-quoted literal `cmd` fields and
 standalone quoted Python heredocs. It is not a general JavaScript or shell parser.
-The raw streams are the preservation authority for unsupported forms. Directory
-selection and privacy review remain the caller's responsibilities. This record
-grants no new source access, science approval, calibration credit, canonical
-persistence, merge permission or change to scientific thresholds.
+The raw streams are the preservation authority for unsupported forms.
+This record grants no new source access, science approval, calibration credit,
+canonical persistence, merge permission or change to scientific thresholds.
 
 ## Subsequent completed cohort: saved sources and terminal captures
 
