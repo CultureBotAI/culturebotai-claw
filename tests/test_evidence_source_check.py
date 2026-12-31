@@ -871,6 +871,7 @@ PRIVATE = "CedarPrivateProbe"
 
 
 @pytest.mark.parametrize("case", [
+    "report-is-map", "report-is-article",
     "success", "real-worker", "header", "unknown-reason", "unknown-format", "uncited",
     "no-map", "long-map", "not-json", "bad-utf8", "long-article", "no-article",
     "wrong-digest", "read-error", "map-error", "invalid-kind", "duplicate-choice",
@@ -939,6 +940,14 @@ def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, c
         monkeypatch.setattr(source_check.os, "replace", fault)
     elif case == "long-output":
         out = folder / (PRIVATE * 40)
+    if case in ("report-is-map", "report-is-article"):
+        out = folder
+        target = out / "evidence_source_check_habitatmech.md"
+        if case == "report-is-map":
+            path = target
+        else:
+            article.rename(target)
+            item["path"] = str(target)
     save(path, document)
     if case == "no-map":
         path.unlink()
@@ -949,9 +958,11 @@ def test_private_marker_never_leaves_the_check(habitat, tmp_path, monkeypatch, c
     elif case == "bad-utf8":
         path.write_bytes(b"\xff" + PRIVATE.encode())
 
+    inputs = snapshot(folder)
     status = source_check.main(command(root, path, out), matcher=matcher)
+    assert snapshot(folder) == inputs
     stdout, stderr = capfd.readouterr()
-    reports = [] if case == "long-output" or not out.exists() else list(out.iterdir())
+    reports = [] if case == "long-output" or not out.exists() else [p for p in out.iterdir() if p.parent != folder or p.name not in inputs]
     for channel in (stdout, stderr, caplog.text, *(p.read_text() for p in reports)):
         assert PRIVATE.casefold() not in channel.casefold()
     if case in ("success", "real-worker", "header", "unknown-format", "uncited"):
@@ -1008,3 +1019,53 @@ def test_map_library_raises_only_safe_errors(setup, tmp_path, case, monkeypatch)
     with pytest.raises(SourceMapError) as exc:
         load_source_map(path, roots)
     assert PRIVATE not in "".join(traceback.format_exception(exc.value))
+
+
+@pytest.mark.parametrize("role", ["map", "selected", "unselected", "uncited", "map-link", "article-link"])
+@pytest.mark.parametrize("suffix", ["tsv", "json", "md"])
+def test_reports_protect_every_map_input_before_any_publication(habitat, tmp_path, capfd, role, suffix):
+    root, files, path = habitat
+    document = json.loads(path.read_text())
+    out = tmp_path / PRIVATE
+    out.mkdir()
+    for ext in ("tsv", "json", "md"):
+        (out / f"evidence_source_check_habitatmech.{ext}").write_text("previous")
+    target = out / f"evidence_source_check_habitatmech.{suffix}"
+    if role in ("map", "map-link"):
+        save(target, document)
+        path = target
+        if role == "map-link":
+            path = tmp_path / "link.json"
+            path.symlink_to(target)
+    else:
+        target.write_bytes(files["notes"].read_bytes())
+        article = target
+        if role == "article-link":
+            article = tmp_path / "link.txt"
+            article.symlink_to(target)
+        if role == "unselected":
+            document["entries"][0]["selected"] = True
+            document["entries"].append(entry("PMID:1", article, "text/markdown", selected=False))
+        else:
+            document["entries"][3 if role == "uncited" else 0].update(entry(
+                "PMID:9" if role == "uncited" else "PMID:1", article, "text/markdown"))
+        save(path, document)
+    original = snapshot(out)
+    assert source_check.main(command(root, path, out), matcher=FakeMatcher()) == 2
+    assert PRIVATE not in "".join(capfd.readouterr())
+    assert snapshot(out) == original
+
+
+@pytest.mark.parametrize("hard", [True, False])
+def test_private_report_link_is_refused_without_partial_publication(habitat, tmp_path, hard):
+    root, files, path = habitat
+    out = tmp_path / "out"
+    out.mkdir()
+    target = out / "evidence_source_check_habitatmech.md"
+    if hard:
+        target.hardlink_to(files["notes"])
+    else:
+        target.symlink_to(files["notes"])
+    assert source_check.main(command(root, path, out), matcher=FakeMatcher()) == 2
+    assert list(out.iterdir()) == [target]
+    assert target.samefile(files["notes"]) and target.read_bytes() == NOTES

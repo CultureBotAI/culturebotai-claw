@@ -72,6 +72,7 @@ from kg_microbe_evidence.replay import (
     unreadable_records,
     worker_command,
 )
+from kg_microbe_evidence.reports import write_reports
 from kg_microbe_evidence.source_check_worker import PREFIX, REASONS, public_header, safe_refusal
 from kg_microbe_evidence.source_map import SourceMap, SourceMapError, load_source_map, refuse_inside
 from kg_microbe_fleet import UniqueKeySafeLoader, load_fleet_manifest
@@ -431,23 +432,6 @@ def render(summary: Mapping[str, Any]) -> dict[str, str]:
             "md": "\n".join(lines) + "\n"}
 
 
-def write_outputs(rendered: Mapping[str, str], output: Path, mech: str) -> None:
-    """Replace each output file atomically; a symlinked target is refused."""
-    output.mkdir(parents=True, exist_ok=True)
-    for suffix, text in rendered.items():
-        target = output / f"evidence_source_check_{mech}.{suffix}"
-        if target.is_symlink():
-            raise EvidenceError("an output file must not be a symlink")
-        descriptor, name = tempfile.mkstemp(dir=output)
-        temporary = Path(name)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(text)
-            os.replace(temporary, target)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-
 def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> int:
     parser = _Parser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--mech", required=True)
@@ -487,7 +471,8 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
                         matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
                    "input_state": "checkout working tree", **summary}
-        write_outputs(render(summary), output, mech.key)
+        write_reports(output, f"evidence_source_check_{mech.key}", render(summary),
+                      inputs=source_map.input_paths)
     except (SourceMapError, _PublicError) as exc:
         print(f"evidence source check: {exc}", file=sys.stderr)
         return 2

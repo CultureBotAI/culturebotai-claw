@@ -158,6 +158,13 @@ method for matching a quote against text already in hand, with the validator's
 default configuration. Its `validate()` is not used, because that method looks
 the reference up through the validator's fetcher.
 
+Both replay and the private source check preflight all three report names
+before replacing any file. Use a directory with no symlink components.
+Existing outputs must be regular, single-link files, untracked and distinct
+from every input, including the source map and all its articles even when
+unselected or uncited. The commands stage the reports in the destination
+directory and replace each file atomically. The three renames are separate.
+
 The validator runs in a separate uv environment
 (`uv run --isolated --no-project --with linkml-reference-validator==0.10.0`),
 so claw's own dependency pin is neither used nor changed, and the worker

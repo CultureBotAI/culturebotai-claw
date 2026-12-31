@@ -32,7 +32,7 @@ import json
 import os
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +70,8 @@ class SourceMap:
     entries: Mapping[str, SourceEntry]
     entry_count: int
     unread_key_count: int
+    # A report must also leave unselected and uncited files alone.
+    input_paths: tuple[Path, ...] = field(repr=False)
 
 
 def normalize_reference(value: str) -> str | None:
@@ -151,10 +153,10 @@ def _entry(raw: object, number: int, roots: Mapping[str, Path]) -> tuple[SourceE
     where = f"source map entry {number}"
     if not isinstance(raw, dict):
         raise SourceMapError(f"{where} must be an object")
-    for field in REQUIRED:
-        value = raw.get(field)
+    for name in REQUIRED:
+        value = raw.get(name)
         if not isinstance(value, str) or not value.strip():
-            raise SourceMapError(f"{where}: {field} must be nonempty text")
+            raise SourceMapError(f"{where}: {name} must be nonempty text")
     selected = raw.get("selected", False)
     if not isinstance(selected, bool):
         raise SourceMapError(f"{where}: selected must be true or false")
@@ -221,4 +223,5 @@ def load_source_map(path: Path, roots: Mapping[str, Path]) -> SourceMap:
             raise SourceMapError(f"source map: {len(found)} entries, {len(picked)} of them selected; "
                                  "select exactly one")
         chosen[reference] = picked[0]
-    return SourceMap(chosen, len(raw_entries), unread)
+    inputs = tuple(entry.path for group in candidates.values() for entry, _ in group)
+    return SourceMap(chosen, len(raw_entries), unread, (path, *inputs))
