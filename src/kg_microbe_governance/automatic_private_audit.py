@@ -190,7 +190,7 @@ def parent_binding(
         comparison = public.get(f"/repos/{manual.CONTROL}/compare/{main}...{source}")
         check(
             comparison.get("merge_base_commit", {}).get("sha") == main
-            and comparison.get("status") in {"ahead", "identical"}
+            and comparison.get("status") == ("identical" if main == source else "ahead")
         )
         check(_branch_head(public, run["head_branch"]) == source)
         tested = source

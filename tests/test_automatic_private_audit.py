@@ -116,7 +116,8 @@ class MetadataAPI(PublicAPI):
                 "object": {"type": "commit", "sha": self.parent["head_sha"]},
             }
         if "/compare/" in path:
-            return {"merge_base_commit": {"sha": self.current_main}, "status": "ahead"}
+            status = "identical" if path.endswith(f"/compare/{MAIN}...{MAIN}") else "ahead"
+            return {"merge_base_commit": {"sha": self.current_main}, "status": status}
         return super().get(path)
 
 
@@ -343,6 +344,22 @@ def test_speculative_queue_entry_is_only_the_candidate(source):
     public.get = lambda path: unrelated if path == compare else get(path)
     with pytest.raises(manual.AuditError, match="producer_untrusted"):
         binding(public)
+
+
+@pytest.mark.parametrize("sha,status", [(MERGE, "identical"), (MAIN, "ahead")])
+def test_queue_rejects_status_inconsistent_with_compared_shas(source, sha, status):
+    public = MetadataAPI(source)
+    public.parent.update(
+        event="merge_group", head_sha=sha, pull_requests=[],
+        head_branch="gh-readonly-queue/main/pr-17-fixture",
+    )
+    compare = f"/repos/{manual.CONTROL}/compare/{MAIN}...{sha}"
+    proof = {"status": status, "merge_base_commit": {"sha": MAIN}}
+    get = public.get
+    public.get = lambda path: proof if path == compare else get(path)
+
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        auto.parent_binding(public, PARENT, ATTEMPT, checkout_sha=sha)
 
 
 @pytest.mark.parametrize(
