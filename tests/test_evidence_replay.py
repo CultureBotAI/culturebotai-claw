@@ -569,3 +569,82 @@ def test_cli_refuses_a_mech_without_the_gate(tmp_path, capsys):
                        matcher=FakeMatcher({}))
     assert code == 2
     assert "not enabled" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("hazard", ["symlink", "dangling", "hardlink", "tracked", "deleted", "directory"])
+@pytest.mark.parametrize("suffix", ["tsv", "json", "md"])
+def test_replay_preflights_the_whole_set_before_replacing_any_file(tmp_path, hazard, suffix):
+    root = habitat_checkout(tmp_path)
+    cache = root / "references_cache/PMID_1.md"
+    before = cache.read_bytes()
+    # Include a checkout other than the Mech and a tracked file missing from disk.
+    assert run_cli(tmp_path, root)[0] == 0
+    out = tmp_path / "out"
+    destinations = {p.suffix[1:]: p for p in out.iterdir()}
+    for p in destinations.values():
+        p.write_text("previous")
+    target = destinations[suffix]
+    if hazard in ("tracked", "deleted"):
+        git(out, "init", "-b", "main")
+        git(out, "add", target.name)
+        git(out, "-c", "user.name=Fixture", "-c", "user.email=test.invalid", "commit", "-m", "report")
+        if hazard == "deleted":
+            target.unlink()
+    else:
+        target.unlink()
+        if hazard == "directory":
+            target.mkdir()
+        elif hazard == "hardlink":
+            target.hardlink_to(cache)
+        else:
+            target.symlink_to(cache if hazard == "symlink" else tmp_path / "missing")
+    result = replay.main(["--mech", "habitatmech", "--root", str(root), "--output-dir", str(out)],
+                         matcher=FakeMatcher({item["snippet"]: answer for item, _, answer in ITEMS if answer}))
+    assert cache.read_bytes() == before
+    assert not (tmp_path / "missing").exists()
+    assert result == 2
+    assert all(p.read_text() == "previous" for p in destinations.values() if p != target)
+    if hazard in ("symlink", "dangling"):
+        assert target.is_symlink()
+    elif hazard == "hardlink":
+        assert target.samefile(cache)
+    elif hazard == "tracked":
+        assert target.read_text() == "previous"
+    elif hazard == "deleted":
+        assert not target.exists()
+
+
+def test_replay_refuses_linked_output_directory(tmp_path):
+    root = habitat_checkout(tmp_path)
+    (tmp_path / "out").symlink_to(root / "references_cache", target_is_directory=True)
+    matcher = FakeMatcher({item["snippet"]: answer for item, _, answer in ITEMS if answer})
+    assert replay.main(["--mech", "habitatmech", "--root", str(root),
+                        "--output-dir", str(tmp_path / "out/subdir")], matcher=matcher) == 2
+    assert not (root / "references_cache/subdir").exists()
+
+
+def test_replay_refuses_untracked_input_and_replaces_ordinary_reports(tmp_path, monkeypatch):
+    root = habitat_checkout(tmp_path)
+    assert run_cli(tmp_path, root)[0] == 0
+    target = tmp_path / "out/evidence_replay_habitatmech.md"
+    original = target.stat()
+    assert run_cli(tmp_path, root)[0] == 0
+    assert not os.path.samestat(original, target.stat())
+    # A cache can be untracked. Use a gate row whose input has the report's basename.
+    out = root / "workspace"
+    out.mkdir()
+    cache = out / target.name
+    cache.write_text(CACHE)
+    collect = replay.collect
+
+    def with_cache(*args):
+        report, pairs, flags = collect(*args)
+        report["results"][1]["cache_path"] = cache.relative_to(root).as_posix()
+        return report, pairs, flags
+
+    monkeypatch.setattr(replay, "collect", with_cache)
+    matcher = FakeMatcher({item["snippet"]: answer for item, _, answer in ITEMS if answer})
+    assert replay.main(["--mech", "habitatmech", "--root", str(root), "--output-dir", str(out)],
+                       matcher=matcher) == 2
+    assert cache.read_text() == CACHE
+    assert list(out.iterdir()) == [cache]

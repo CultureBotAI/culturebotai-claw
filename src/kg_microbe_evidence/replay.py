@@ -47,7 +47,7 @@ import sys
 import tempfile
 import threading
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
@@ -66,6 +66,7 @@ from kg_microbe_evidence import (
     parse_cache_text,
     validate_corpus,
 )
+from kg_microbe_evidence.reports import write_reports
 from kg_microbe_fleet import FleetManifestError, UniqueKeySafeLoader, load_fleet_manifest
 from plugins.repository_settings import RepositoryConfigurationError, RepositoryTarget
 
@@ -444,10 +445,17 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
                          matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
                    "input_state": "checkout working tree", **summary}
-        output = args.output_dir.expanduser().resolve()
-        output.mkdir(parents=True, exist_ok=True)
-        for suffix, text in render(summary).items():
-            (output / f"evidence_replay_{mech.key}.{suffix}").write_text(text, encoding="utf-8")
+
+        def inputs() -> Iterator[Path]:
+            # Include records with no evidence rows and an untracked ledger.
+            for pattern in mech.record_globs:
+                yield from target.path.glob(pattern)
+            if config.known_findings:
+                yield target.path / config.known_findings
+            for cache in {row["cache_path"] for row in report["results"] if row["cache_path"]}:
+                yield target.path / cache
+
+        write_reports(args.output_dir, f"evidence_replay_{mech.key}", render(summary), inputs=inputs())
     except (EvidenceError, FleetManifestError, RepositoryConfigurationError, OSError, ValueError) as exc:
         print(f"evidence replay: {exc}", file=sys.stderr)
         return 2
