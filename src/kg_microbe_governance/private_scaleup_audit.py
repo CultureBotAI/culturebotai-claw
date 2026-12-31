@@ -54,6 +54,10 @@ CODES = frozenset({
 })
 
 
+class _TransferExpired(Exception):
+    """Unlike OSError, this escapes socket address fallback."""
+
+
 class AuditError(ValueError):
     def __init__(self, code: str):
         self.code = code if code in CODES else "unexpected_failure"
@@ -79,13 +83,15 @@ def transfer_window(seconds: float) -> Iterator[float]:
     require(seconds > 0, "source_unverified")
 
     def expired(*_):
-        raise TimeoutError
+        raise _TransferExpired
 
     deadline = time.monotonic() + seconds
     previous = signal.signal(signal.SIGALRM, expired)
     try:
         signal.setitimer(signal.ITIMER_REAL, seconds)
         yield deadline
+    except _TransferExpired:
+        raise AuditError("source_unverified") from None
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)

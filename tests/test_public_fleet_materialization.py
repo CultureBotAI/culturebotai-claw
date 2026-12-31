@@ -1,7 +1,10 @@
 """Real, offline Git materialization with the production no-lazy-fetch guard."""
 
 import hashlib
+import signal
+import socket
 import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -209,6 +212,33 @@ def test_final_clone_cannot_retry_past_job_budget(monkeypatch, tmp_path, local_p
     with pytest.raises(subprocess.TimeoutExpired):
         component.clone_public(None, tmp_path / "clones", values)
     assert attempts == [5]
+
+
+@pytest.mark.parametrize("stage", ["file", "producer", "metadata"])
+def test_transfer_alarm_stops_at_first_address(tmp_path, monkeypatch, local_public_remote, stage):
+    addresses = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (n, 0)) for n in ("first", "second")]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: addresses)
+    attempts = []
+
+    def connect(sock, address):
+        attempts.append(address)
+        if len(attempts) == 1:
+            # Expire the installed timer inside the real socket fallback loop.
+            alarm = signal.getsignal(signal.SIGALRM)
+            assert callable(alarm)
+            alarm(signal.SIGALRM, None)
+        raise OSError("unexpected address fallback")
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    if stage == "producer":
+        monkeypatch.setenv("CLAW_AUDIT_START", str(time.monotonic() - 415))
+    with pytest.raises(manual.AuditError) as caught:
+        if stage == "metadata":
+            component.clone_public(None, tmp_path / "clones", local_public_remote[-1])
+        else:
+            manual.public_source(manual.CANONICAL_MANIFEST_PATH, "a" * 40)
+    assert attempts == [addresses[0][-1]]
+    assert caught.value.code == "source_unverified"
 
 
 def test_existing_clone_workspace_is_preserved(
