@@ -5,6 +5,7 @@ remote closure. This module never calls GitHub, assigns labels or starts agents.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime
@@ -88,6 +89,25 @@ def validate_issue_snapshot(snapshot: dict, github_repository: str) -> None:
         numbers.append(item["number"])
     if len(numbers) != len(set(numbers)):
         raise WorkflowError("duplicate issue in frozen inventory")
+
+
+def validate_frozen_issue_scope(scope: dict, github_repository: str) -> dict:
+    """Packaged port of the supervisor's frozen issue-scope check; returns the snapshot.
+
+    The scope's content must hash to its recorded SHA-256, parse as a complete
+    issue snapshot for this repository, and agree with its frozen_at and issues.
+    """
+    content = scope.get("content") if isinstance(scope, dict) else None
+    if not isinstance(content, str) or hashlib.sha256(content.encode()).hexdigest() != scope.get("sha256"):
+        raise WorkflowError("frozen issue inventory checksum mismatch")
+    try:
+        snapshot = json.loads(content)
+    except ValueError as exc:
+        raise WorkflowError("frozen issue inventory is not JSON") from exc
+    validate_issue_snapshot(snapshot, github_repository)
+    if scope.get("frozen_at") != snapshot["frozen_at"] or scope.get("issues") != snapshot["issues"]:
+        raise WorkflowError("frozen issue scope metadata differs from its inventory")
+    return snapshot
 
 
 def issue_triage_blockers(data: dict) -> list[int]:

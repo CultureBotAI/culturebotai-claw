@@ -289,6 +289,7 @@ def test_fleet_pr_review_uses_only_declared_repository_identities():
 # the manifest -- so this is a redirection, not an exemption.
 RESOLVES_THROUGH_A_SCRIPT = {
     "cron-status": "scripts/cron_status.py",
+    "fleet-activity-status": "scripts/fleet_activity_status.py",
     "fleet-branch-status": "scripts/fleet_branch_status.py",
     "fleet-issue-status": "scripts/fleet_issue_status.py",
     "fleet-maintenance-cycle": "scripts/fleet_maintenance_cycle.py",

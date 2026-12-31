@@ -39,6 +39,13 @@ COUNTERS = (
     "open_prs", "closed_prs", "no_change_goals",
 )
 MAX_INPUT_BYTES = 64 * 1024 * 1024
+# The readiness reasons the supervisor records verbatim as a waiting decision's
+# reason (and so the ledger's blocked_reason) when the agent is busy: the return
+# value of terminal_busy_reason, and observe()'s "native execution is " + the
+# native execution state "busy" (scripts/mech_session_supervisor.py; #1333).
+AGENT_BUSY_REASONS = frozenset({
+    "busy, background, or queued terminal state", "native execution is busy",
+})
 
 
 class ProgressError(ValueError):
@@ -140,7 +147,8 @@ def read_json(path: Path) -> dict[str, Any]:
             raise ProgressError("source must be a JSON object")
         json.dumps(value, allow_nan=False)
         return value
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
+        # RecursionError: JSON nested deeper than the decoder allows (#1323).
         raise ProgressError(f"cannot read valid progress input ({path.name})") from exc
 
 
@@ -201,9 +209,11 @@ def _blocker(reason: Any, phase: str) -> str:
         return "none"
     if "three bounded closure repairs exhausted" in reason:
         return "closure_repairs_exhausted"
+    if reason in AGENT_BUSY_REASONS:
+        # The whole reason, never a substring: "busy" also occurs in lock-busy
+        # and in an agent's free-form summary.
+        return "agent_busy"
     for needle, code in (
-        ("busy/background/queued", "agent_busy"),
-        ("native execution busy", "agent_busy"),
         ("no-empty-composer", "composer_unavailable"),
         ("unrecognized-composer-tail", "composer_unavailable"),
         ("not clean", "working_tree_changes"),

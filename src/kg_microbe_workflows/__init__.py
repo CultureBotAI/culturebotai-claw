@@ -131,6 +131,28 @@ def sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def portable_effective_digest(effective: dict) -> str:
+    """Digest a pinned effective workflow independently of the host that resolved it.
+
+    The supervisor pin hashes ``sources[].path``, an absolute path on the host
+    that loaded the profile, so identical profile bytes pin differently on two
+    hosts. This digest uses the supervisor's canonical JSON form but replaces
+    each source by only its ``kind`` and ``sha256`` (sorted); nothing else changes.
+    """
+    sources = effective.get("sources", [])
+    if not isinstance(sources, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("kind"), str)
+        or not isinstance(item.get("sha256"), str) for item in sources
+    ):
+        raise WorkflowError("effective workflow sources must name a kind and SHA-256")
+    portable = copy.deepcopy(effective)
+    portable["sources"] = sorted(
+        ({"kind": item["kind"], "sha256": item["sha256"]} for item in sources),
+        key=lambda item: (item["kind"], item["sha256"]),
+    )
+    return hashlib.sha256(json.dumps(portable, sort_keys=True).encode()).hexdigest()
+
+
 def relative_path(value: str) -> PurePosixPath:
     if (not isinstance(value, str) or not value or value.startswith("/")
             or "\\" in value or any(ord(c) < 32 for c in value)
