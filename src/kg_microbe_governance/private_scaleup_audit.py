@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,6 +27,7 @@ from typing import Any
 
 from .artifacts.scripts.check_vendored_sync import (
     CANONICAL_MANIFEST_PATH,
+    RETRY_HTTP_STATUSES,
     Consumer,
     _run_git,
     parse_manifest,
@@ -169,6 +171,24 @@ class GitHubRead:
         return parse_json(self.request(path))
 
 
+def _read_source(response, deadline: float) -> bytes:
+    """Keep body reads within the same budget as both attempts and the wait."""
+    data = bytearray()
+    while len(data) <= MAX_BLOB:
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "source_unverified")
+        try:
+            response.fp.raw._sock.settimeout(remaining)  # CPython HTTPS socket
+        except AttributeError:
+            pass
+        chunk = response.read1(min(65536, MAX_BLOB + 1 - len(data)))
+        if not chunk:
+            require(time.monotonic() <= deadline, "source_unverified")
+            return bytes(data)
+        data.extend(chunk)
+    raise AuditError("source_unverified")
+
+
 def public_source(path: str, ref: str) -> bytes:
     require(is_sha(ref) and (path == CANONICAL_MANIFEST_PATH or path.startswith(
         "src/kg_microbe_governance/artifacts/"))
@@ -176,12 +196,26 @@ def public_source(path: str, ref: str) -> bytes:
         and not any(char in path for char in "\r\n#?"), "source_unverified")
     try:
         url = f"https://raw.githubusercontent.com/{CONTROL}/{ref}/{path}"
-        with urllib.request.build_opener(NoRedirect()).open(url, timeout=30) as response:
-            raw = response.read(MAX_BLOB + 1)
-        require(len(raw) <= MAX_BLOB, "source_unverified")
-        return raw
+        opener = urllib.request.build_opener(NoRedirect())
+        deadline = time.monotonic() + 30
+        for attempt in (1, 2):
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, "source_unverified")
+            try:
+                with opener.open(url, timeout=remaining) as response:
+                    return _read_source(response, deadline)
+            except urllib.error.HTTPError as error:
+                error.close()
+                if error.geturl() != url or error.code not in RETRY_HTTP_STATUSES:
+                    raise
+                print(f"public_source_temporary_error http_status={error.code} attempt={attempt}",
+                      file=sys.stderr)
+                if attempt == 2 or time.monotonic() + 2 >= deadline:
+                    raise
+                time.sleep(2)
     except (OSError, ValueError, urllib.error.URLError):
-        raise AuditError("source_unverified") from None
+        pass
+    raise AuditError("source_unverified")
 
 
 def authenticate_source(policy: dict, fetch: Callable[[str, str], bytes]) -> dict[str, bytes]:
