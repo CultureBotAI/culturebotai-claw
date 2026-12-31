@@ -1,7 +1,9 @@
 """Offline synthetic coverage of #938's read-only session observations."""
 from __future__ import annotations
 
+import builtins
 import copy
+import io
 import os
 import subprocess
 from contextlib import contextmanager
@@ -211,7 +213,8 @@ def test_overlapping_scopes_do_not_double_count_files_and_samples_are_bounded(sa
     assert result["complete"]
 
 
-def test_stat_pass_never_reads_or_refreshes_file_contents(sandbox, monkeypatch):
+@pytest.mark.parametrize("external_read", [False, True])
+def test_stat_pass_never_reads_or_refreshes_file_contents(sandbox, monkeypatch, external_read):
     durable, cleaner = sandbox
     root = repository(durable)
     owned = cleaner / "campaign"
@@ -219,10 +222,23 @@ def test_stat_pass_never_reads_or_refreshes_file_contents(sandbox, monkeypatch):
     bundle = owned / "bundle"
     bundle.write_bytes(b"private evidence must not be read")
     before = bundle.stat()
+    if external_read:
+        bundle.read_bytes()  # Simulate an unrelated reader between the two stat calls.
 
     def forbidden(*args, **kwargs):
         raise AssertionError("the observer attempted a content/timestamp mutation")
 
+    # Other processes can advance atime. Catch opens by the observer itself,
+    # including pathlib (io.open) and directory-relative os.open calls.
+    def guard_open(original):
+        def checked(path, *args, **kwargs):
+            if not isinstance(path, int) and os.path.basename(os.fsdecode(path)) == bundle.name:
+                forbidden()
+            return original(path, *args, **kwargs)
+        return checked
+
+    for module in (builtins, io, os):
+        monkeypatch.setattr(module, "open", guard_open(module.open))
     monkeypatch.setattr(Path, "read_bytes", forbidden)
     monkeypatch.setattr(Path, "read_text", forbidden)
     monkeypatch.setattr(Path, "touch", forbidden)
@@ -231,8 +247,7 @@ def test_stat_pass_never_reads_or_refreshes_file_contents(sandbox, monkeypatch):
     result = observe(root, [owned])
     after = bundle.stat()
     assert result["complete"]
-    assert (before.st_atime_ns, before.st_mtime_ns, before.st_ctime_ns) == (
-        after.st_atime_ns, after.st_mtime_ns, after.st_ctime_ns)
+    assert (before.st_mtime_ns, before.st_ctime_ns) == (after.st_mtime_ns, after.st_ctime_ns)
 
 
 def test_symlink_children_do_not_escape_owned_scope(sandbox, monkeypatch):
