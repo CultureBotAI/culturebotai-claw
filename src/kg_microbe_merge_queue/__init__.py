@@ -291,8 +291,7 @@ def workflow_errors(text: str, contexts: list[str] | None = None) -> list[str]:
                 and options.get("repository") in (None, "${{ github.repository }}")
                 and document.get("name") == "authoritative governance fleet audit"
                 and label in {"fleet-audit", "verified-fleet"}
-                and ref == "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha "
-                "|| github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+                and ref == "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
             )
             auxiliary = isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{40}", ref)
             pin_derived = (

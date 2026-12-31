@@ -262,6 +262,33 @@ def test_parent_binding_rejects_wrong_or_stale_authority(source, change):
         binding(public)
 
 
+def test_speculative_queue_entry_is_only_the_candidate(source):
+    public = MetadataAPI(source)
+    previous = "b" * 40
+    branch = f"gh-readonly-queue/main/pr-17-{previous}"
+    public.parent.update(event="merge_group", head_sha=MERGE, head_branch=branch, pull_requests=[])
+    ref = f"/repos/{manual.CONTROL}/git/ref/heads/{branch}"
+    compare = f"/repos/{manual.CONTROL}/compare/{MAIN}...{MERGE}"
+
+    bound = binding(public)
+    assert bound["protected_main_sha"] == bound["base_sha"] == MAIN
+    assert bound["checkout_sha"] == bound["source_head"] == MERGE
+    assert ref in public.calls and compare in public.calls
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        auto.parent_binding(public, PARENT, ATTEMPT, checkout_sha=previous)
+
+    get = public.get
+    moved = get(ref)
+    moved["object"]["sha"] = previous
+    public.get = lambda path: moved if path == ref else get(path)
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+    unrelated = {"status": "ahead", "merge_base_commit": {"sha": previous}}
+    public.get = lambda path: unrelated if path == compare else get(path)
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+
+
 @pytest.mark.parametrize(
     "event", ["push", "schedule", "workflow_dispatch", "merge_group"]
 )

@@ -37,13 +37,13 @@ jobs:
           path: control
           persist-credentials: false
 
-      # A PR's recorded base can lag its tested merge. Install from protected
-      # main and verify the merge parents independently. Main pushes use their
-      # triggering commit and merge groups still use the queue base.
+      # The PR base can be stale and a queue base can include unmerged code.
+      # Select protected main before installation in both audit jobs. Only
+      # pushes to main use the triggering commit. Verify the candidate separately.
       - name: Check out trusted claw revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || 'refs/heads/main' }}
+          ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}
           path: fleet/trusted-claw
           fetch-depth: 0
           persist-credentials: false
@@ -458,7 +458,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || 'refs/heads/main' }}
+          ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}
           path: fleet/trusted-claw
           fetch-depth: 0
           persist-credentials: false

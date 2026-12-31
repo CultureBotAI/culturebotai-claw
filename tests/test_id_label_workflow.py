@@ -195,8 +195,7 @@ def test_fleet_audit_separates_event_candidate_from_protected_checkout(job) -> N
     assert trusted["fetch-depth"] == 0
     assert "ref" not in by_path["control"]["with"]
     assert trusted["ref"] == (
-        "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha "
-        "|| github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+        "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
     )
 
 
