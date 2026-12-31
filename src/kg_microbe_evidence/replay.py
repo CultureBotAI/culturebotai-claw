@@ -164,12 +164,13 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig,
     return report, pairs, quote_bearing
 
 
-def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None) -> list[str]:
+def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None,
+                   script: Path = WORKER) -> list[str]:
     """An ephemeral environment with the validator alone, outside any project."""
     command = ["uv", "run", "--isolated", "--no-project", "--with", f"{VALIDATOR}=={version}"]
     if python:
         command += ["--python", python]
-    return [*command, "python", "-I", str(WORKER), version]
+    return [*command, "python", "-I", str(script), version]
 
 
 def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> MatchRun:
@@ -256,7 +257,8 @@ def _exit_on_termination() -> dict[int, Any]:
 
 
 def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[str, str],
-               timeout: float) -> str:
+               timeout: float, label: str = "replay worker",
+               failure: Callable[[int, str], EvidenceError] | None = None) -> str:
     """Run the worker in a process group of its own and return its stdout.
 
     If it has not finished within `timeout` seconds, the group is killed and the
@@ -268,6 +270,9 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
     foreground group. While the worker runs, SIGTERM and SIGHUP lead to the same
     cleanup (`_exit_on_termination` says when they do not), and the previous
     handlers are restored when it returns.
+
+    A private worker supplies its own failure formatter so that arbitrary
+    stderr never reaches a replay diagnostic.
     """
     replaced = _exit_on_termination()
     try:
@@ -278,7 +283,7 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
                 stdout, stderr = process.communicate(payload, timeout=timeout)
             except subprocess.TimeoutExpired:
                 _kill_group(process)
-                raise EvidenceError(f"replay worker did not finish within {timeout:g} s and was stopped; "
+                raise EvidenceError(f"{label} did not finish within {timeout:g} s and was stopped; "
                                     "building its environment may have been waiting on a uv lock or "
                                     "the package index (see --worker-timeout)") from None
             except BaseException:
@@ -288,7 +293,9 @@ def run_worker(command: Sequence[str], payload: str, *, cwd: str, env: Mapping[s
         for number, handler in replaced.items():
             signal.signal(number, handler)
     if process.returncode:
-        raise EvidenceError(f"replay worker exited {process.returncode}: {worker_diagnostic(stderr)}")
+        if failure is not None:
+            raise failure(process.returncode, stderr)
+        raise EvidenceError(f"{label} exited {process.returncode}: {worker_diagnostic(stderr)}")
     return stdout
 
 
