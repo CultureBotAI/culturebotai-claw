@@ -52,6 +52,19 @@ def validate_delta(selected: dict, fetched: str, changed: list[str]) -> None:
     require(all(name.endswith(".md") for name in changed), "Selected delta is not documentation-only")
 
 
+def require_outside_checkout(path: Path, canonical: Path) -> None:
+    """Compare existing ancestors by identity, including aliases on case-insensitive volumes."""
+    root = canonical.stat()
+    for parent in path.resolve().parents:
+        try:
+            info = parent.stat()
+        except FileNotFoundError:
+            # A fresh name can have more than one missing component.
+            continue
+        require(not os.path.samestat(info, root),
+                "Destination and receipt must be outside the canonical checkout")
+
+
 def prepare(*, claw_root: Path, selection_file: Path, prior_selection_file: Path,
             request: Path, destination: Path, branch: str, receipt: Path,
             apply: bool = False) -> dict:
@@ -81,6 +94,8 @@ def prepare(*, claw_root: Path, selection_file: Path, prior_selection_file: Path
                 "Destination or receipt appeared before lease")
         require(all(path.read_bytes() == input_bytes[name] for name, path in input_paths.items()),
                 "Selected inputs changed before clone")
+        require_outside_checkout(destination, target.path)
+        require_outside_checkout(receipt, target.path)
         canonical_head = repo.head.commit.hexsha
         run(["git", "clone", "--shared", "--no-checkout", str(target.path), str(destination)])
         origin = "https://github.com/" + target.expected_repository + ".git"
@@ -105,6 +120,8 @@ def prepare(*, claw_root: Path, selection_file: Path, prior_selection_file: Path
             "canonical_root": str(target.path), "canonical_head": canonical_head,
             "origin": origin, "scope": "isolated coordinator clone; no canonical changes; no merge",
         }
+        # Cloning and fetching can take time. Check the receipt parent again.
+        require_outside_checkout(receipt, target.path)
         with receipt.open("x") as stream:
             json.dump(record, stream, indent=2)
             stream.write("\n")
