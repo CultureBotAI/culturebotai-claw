@@ -2,11 +2,14 @@
 
 This file documents the 2026-11-30 captures for [EdgeMech issue 228](https://github.com/CultureBotAI/EdgeMech/issues/228).
 
-The published file is the **archived version** of
-`capture_native_inline_provenance_20261130.py`. Every invocation of the
-script from the command line names this document and exits with
-status 1 before parsing arguments, inspecting paths or writing files.
-No option enables capture. The implementation remains readable for review.
+## Source archive
+
+[capture_native_inline_provenance_20261130.py.txt](capture_native_inline_provenance_20261130.py.txt)
+preserves the public source of `capture_native_inline_provenance_20261130.py`
+at `536bfa072b9d` as plain text (10,006 bytes).
+Its SHA-256 is `ad62d5f3d5437431ef369946ab90992b59c68913b014881aa1d7cf3cead88b2b`.
+The command-line exit still allowed imports. The Python module and the test
+file that imported it have been removed.
 
 The helper hashes below identify the versions that ran in November. The
 interim program was retained privately. The terminal captures used the
