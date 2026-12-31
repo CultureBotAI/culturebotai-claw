@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kg_microbe_evidence import EvidenceConfig, EvidenceError, replay
+from kg_microbe_evidence import EvidenceConfig, EvidenceError, replay, reports
 from kg_microbe_evidence.replay import MatchRun, Pair
 
 ABSTRACT = "Alpha binds beta in synthetic cells. The reactivation of gamma was rapid."
@@ -612,6 +612,103 @@ def test_replay_preflights_the_whole_set_before_replacing_any_file(tmp_path, haz
         assert target.read_text() == "previous"
     elif hazard == "deleted":
         assert not target.exists()
+
+
+@pytest.mark.parametrize(("original", "other"), [("dir-Σ", "dir-σ"), ("dir-A", "dir-a")])
+@pytest.mark.parametrize("deleted", [False, True])
+def test_tracked_report_follows_directory_identity(tmp_path, original, other, deleted):
+    root = habitat_checkout(tmp_path)
+    original_dir = root / original
+    original_dir.mkdir()
+    target = original_dir / "evidence_replay_habitatmech.md"
+    target.write_text("tracked")
+    git(root, "add", "--", target.relative_to(root).as_posix())
+    git(root, "commit", "-qm", "Tracked report")
+    if deleted:
+        target.unlink()
+    out = root / other
+    out.mkdir(exist_ok=True)
+    alias = out.samefile(original_dir)
+    if not alias:
+        (out / target.name).write_text("untracked")
+
+    matcher = FakeMatcher({item["snippet"]: answer for item, _, answer in ITEMS if answer})
+    code = replay.main(["--mech", "habitatmech", "--root", str(root), "--output-dir", str(out)],
+                       matcher=matcher)
+
+    assert code == (2 if alias else 0)
+    if deleted:
+        assert not target.exists()
+    else:
+        assert target.read_text() == "tracked"
+    if alias:
+        assert set(out.iterdir()) == (set() if deleted else {out / target.name})
+    else:
+        assert (out / target.name).read_text() != "untracked"
+
+
+@pytest.mark.parametrize("when", ["matching", "staging", "after_first"])
+def test_replay_preserves_an_opened_input_moved_to_a_report(tmp_path, monkeypatch, when):
+    root = habitat_checkout(tmp_path)
+    cache = root / "references_cache/PMID_1.md"
+    before = cache.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    target = out / "evidence_replay_habitatmech.md"
+    target.write_text("previous")
+    matcher = FakeMatcher({item["snippet"]: answer for item, _, answer in ITEMS if answer})
+    replace = os.replace
+    stage = reports._write_staged_file
+
+    def move_input():
+        replace(cache, target)
+        cache.write_bytes(before)  # The path looks unchanged, but now names a different file.
+
+    def compare(pairs):
+        if when == "matching":
+            move_input()
+        return matcher(pairs)
+
+    def write(*args):
+        stage(*args)
+        if when == "staging" and target.read_bytes() != before:
+            move_input()
+
+    def publish(src, dst, **kwargs):
+        replace(src, dst, **kwargs)
+        if when == "after_first" and dst.endswith(".tsv"):
+            move_input()
+
+    monkeypatch.setattr(reports, "_write_staged_file", write)
+    monkeypatch.setattr(reports.os, "replace", publish)
+    assert replay.main(["--mech", "habitatmech", "--root", str(root), "--output-dir", str(out)],
+                       matcher=compare) == 2
+    assert target.read_bytes() == cache.read_bytes() == before
+    assert not list(out.glob(".report-*"))
+    if when != "after_first":
+        assert list(out.iterdir()) == [target]
+
+
+def test_recheck_destination_after_input_lookup(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.write_text("input")
+    target = tmp_path / "report.md"
+    target.write_text("previous")
+    opened = reports.file_id(source.stat())
+    original_stat = Path.stat
+
+    def lookup(path, **kwargs):
+        if path == source and list(tmp_path.glob(".report-*")):
+            source.replace(target)
+            source.write_text("new file")
+        return original_stat(path, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", lookup)
+    with pytest.raises(EvidenceError):
+        reports.write_reports(tmp_path, "report", {"md": "summary"}, inputs=iter([source]),
+                              opened={opened})
+    assert target.read_text() == "input"
+    assert not list(tmp_path.glob(".report-*"))
 
 
 def test_replay_refuses_linked_output_directory(tmp_path):
