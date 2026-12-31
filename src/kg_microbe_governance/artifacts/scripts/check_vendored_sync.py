@@ -627,7 +627,7 @@ def parse_candidate_registry(data: bytes, manifest: GovernanceManifest) -> dict[
         if not _KEY_PATTERN.fullmatch(key) or key in manifest.consumers or key == "claw":
             raise GovernanceError(f"Invalid, reserved or already admitted candidate key: {key}")
         item = _mapping(item, f"candidate {key}")
-        _strict_keys(item, required | {"saved_review_rename"}, required, f"candidate {key}")
+        _strict_keys(item, required, required, f"candidate {key}")
         if item["state"] != "preparation":
             raise GovernanceError("candidate state must remain preparation")
         _string(item["display_name"], "candidate display_name")
@@ -648,20 +648,6 @@ def parse_candidate_registry(data: bytes, manifest: GovernanceManifest) -> dict[
             if value in seen[field]:
                 raise GovernanceError(f"Candidate {field} collision: {value}")
             seen[field].add(value)
-        if "saved_review_rename" in item:
-            rename = _mapping(item["saved_review_rename"], "saved review rename")
-            fields = {"previous", "current", "repository_id"}
-            _strict_keys(rename, fields, fields, "saved review rename")
-            previous = _string(rename["previous"], "previous GitHub identity")
-            if (not _GITHUB_PATTERN.fullmatch(previous) or previous.rsplit("/", 1)[-1] in {".", ".."}
-                    or previous.casefold() == github.casefold()
-                    or rename["current"] != github
-                    or type(rename["repository_id"]) is not int
-                    or rename["repository_id"] != item["repository_id"]):
-                raise GovernanceError("saved review rename must bind distinct names to the same repository_id")
-            if previous.casefold() in seen["github"]:
-                raise GovernanceError("saved review rename GitHub identity collision")
-            seen["github"].add(previous.casefold())
         for field in ("schema_paths", "record_globs"):
             paths = item[field]
             if not isinstance(paths, list) or not paths or len(paths) != len(set(map(str, paths))):

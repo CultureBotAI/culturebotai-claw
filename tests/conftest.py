@@ -15,9 +15,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOTS = tuple(ROOT / name for name in ("scripts", "src", "cli", "plugins", "pipelines"))
 
-# This immutable consumer test is fixture data, run only in the consumer repository.
-collect_ignore = ["fixtures/edgemech-admitted-source/test_record_review_contract.py"]
-
 
 def pytest_configure(config):
     original = SourceFileLoader.get_code

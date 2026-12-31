@@ -6,11 +6,6 @@
       "display_name": "ResponseMech",
       "github": "CultureBotAI/ResponseMech",
       "repository_id": 1458170146,
-      "saved_review_rename": {
-        "previous": "CultureBotAI/StressResponseMech",
-        "current": "CultureBotAI/ResponseMech",
-        "repository_id": 1458170146
-      },
       "environment_variable": "RESPONSEMECH_ROOT",
       "package_path": "src/responsemech",
       "schema_paths": [

@@ -31,14 +31,6 @@ def load_candidates() -> dict[str, dict[str, Any]]:
     private_schema = next(item["target"] for item in private["artifacts"] if item["id"] == "shared_mech_schema")
     private_package = str(PurePosixPath(private_schema).parent.parent)
     for key, candidate in candidates.items():
-        if "saved_review_rename" in candidate:
-            # The standalone checker carries only independently verified triples.
-            from .artifacts.scripts.record_review import SAVED_REVIEW_RENAMES
-
-            rename = candidate["saved_review_rename"]
-            binding = (rename["previous"], rename["current"], rename["repository_id"])
-            if binding not in SAVED_REVIEW_RENAMES:
-                raise GovernanceError("Candidate rename differs from verified saved review evidence")
         if key in fleet.mechs or candidate["environment_variable"] in envs:
             raise GovernanceError("Candidate overlaps a fleet key/root environment")
         if (key == private_key or candidate["github"].casefold() == private["repository"].casefold()
