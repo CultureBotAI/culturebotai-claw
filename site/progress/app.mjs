@@ -1,4 +1,4 @@
-import { associationLabel, blockerDescription, githubURL, isStale, phaseInfo, relativeTime, selectRepositories, stageLabel, validateSnapshot } from "./model.mjs";
+import { associationLabel, blockerDescription, exclusionLabel, githubURL, isStale, phaseInfo, relativeTime, selectRepositories, stageLabel, validateSnapshot } from "./model.mjs";
 
 const $ = (id) => document.getElementById(id);
 const formatNumber = new Intl.NumberFormat("en-US");
@@ -97,6 +97,7 @@ function repoDetail(repo) {
   }
   const prs = node("section", "detail-section");
   prs.append(node("h3", "", "Pull requests associated with goals"));
+  prs.append(node("p", "muted", exclusionLabel(repo)));
   if (!repo.pull_requests.length) {
     prs.append(node("p", "muted", "No verified PR associations in the retained history. Unassociated or earlier PRs are not counted."));
   } else {

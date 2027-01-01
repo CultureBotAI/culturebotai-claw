@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const { validateSnapshot, githubURL, isStale, phaseInfo, relativeTime, selectRepositories, STAGES, stagesForVersion, stageLabel, associationLabel } = await import(pathToFileURL(process.argv[2]).href);
+const { validateSnapshot, exclusionLabel, githubURL, isStale, phaseInfo, relativeTime, selectRepositories, STAGES, stagesForVersion, stageLabel, associationLabel } = await import(pathToFileURL(process.argv[2]).href);
 const now = Date.parse("2026-10-20T12:00:00Z");
 const timestamp = "2026-10-20T11:59:00Z";
 const counters = { completed_cycles: 0, completed_goals: 0, unique_prs: 0, merged_prs: 0, open_prs: 0, closed_prs: 0, no_change_goals: 0 };
@@ -26,6 +26,20 @@ if (process.argv[3]) {
 }
 
 validateSnapshot(snapshot);
+assert.match(exclusionLabel(row), /unknown/);
+for (const count of [0, 1, 3]) {
+  const data = structuredClone(snapshot);
+  const repo = data.repositories[0];
+  repo.excluded_pr_associations = count;
+  validateSnapshot(data);
+  assert.equal(exclusionLabel(repo), `Excluded PR registry records · ${count}. A single PR can have several records.`);
+  assert.equal(repo.counters.unique_prs, 0);
+}
+for (const invalid of [-1, 0.5, false, null, "private-id", {}, Number.MAX_SAFE_INTEGER + 1]) {
+  const data = structuredClone(snapshot);
+  data.repositories[0].excluded_pr_associations = invalid;
+  assert.throws(() => validateSnapshot(data), /supported progress format/);
+}
 const seven = structuredClone(snapshot);
 const sevenRepo = seven.repositories[0];
 sevenRepo.current = { ...sevenRepo.current, stage_number: 7, stage_id: "infrastructure", parent_version: "2.0.0" };
