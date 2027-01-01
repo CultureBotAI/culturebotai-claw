@@ -297,6 +297,47 @@ def test_real_clone_failure_returns_no_materialized_checkout(
     assert not (workspace / "publicmech/scripts/payload.py").exists()
 
 
+@pytest.mark.parametrize("refused", [False, True])
+def test_failed_clone_with_inherited_stderr_is_not_retried(
+    tmp_path, monkeypatch, local_public_remote, capsys, refused,
+):
+    run = component._run_git
+
+    def hold_stderr(command, **kwargs):
+        # The shell becomes Git, but its short-lived child keeps stderr open.
+        return run(["sh", "-c", 'sleep 2 >/dev/null & exec "$@"', "probe", *command], **kwargs)
+
+    monkeypatch.setattr(component, "_run_git", hold_stderr)
+    _, commands = install_local_transport(monkeypatch, tmp_path / "missing.git")
+    monkeypatch.setenv("CLAW_AUDIT_START", str(time.monotonic()))
+    monkeypatch.setattr(manual, "transfer_remaining", lambda budget: 1)
+    killpg = os.killpg
+    groups = []
+
+    def cleanup(group, sig):
+        assert group != os.getpgrp()
+        groups.append(group)
+        if refused:
+            raise PermissionError("group signal refused")
+        killpg(group, sig)
+
+    monkeypatch.setattr(os, "killpg", cleanup)
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        component.clone_public(None, tmp_path / "failed", local_public_remote[-1])
+    assert failure.value.returncode == 128
+    assert len(commands) == len(groups) == 1
+    assert "public_clone_timeout" not in capsys.readouterr().err
+
+
+def test_refused_group_signal_preserves_live_process_timeout(tmp_path, monkeypatch):
+    def refuse(group, sig):
+        raise PermissionError("group signal refused")
+
+    monkeypatch.setattr(os, "killpg", refuse)
+    with pytest.raises(subprocess.TimeoutExpired):
+        component._run_git(["sleep", "2"], cwd=tmp_path, env=_git_environment(), timeout=0.1)
+
+
 def test_missing_promised_objects_hold_even_when_source_is_reachable(
     tmp_path, monkeypatch, local_public_remote,
 ):

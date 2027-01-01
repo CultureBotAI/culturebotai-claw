@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -87,17 +87,29 @@ def git(root: Path, *arguments: str) -> str:
 
 
 def _run_git(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> str:
+    """Cleanup covers only Git's group, which the fixed GitHub HTTPS helper is not known to leave."""
     with subprocess.Popen(
         command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True,
     ) as process:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            # The new session makes this child the leader of its own group.
-            # Kill transport helpers too, before the context reaps Git.
-            with suppress(ProcessLookupError):
+        except subprocess.TimeoutExpired as error:
+            # A helper can hold a pipe open after Git fails. Check Git first,
+            # reserving its PID until we have signalled the group.
+            exited = os.waitid(  # type: ignore[attr-defined]  # Missing in the macOS stub.
+                os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
+            )
+            try:
                 os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                # macOS can refuse a signal to an empty group.
+                if exited is None:
+                    process.kill()
+            if exited is not None and (code := process.wait()):
+                raise subprocess.CalledProcessError(
+                    code, command, error.output, error.stderr
+                ) from None
             raise
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
