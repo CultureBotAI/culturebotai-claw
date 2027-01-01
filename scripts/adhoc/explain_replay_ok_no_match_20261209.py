@@ -3,13 +3,15 @@
 
 Written for the evidence replay in PR #1402, hardened for #1410. For
 each item the replay TSV marks gate `OK` -> `no_match`, it reports the quote's
-bracketed spans, the quote parts 0.10.0 fails on (normalized, truncated), and
-whether each failing part is still a plain substring of the normalized abstract,
-which means only the whole-word rule rejected it.
+bracket positions and part counts. Each failing part has a zero-based index,
+normalized length and a flag indicating whether the whole-word rule alone
+rejected it. Bracket offsets are zero-based character ranges in the original
+quote, with the end excluded.
 
-Pipe pairs directly to explain. The first stage emits raw quotes and abstracts
-only to a pipe. The explanation contains quote fragments, including bracketed
-spans, and must stay private. The example uses linkml-reference-validator 0.10.0.
+Pipe pairs directly to a trusted explain process. The first stage sends raw
+quotes and abstracts through the pipe. Only use explain --show-private-text
+for private inspection of bracketed spans and truncated normalized parts.
+The example uses linkml-reference-validator 0.10.0.
 
     uv run python scripts/adhoc/explain_replay_ok_no_match_20261209.py pairs \\
         --mech habitatmech --root MECH_CHECKOUT --tsv OUT/evidence_replay_habitatmech.tsv \\
@@ -71,7 +73,7 @@ def pairs(args: argparse.Namespace) -> None:
         print(json.dumps({"record": record, "location": location, "quote": pair.quote, "source": pair.source}))
 
 
-def explain(_args: argparse.Namespace) -> None:
+def explain(args: argparse.Namespace) -> None:
     """Validator environment: why 0.10.0 rejects each pair."""
     from importlib.metadata import version
 
@@ -87,22 +89,53 @@ def explain(_args: argparse.Namespace) -> None:
         item = json.loads(line)
         quote = item["quote"]
         source = SupportingTextValidator.normalize_text(item["source"])
+        brackets = list(re.finditer(r"\[.*?\]", quote))
+        parts = split_supporting_text(quote)
         failing = []
-        for part in split_supporting_text(quote):
+        for index, part in enumerate(parts):
             normalized = SupportingTextValidator.normalize_text(part)
             if not SupportingTextValidator.contains_words(normalized, source):
-                failing.append({"normalized_part": normalized[:120],
-                                "plain_substring": normalized in source})
-        print(json.dumps({"record": item["record"], "location": item["location"],
-                          "bracket_spans": re.findall(r"\[.*?\]", quote),
-                          "ellipsis": ".." in quote, "failing_parts": failing}, ensure_ascii=False))
+                failure: dict[str, object] = {
+                    "part_index": index,
+                    "normalized_length": len(normalized),
+                    "plain_substring": normalized in source,
+                }
+                if args.show_private_text:
+                    failure["normalized_part"] = normalized[:120]
+                failing.append(failure)
+        result = {
+            "record": item["record"],
+            "location": item["location"],
+            "bracket_count": len(brackets),
+            "bracket_positions": [match.span() for match in brackets],
+            "ellipsis": ".." in quote,
+            "part_count": len(parts),
+            "failing_part_count": len(failing),
+            "failing_parts": failing,
+        }
+        if args.show_private_text:
+            result["bracket_spans"] = [match.group() for match in brackets]
+        print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0],
+        allow_abbrev=False,
+        epilog="Pipe pairs directly to a trusted explain process. The pipe carries raw quotes and "
+               "abstracts. By default explain reports counts, zero-based part indices, bracket "
+               "character ranges (end excluded), normalized lengths and substring flags.",
+    )
     parser.add_argument("stage", choices=["pairs", "explain"])
     parser.add_argument("--mech")
     parser.add_argument("--root")
     parser.add_argument("--tsv")
+    parser.add_argument(
+        "--show-private-text", action="store_true",
+        help="For explain only. Print literal bracketed spans and the first 120 characters of "
+             "each normalized failing part. Keep this output private.",
+    )
     arguments = parser.parse_args()
+    if arguments.show_private_text and arguments.stage != "explain":
+        parser.error("--show-private-text requires the explain stage")
     (pairs if arguments.stage == "pairs" else explain)(arguments)

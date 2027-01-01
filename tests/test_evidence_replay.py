@@ -680,8 +680,48 @@ def test_explanation_piped_pair(explanation_command, cached_validator):
     result = subprocess.run([*cached_validator, str(EXPLAIN), "explain"], input=pairs.stdout,
                             env={**os.environ, "UV_OFFLINE": "1"}, capture_output=True, check=True)
     assert json.loads(result.stdout)["failing_parts"] == [
-        {"normalized_part": "activation of gamma", "plain_substring": True}]
+        {"part_index": 0, "normalized_length": len("activation of gamma"), "plain_substring": True}]
+    assert b"activation of gamma" not in result.stdout
     assert ABSTRACT.encode() not in result.stdout
+
+
+def test_explanation_hides_private_text_unless_requested(cached_validator):
+    marker = "bracketsecret" * 14
+    missing = "unmatchedword" * 11
+    quote = f"Alpha [{marker}] binds beta ... {missing} ... activation of gamma"
+    item = {"record": "r", "location": "l", "quote": quote, "source": ABSTRACT}
+
+    def run(*options):
+        return subprocess.run([*cached_validator, str(EXPLAIN), "explain", *options],
+                              input=json.dumps(item) + "\n", text=True, capture_output=True,
+                              env={**os.environ, "UV_OFFLINE": "1"}, check=True)
+
+    default = run()
+    for fragment in ("bracketsecret", "unmatchedword", "activation of gamma", "synthetic cells"):
+        assert fragment not in default.stdout + default.stderr
+    assert json.loads(default.stdout) == {
+        "record": "r", "location": "l", "ellipsis": True, "bracket_count": 1,
+        "bracket_positions": [[quote.index("["), quote.index("]") + 1]],
+        "part_count": 3, "failing_part_count": 2,
+        "failing_parts": [
+            {"part_index": 1, "normalized_length": len(missing), "plain_substring": False},
+            {"part_index": 2, "normalized_length": len("activation of gamma"), "plain_substring": True},
+        ],
+    }
+    private = json.loads(run("--show-private-text").stdout)
+    assert private["bracket_spans"] == [f"[{marker}]"]
+    assert [p["normalized_part"] for p in private["failing_parts"]] == [
+        missing[:120], "activation of gamma"]
+
+
+def test_explanation_private_text_requires_explicit_option():
+    command = [sys.executable, str(EXPLAIN)]
+    help_text = subprocess.run([*command, "--help"], check=True, text=True, capture_output=True).stdout
+    assert "--show-private-text" in help_text
+    assert "bracketed" in help_text and "normalized" in help_text and "120" in help_text
+    for args in (["explain", "--show-private"], ["pairs", "--show-private-text"]):
+        result = subprocess.run([*command, *args], input=b"", capture_output=True)
+        assert result.returncode == 2 and not result.stdout
 
 
 def test_cli_writes_tables_for_a_manifest_mech(tmp_path, capsys):
