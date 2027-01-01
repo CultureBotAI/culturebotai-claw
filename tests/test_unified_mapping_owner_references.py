@@ -244,7 +244,7 @@ def test_current_cli_requires_pin_then_writes_additive_reference(tmp_path, monke
     output = tmp_path / 'result.tsv'
     # Root/recipe fixtures only: native owner validation, resolution and TSV writer are real.
     monkeypatch.setattr(b, 'require_mech_roots', lambda *a, **k: None)
-    monkeypatch.setattr(b, 'scan_culturemech', lambda path: observed('Alpha'))
+    monkeypatch.setattr(b, 'scan_culturemech', lambda path, *, decision_names: observed('Alpha'))
     argv = ['builder', '--mim', str(root), '--culturemech', str(cm), '--output', str(output), '--format', 'tsv']
     monkeypatch.setattr(sys, 'argv', argv)
     with pytest.raises(ValueError, match='contract'):

@@ -74,3 +74,20 @@ separately establish the no-owner premise for any finite reviewed label cohort.
 
 The source-label variant was introduced for [Claw #697](https://github.com/CultureBotAI/culturebotai-claw/issues/697)
 and [MIM #1025](https://github.com/CultureBotAI/MediaIngredientMech/issues/1025).
+
+## Reviewed source groups
+
+A MIM input can additionally supply `mappings/unified_source_owner_decisions.json`.
+The producer verifies every selected original component, including its file, field,
+position and owning record, and requires the native catalog to give the permanent
+ID and legacy ID to one active owner. Source counts alone cannot authorize a row.
+The original TSV ledger remains required. Its identity-wide veto also applies to
+the owner's current scientific ID across other labels.
+
+`PERMANENT_OWNER` puts the verified ID in `mim_record_id`, leaves `mim_id`
+empty and counts as one MIM record match with status `MIM_OWNER_ONLY`.
+`ABSTAIN` leaves both columns empty and counts as unmatched with status
+`SOURCE_ABSTAIN`. Both preserve source occurrence counts and examples and
+clear the external ID, CAS, node and synonym fields. A decision
+applies only to its exact case-sensitive original source group. Any change to a
+reviewed complete component or its location requires another source review.
