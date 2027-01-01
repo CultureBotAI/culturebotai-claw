@@ -394,15 +394,19 @@ supervisor's `HOME`, or a `~` pin names another file. A pin whose bytes differ, 
 regular file or larger than 64 MiB, is refused (exit 1) without naming it.
 Runtimes whose pins differ from each other cannot share one `--manifest`: the
 export refuses them together (exit 1) and says to export them separately, each
-with its own pinned file. When combining pinned and unpinned runtimes, the
-export also compares the default manifest with the pins. They must have
-identical bytes, even when you pass `--manifest`.
+with its own pinned file.
 
-For the export, set `KG_MICROBE_FLEET_MANIFEST` to the absolute path of the
-supervisor's default manifest. If you keep a relative setting such as
-`fleet.yaml`, run the export from the supervisor's working directory.
-In another directory, the same setting can select a different file and
-cause the export to reject a matching pin or accept the wrong one.
+The supervisor records the SHA-256 of the bytes it loaded in each heartbeat,
+including its final stopped heartbeat. The exporter checks that digest against
+the manifest used for the export. An explicit pin must also retain those bytes.
+Pinned and unpinned runs can share an export when all their digests agree,
+even if the supervisor's default path later points to a different file.
+To select the matching bytes, set `KG_MICROBE_FLEET_MANIFEST` to an absolute
+path or pass a saved copy with `--manifest`.
+
+An older unpinned runtime without a recorded digest can still be exported on
+its own. Supply the original manifest for that run. Export it separately from
+runtimes with an explicit pin or a recorded digest.
 
 Each row reports the pinned parent version, stage and stage key, whether the
 stage is mandatory (derived from its key, never its number), applicability, the

@@ -478,11 +478,13 @@ def validate_config(config: dict, *, resolve_repositories: bool = True) -> dict:
     allowed = config["port_pressure"]["restart_repository_keys"]
     if allowed is not None and not set(allowed) <= seen:
         raise SupervisorError("restart_repository_keys contains an unconfigured target")
+    config.pop("_fleet_manifest_sha256", None)
     if resolve_repositories:
         sys.path.insert(0, str(ROOT))
         from kg_microbe_fleet import load_fleet_manifest
         from plugins.repository_settings import RepositorySettings, merged_repository_environment
         manifest = load_fleet_manifest(Path(config["manifest_path"])) if config.get("manifest_path") else load_fleet_manifest()
+        config["_fleet_manifest_sha256"] = manifest.source_sha256
         settings = RepositorySettings.from_environment(
             environ=merged_repository_environment(Path(config.get("env_file", ROOT / ".env"))),
             manifest=manifest)
@@ -2024,6 +2026,15 @@ function run(argv) {
 '''
 
 
+def heartbeat(config: dict, *, apply: bool, running: bool, **progress) -> dict:
+    value = {"pid": os.getpid(), "updated_at": now(), "running": running,
+             "mode": "apply" if apply else "observe", **progress}
+    checksum = config.get("_fleet_manifest_sha256")
+    if checksum is not None:
+        value.update(run_id=config["run_id"], fleet_manifest_sha256=checksum)
+    return value
+
+
 class Supervisor:
     def __init__(self, config: dict, *, native=None, notifier=None, runner=command, stop_requested=None,
                  freshness_runner=None):
@@ -2957,9 +2968,9 @@ class Supervisor:
                          "agent_progress": status["agent_progress"],
                          "session_durability": public_summary(status["session_durability"]),
                          "delivery": (status.get("delivery") or {}).get("state")})
-            self.write(self.runtime / "heartbeat.json", {"pid": os.getpid(), "updated_at": now(),
-                "running": True, "mode": "apply" if apply else "observe", "sweep_in_progress": True,
-                "repositories_observed": len(rows), "repositories_total": len(self.config["targets"])})
+            self.write(self.runtime / "heartbeat.json", heartbeat(
+                self.config, apply=apply, running=True, sweep_in_progress=True,
+                repositories_observed=len(rows), repositories_total=len(self.config["targets"])))
         # Goal starts run first irrespective of target-list order. They retain
         # their closure proof and use their own target-specific maintenance.
         deliveries.sort(key=lambda entry: entry[2].get("action") != "start_goal")
@@ -3024,9 +3035,9 @@ class Supervisor:
         if dashboard_path.is_symlink():
             raise SupervisorError("dashboard output must not be a symlink")
         dashboard_path.write_text("\n".join(lines) + "\n")
-        self.write(self.runtime / "heartbeat.json", {"pid": os.getpid(), "updated_at": now(),
-            "running": True, "mode": "apply" if apply else "observe", "sweep_in_progress": False,
-            "repositories_observed": len(rows), "repositories_total": len(self.config["targets"])})
+        self.write(self.runtime / "heartbeat.json", heartbeat(
+            self.config, apply=apply, running=True, sweep_in_progress=False,
+            repositories_observed=len(rows), repositories_total=len(self.config["targets"])))
         return dashboard
 
 
@@ -3083,8 +3094,8 @@ def main(argv=None) -> int:
                 while not stopped and time.monotonic() < deadline:
                     time.sleep(min(0.5, max(0, deadline - time.monotonic())))
         finally:
-            supervisor.write(supervisor.runtime / "heartbeat.json", {"pid": os.getpid(), "updated_at": now(),
-                "running": False, "mode": "apply" if args.apply else "observe"})
+            supervisor.write(supervisor.runtime / "heartbeat.json",
+                             heartbeat(config, apply=args.apply, running=False))
     return int(guard_failed)
 
 

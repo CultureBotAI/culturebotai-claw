@@ -835,6 +835,55 @@ def test_stop_requested_mid_sweep_prevents_visiting_later_targets(cycle_setup, m
     assert [row["repository"] for row in dashboard["sessions"]] == ["traitmech"]
 
 
+def test_heartbeat_records_the_manifest_loaded_by_this_supervisor(setup, tmp_path, monkeypatch):
+    from kg_microbe_fleet import default_manifest_path
+    from plugins.repository_settings import RepositorySettings
+
+    source = tmp_path / "fleet.yaml"
+    (tmp_path / ".env").touch()
+    original = default_manifest_path().read_bytes() + b"# supervisor selection\n"
+    source.write_bytes(original)
+    expected = hashlib.sha256(original).hexdigest()
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(source))
+    monkeypatch.setattr(supervisor, "ROOT", tmp_path)
+    monkeypatch.setattr(supervisor.signal, "signal", lambda *_: None)
+    instance = make_instance(setup, monkeypatch, lambda *_: pytest.fail("observe must not type"))
+    instance.save(setup.target, setup.ledger)
+    config_path = setup.runtime / "config.json"
+    supervisor.atomic_json(config_path, setup.config)
+
+    def resolve(*, environ, manifest):
+        assert manifest.source_sha256 == expected
+        # A later hash of the file must not supersede the bytes the loader parsed.
+        source.write_bytes(original + b"# replaced after load\n")
+        repo = SimpleNamespace(remotes=SimpleNamespace(origin=SimpleNamespace(
+            url="https://github.com/CultureBotAI/TraitMech.git")))
+        target = SimpleNamespace(path=setup.repo, open=lambda: repo)
+        return SimpleNamespace(get_target=lambda _key: target)
+
+    def use_fixture(config, *, stop_requested):
+        instance.config = config
+        instance.stop_requested = stop_requested
+        return instance
+
+    heartbeats = []
+    write = instance.write
+
+    def record(path, value):
+        write(path, value)
+        if path == setup.runtime / "heartbeat.json":
+            heartbeats.append(json.loads(path.read_text()))
+
+    monkeypatch.setattr(RepositorySettings, "from_environment", staticmethod(resolve))
+    monkeypatch.setattr(instance, "write", record)
+    monkeypatch.setattr(supervisor, "Supervisor", use_fixture)
+    assert supervisor.main(["--config", str(config_path), "--observe"]) == 0
+    assert [(beat["running"], beat.get("sweep_in_progress")) for beat in heartbeats] == [
+        (True, True), (True, False), (False, None)]
+    for beat in heartbeats:
+        assert (beat.get("run_id"), beat.get("fleet_manifest_sha256")) == (setup.config["run_id"], expected)
+
+
 def test_main_passes_signal_cancellation_to_supervisor(setup, monkeypatch):
     handlers = {}
     monkeypatch.setattr(supervisor.signal, "signal", lambda number, handler: handlers.setdefault(number, handler))

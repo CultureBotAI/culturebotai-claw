@@ -59,7 +59,7 @@ from jsonschema.validators import validator_for
 from linkml.generators.jsonschemagen import JsonSchemaGenerator
 from linkml_runtime.linkml_model.meta import SchemaDefinition
 
-from kg_microbe_fleet import FleetManifest, default_manifest_path, load_fleet_manifest
+from kg_microbe_fleet import FleetManifest, load_fleet_manifest
 from kg_microbe_workflows import (
     CLOSURE_STEPS,
     LEGACY_CLOSURE_STEPS,
@@ -199,11 +199,13 @@ class _Run:
 
     def __init__(self, root: Path, run_id: str, targets: list[dict[str, Any]],
                  heartbeat_at: str | None, running: bool | None, stop_requested: bool,
-                 observation: str, manifest_pin: str | None = None) -> None:
+                 observation: str, manifest_pin: str | None = None,
+                 loaded_manifest_sha256: str | None = None) -> None:
         self.root, self.run_id, self.key = root, run_id, run_key(run_id)
         self.targets, self.heartbeat_at, self.running = targets, heartbeat_at, running
         self.stop_requested, self.observation = stop_requested, observation
         self.manifest_pin = manifest_pin  # SHA-256 of the config's manifest_path file
+        self.loaded_manifest_sha256 = loaded_manifest_sha256  # bytes parsed by the supervisor
         self.warnings: set[str] = set()
 
     def host_unobserved(self) -> bool:
@@ -388,6 +390,7 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
         except (OSError, ValueError, RuntimeError) as error:
             raise ExportInputError("a runtime config pins a fleet manifest that cannot be read") from error
     heartbeat_at: str | None = None
+    loaded_manifest_sha256: str | None = None
     running: bool | None = None
     observation = "missing"
     if _exists(root / "heartbeat.json"):
@@ -398,6 +401,15 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
             raise ExportInputError("runtime heartbeat is unreadable") from error
         if type(heartbeat.get("running")) is not bool:
             raise ExportInputError("runtime heartbeat has no running flag")
+        if "fleet_manifest_sha256" in heartbeat:
+            checksum = heartbeat["fleet_manifest_sha256"]
+            if (heartbeat.get("run_id") != run_id or not isinstance(checksum, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", checksum)):
+                raise ExportInputError("runtime heartbeat has invalid fleet manifest provenance")
+            loaded_manifest_sha256 = checksum
+            if manifest_pin is not None and manifest_pin != checksum:
+                raise ExportInputError("the pinned fleet manifest differs from the file the supervisor "
+                                       "loaded; restore the original pinned file before exporting")
         heartbeat_at, running = _utc(heartbeat["updated_at"]), heartbeat["running"]
         age = (now - stamp).total_seconds()
         observation = ("future" if age < -FUTURE_TOLERANCE_SECONDS
@@ -405,7 +417,7 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
     run = _Run(root=root, run_id=run_id, targets=targets,
                heartbeat_at=heartbeat_at, running=running,
                stop_requested=_exists(root / "STOP"), observation=observation,
-               manifest_pin=manifest_pin)
+               manifest_pin=manifest_pin, loaded_manifest_sha256=loaded_manifest_sha256)
     if observation != "current":
         run.warnings.add(f"supervisor_heartbeat_{observation}:{run.key}")
     return run
@@ -989,7 +1001,8 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
     the bytes parsed by the fleet loader: identities and the unfrozen open-PR limit
     must come from the same manifest the supervisor used. Runtimes whose pins
     differ from each other cannot share one export and are refused with their
-    own message.
+    own message. An unpinned supervisor's heartbeat identifies its loaded
+    default. A mixed export requires this provenance for each unpinned run.
     """
     if now.utcoffset() is None:
         raise ExportInputError("export time requires a timezone")
@@ -1022,16 +1035,22 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
             raise ExportInputError("two runtimes belong to the same supervisor run")
         runs.append(run)
     pins = {run.manifest_pin for run in runs if run.manifest_pin is not None}
-    if pins and any(run.manifest_pin is None for run in runs):
-        # A neighbouring pin must not silently replace the supervisor's default.
-        try:
-            pins.add(_file_sha256(default_manifest_path()))
-        except (OSError, ValueError, RuntimeError) as error:
-            raise ExportInputError("the default fleet manifest cannot be read for comparison") from error
     if len(pins) > 1:
         # No single --manifest has the bytes of two different pins (#1324).
         raise ExportInputError("runtimes pin fleet manifests with different bytes; export them "
                                "separately, using --manifest for each pinned file")
+    defaults = {run.loaded_manifest_sha256 for run in runs if run.manifest_pin is None}
+    if None in defaults and (pins or len(defaults) > 1):
+        raise ExportInputError("an unpinned runtime has no recorded default fleet manifest digest; "
+                               "export it separately with the manifest its supervisor used")
+    defaults.discard(None)
+    if len(defaults | pins) > 1:
+        raise ExportInputError("a supervisor's recorded default fleet manifest differs from another runtime's manifest; "
+                               "check KG_MICROBE_FLEET_MANIFEST and export them separately "
+                               "with their respective manifests")
+    if defaults and manifest.source_sha256 not in defaults:
+        raise ExportInputError("the export manifest differs from the supervisor's recorded default; "
+                               "check KG_MICROBE_FLEET_MANIFEST or pass the original file with --manifest")
     if pins:
         if manifest.source_sha256 is None:
             raise ExportInputError("pinned runtimes require a fleet manifest with a source digest")
