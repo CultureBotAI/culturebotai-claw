@@ -8,13 +8,15 @@ owed. The required aggregate authenticates their Actions artifact before use.
 from __future__ import annotations
 
 import os
+import select
+import selectors
 import signal
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -86,37 +88,104 @@ def git(root: Path, *arguments: str) -> str:
     )
 
 
-def _run_git(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> str:
-    """Cleanup covers only Git's group, which the fixed GitHub HTTPS helper is not known to leave."""
-    with subprocess.Popen(
-        command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        start_new_session=True,
-    ) as process:
+def _git_exited(pid: int) -> bool:
+    """Observe exit without freeing the group leader's PID, even without waitid."""
+    waitid = getattr(os, "waitid", None)
+    if waitid is not None:
+        return waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    if hasattr(os, "pidfd_open"):
+        fd = os.pidfd_open(pid)
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as error:
-            # A helper can hold a pipe open after Git fails. Without waitid,
-            # defer reaping Git until after killpg so its PID stays reserved.
-            waitid = getattr(os, "waitid", None)
-            exited = None
-            if waitid is not None:
-                exited = waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            return bool(select.select([fd], [], [], 0)[0])
+        finally:
+            os.close(fd)
+    # macOS Python builds without waitid can still observe NOTE_EXIT.
+    if not hasattr(select, "kqueue"):
+        raise OSError("no non-reaping child exit observer")
+    with closing(select.kqueue()) as queue:
+        event = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD,
+                              fflags=select.KQ_NOTE_EXIT)
+        try:
+            return bool(queue.control([event], 1, 0))
+        except ProcessLookupError:
+            return True  # Already exited before registration.
+
+
+def _read_git(
+    process: subprocess.Popen[bytes], timeout: float, cancelled: Callable[[], bool],
+) -> tuple[bytes, bytes]:
+    """Drain both pipes without communicate(), which would also reap Git."""
+    deadline = time.monotonic() + timeout
+    stdout, stderr = bytearray(), bytearray()
+    with selectors.DefaultSelector() as pipes:
+        assert process.stdout is not None and process.stderr is not None
+        pipes.register(process.stdout, selectors.EVENT_READ, stdout)
+        pipes.register(process.stderr, selectors.EVENT_READ, stderr)
+        while True:
+            if cancelled():
+                raise SystemExit(128 + signal.SIGTERM)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout, bytes(stdout), bytes(stderr))
+            if not pipes.get_map():
+                if _git_exited(process.pid):
+                    return bytes(stdout), bytes(stderr)
+                time.sleep(min(0.01, remaining))
+                continue
+            for key, _ in pipes.select(min(0.1, remaining)):
+                chunk = os.read(key.fd, 65536)
+                if chunk:
+                    key.data.extend(chunk)
+                else:
+                    pipes.unregister(key.fd)
+
+
+def _stop_git(process: subprocess.Popen[bytes]) -> int:
+    # The unreaped leader reserves the group ID even if all pipes are closed.
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        # macOS can refuse a signal to an empty group.
+        process.kill()
+    return process.wait()
+
+
+def _run_git(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> str:
+    """The single-threaded audit owns Git's entire session until cleanup."""
+    cancelled = False
+
+    def cancel(*_: object) -> None:
+        nonlocal cancelled
+        cancelled = True  # Defer cancellation while launching or reaping the group.
+
+    previous = signal.signal(signal.SIGTERM, cancel)
+    try:
+        with subprocess.Popen(
+            command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=True,
+        ) as process:
+            expired = None
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                # macOS can refuse a signal to an empty group.
-                if exited is None:
-                    process.kill()
-            code = process.wait()
-            # Without a prior exit observation, attribute SIGKILL to cleanup.
-            if code and (exited is not None or code != -signal.SIGKILL):
-                raise subprocess.CalledProcessError(
-                    code, command, error.output, error.stderr
-                ) from None
-            raise
-        if process.returncode:
-            raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
-        return stdout.decode().strip()
+                stdout, stderr = _read_git(process, timeout, lambda: cancelled)
+            except subprocess.TimeoutExpired as error:
+                # A helper can hold a pipe open after Git fails.
+                expired = error
+                exited = hasattr(os, "waitid") and _git_exited(process.pid)
+            finally:
+                code = _stop_git(process)
+            if expired is not None:
+                if code and (exited or code != -signal.SIGKILL):
+                    raise subprocess.CalledProcessError(
+                        code, command, expired.output, expired.stderr
+                    )
+                raise expired
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        if cancelled:
+            raise SystemExit(128 + signal.SIGTERM)
+    if code:
+        raise subprocess.CalledProcessError(code, command, stdout, stderr)
+    return stdout.decode().strip()
 
 
 def manifests(public, binding: dict):

@@ -2,9 +2,11 @@
 
 import hashlib
 import os
+import select
 import signal
 import socket
 import subprocess
+import sys
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -249,6 +251,72 @@ def waitid_support(request, monkeypatch):
         monkeypatch.delattr(os, "waitid", raising=False)
 
 
+@pytest.mark.parametrize("stop", ["TERM", "KILL", "cancel"])
+def test_stopped_clone_cannot_leave_a_helper(tmp_path, stop, monkeypatch, waitid_support):
+    """Exercise an actual Git upload helper in the clone's group, without any network."""
+    helper = tmp_path / "probe-upload"
+    helper.write_text(
+        "#!/bin/sh\n"
+        + ("" if stop == "cancel" else "exec 2>/dev/null\n")
+        + 'exec 3>"$PROBE/events"\n'
+        'echo $$ > "$PROBE/started"\n'
+        'sleep 1\n'
+        'echo survived >&3\n'
+    )
+    helper.chmod(0o755)
+    monkeypatch.setenv("PROBE", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    # Run the audit in a disposable caller so cancellation cannot signal pytest.
+    script = """
+import os, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from kg_microbe_governance import automatic_fleet_component as component
+if sys.argv[2] == "fallback" and hasattr(os, "waitid"):
+    del os.waitid
+try:
+    component.git(Path.cwd(), "clone", "--upload-pack=exec probe-upload",
+                  Path.cwd().as_uri(), "destination")
+except subprocess.CalledProcessError as error:
+    print(error.returncode)
+"""
+    src = Path(component.__file__).parents[1]
+    mode = "native" if hasattr(os, "waitid") else "fallback"
+    os.mkfifo(tmp_path / "events")
+    events = os.open(tmp_path / "events", os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        with subprocess.Popen(
+            [sys.executable, "-X", f"pycache_prefix={tmp_path / 'cache'}", "-c", script,
+             str(src), mode],
+            cwd=tmp_path, stdout=subprocess.PIPE,
+        ) as caller:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                try:
+                    group = os.getpgid(int((tmp_path / "started").read_text()))
+                    break
+                except (OSError, ValueError):
+                    time.sleep(0.01)
+            else:
+                pytest.fail("upload helper never started")
+            assert group not in (os.getpgrp(), caller.pid)
+            if stop == "cancel":
+                caller.terminate()
+            else:
+                os.kill(group, signal.Signals["SIG" + stop])
+            output, _ = caller.communicate(timeout=10)
+            if stop != "cancel":
+                assert output.strip() == str(-signal.Signals["SIG" + stop]).encode()
+            else:
+                assert caller.returncode in (-signal.SIGTERM, 128 + signal.SIGTERM)
+        # EOF proves that the helper lost its open descriptor. A surviving
+        # helper writes a byte first, even when neither Git pipe stayed open.
+        assert select.select([events], [], [], 5)[0]
+        assert os.read(events, 64) == b""
+    finally:
+        os.close(events)
+
+
 def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path, waitid_support):
     helper = tmp_path / "git-remote-auditprobe"
     helper.write_text(
@@ -258,14 +326,14 @@ def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path, waitid_supp
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("PROBE", str(tmp_path))
     monkeypatch.setattr(manual, "transfer_remaining", lambda budget: 1)
-    communicate = subprocess.Popen.communicate
+    read_git = component._read_git
     killpg = os.killpg
     started = tmp_path / "started"
     children = []
     helper_groups = []
     signals = []
 
-    def after_start(child, **kwargs):
+    def after_start(child, *args, **kwargs):
         # Git startup is outside the short communication timeout. Even a
         # missing or partially written marker must leave cleanup in charge.
         children.append(child)
@@ -276,14 +344,14 @@ def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path, waitid_supp
                 break
             except (OSError, ValueError):
                 time.sleep(0.01)
-        return communicate(child, **kwargs)
+        return read_git(child, *args, **kwargs)
 
     def checked_kill(group, sig):
         assert group == children[0].pid and group != os.getpgrp()
         killpg(group, sig)
         signals.append((group, sig))
 
-    monkeypatch.setattr(subprocess.Popen, "communicate", after_start)
+    monkeypatch.setattr(component, "_read_git", after_start)
     monkeypatch.setattr(os, "killpg", checked_kill)
     with pytest.raises(subprocess.TimeoutExpired):
         component.git(tmp_path, "clone", "auditprobe::fixture", "attempt")
