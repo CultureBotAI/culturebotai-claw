@@ -8,15 +8,13 @@ owed. The required aggregate authenticates their Actions artifact before use.
 from __future__ import annotations
 
 import os
-import selectors
 import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -90,160 +88,63 @@ def git(root: Path, *arguments: str) -> str:
     )
 
 
-def _require_exclusive_waiter() -> None:
-    # This CLI is single-threaded. An ignored SIGCHLD discards exit status,
-    # and a handler or another thread can reap Git between observation and killpg.
-    if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL or threading.active_count() != 1:
-        raise ChildProcessError("Git requires exclusive child handling")
-
-
-def _git_exited(pid: int) -> bool:
-    """Check that this is still our child without releasing its group ID."""
-    flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
-    waitid = getattr(os, "waitid", None)
-    if waitid is not None:
-        result = waitid(os.P_PID, pid, flags)
-        if result is None:
-            return False
-        if result.si_pid != pid:
-            raise ChildProcessError("unexpected Git child status")
-        return True
-
-    # Older macOS Python builds omit os.waitid. A process event alone cannot
-    # prove parentage. Use the same non-reaping system call or fail closed.
-    import ctypes
-
-    if sys.platform not in {"darwin", "linux"}:
-        raise ChildProcessError("cannot verify Git child ownership")
-    # siginfo_t starts with int si_signo on both systems. Reserve aligned
-    # storage for the entire structure and read only that first field.
-    info = (ctypes.c_long * 64)()
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.waitid(os.P_PID, pid, info, flags) != 0:
-        raise OSError(ctypes.get_errno(), "cannot observe Git child")
-    signo = ctypes.c_int.from_buffer(info).value
-    if signo not in (0, signal.SIGCHLD):
-        raise ChildProcessError("unexpected Git child status")
-    return signo == signal.SIGCHLD
-
-
-def _read_git(
-    process: subprocess.Popen[bytes], deadline: float, timeout: float, cancelled: Callable[[], bool],
-) -> tuple[bytes, bytes]:
-    """Drain both pipes without communicate(), which would also reap Git."""
-    stdout, stderr = bytearray(), bytearray()
-    with selectors.DefaultSelector() as pipes:
-        assert process.stdout is not None and process.stderr is not None
-        pipes.register(process.stdout, selectors.EVENT_READ, stdout)
-        pipes.register(process.stderr, selectors.EVENT_READ, stderr)
-        while True:
-            if cancelled():
-                raise SystemExit(128 + signal.SIGTERM)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(process.args, timeout, bytes(stdout), bytes(stderr))
-            if not pipes.get_map():
-                if _git_exited(process.pid):
-                    return bytes(stdout), bytes(stderr)
-                time.sleep(min(0.01, remaining))
-                continue
-            for key, _ in pipes.select(min(0.1, remaining)):
-                chunk = os.read(key.fd, 65536)
-                if chunk:
-                    key.data.extend(chunk)
-                else:
-                    pipes.unregister(key.fd)
-
-
-def _reap_git(process: subprocess.Popen[bytes]) -> int:
-    """Bound collection and require a real status. Popen.wait treats ECHILD as zero."""
-    deadline = time.monotonic() + GIT_CLEANUP_TIMEOUT
-    while True:
-        pid, status = os.waitpid(process.pid, os.WNOHANG)
-        if pid == process.pid:
-            process.returncode = os.waitstatus_to_exitcode(status)
-            return process.returncode
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.SubprocessError("Git cleanup was not confirmed")
-        time.sleep(min(0.01, remaining))
-
-
-def _stop_git(process: subprocess.Popen[bytes], expired: subprocess.TimeoutExpired | None) -> int:
-    _require_exclusive_waiter()
-    if process.returncode is not None:
-        raise ChildProcessError("Git was already reaped")
-    exited = _git_exited(process.pid)
-    group_stopped = True
+def _stop_git(process: subprocess.Popen[bytes]) -> bool:
+    """Confirm that we stopped a live Git group before allowing a retry."""
+    if process.poll() is not None:
+        return False  # Git exited. Its group ID may already have been reused.
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        # macOS can refuse an empty group. A live leader still deserves a
-        # bounded cleanup attempt, but killing it alone cannot authorize retry.
-        group_stopped = False
-        if not exited and not _git_exited(process.pid):
-            try:
-                os.kill(process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-    code = _reap_git(process)
-    if expired is not None:
-        if code and (exited or code != -signal.SIGKILL):
-            raise subprocess.CalledProcessError(
-                code, process.args, expired.output, expired.stderr
-            )
-        if not group_stopped:
-            raise subprocess.SubprocessError("Git group cleanup was not confirmed")
-        raise expired
-    return code
+        group_signalled = True
+    except OSError:
+        # Stopping just the leader is best effort and never authorizes a retry.
+        group_signalled = False
+        with suppress(OSError):
+            process.kill()
+    try:
+        code = process.wait(timeout=GIT_CLEANUP_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        # Only a transfer timeout may escape to the retry loop.
+        raise subprocess.SubprocessError("Git cleanup was not confirmed") from error
+    return group_signalled and code == -signal.SIGKILL
 
 
 def _run_git(
     command: list[str], *, cwd: Path, env: dict[str, str], timeout: float,
     deadline: float | None = None,
 ) -> str:
-    """The single-threaded audit owns Git's entire session until cleanup."""
+    """Popen collects Git, so no other code in the audit process may collect children."""
     if deadline is None:
         deadline = time.monotonic() + timeout
     if time.monotonic() >= deadline:
         raise subprocess.TimeoutExpired(command, timeout)
-    cancelled = False
-
-    def cancel(*_: object) -> None:
-        nonlocal cancelled
-        cancelled = True  # Defer cancellation while launching or reaping the group.
-
-    _require_exclusive_waiter()
-    previous = signal.signal(signal.SIGTERM, cancel)
-    try:
-        process = subprocess.Popen(
-            command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-        # Close both pipes on every path without Popen.__exit__'s unbounded wait.
-        assert process.stdout is not None and process.stderr is not None
-        with process.stdout, process.stderr:
-            expired = None
-            try:
-                # Process creation can itself spend the entire remaining allowance.
-                stdout, stderr = _read_git(process, deadline, timeout, lambda: cancelled)
-                if time.monotonic() >= deadline:
-                    raise subprocess.TimeoutExpired(command, timeout, stdout, stderr)
-            except ChildProcessError:
-                # Never address a numeric PID or group after losing the child.
+    process = subprocess.Popen(
+        command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    # Close both pipes on every path without Popen.__exit__'s unbounded wait.
+    assert process.stdout is not None and process.stderr is not None
+    with process.stdout, process.stderr:
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            stdout, stderr = process.communicate(timeout=remaining)
+        except subprocess.TimeoutExpired as error:
+            if _stop_git(process):
                 raise
-            except subprocess.TimeoutExpired as error:
-                expired = error
-            except BaseException:
-                _stop_git(process, None)
-                raise
-            code = _stop_git(process, expired)
-    finally:
-        signal.signal(signal.SIGTERM, previous)
-        if cancelled:
-            raise SystemExit(128 + signal.SIGTERM)
-    if code:
-        raise subprocess.CalledProcessError(code, command, stdout, stderr)
+            # A helper can hold a pipe open after Git itself has failed.
+            if process.returncode:
+                raise subprocess.CalledProcessError(
+                    process.returncode, command, error.output, error.stderr
+                ) from error
+            raise subprocess.SubprocessError("Git group cleanup was not confirmed") from error
+        except BaseException:
+            _stop_git(process)
+            raise
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    if time.monotonic() >= deadline:
+        raise subprocess.TimeoutExpired(command, timeout, stdout, stderr)
     return stdout.decode().strip()
 
 
@@ -840,4 +741,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    # Let CLI cancellation unwind through the same cleanup as other interruptions.
+    signal.signal(signal.SIGTERM, lambda signum, _: sys.exit(128 + signum))
     raise SystemExit(main())
