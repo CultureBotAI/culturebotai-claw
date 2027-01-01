@@ -396,8 +396,13 @@ Runtimes whose pins differ from each other cannot share one `--manifest`: the
 export refuses them together (exit 1) and says to export them separately, each
 with its own pinned file. When combining pinned and unpinned runtimes, the
 export also compares the default manifest with the pins. They must have
-identical bytes. Use the supervisor's `KG_MICROBE_FLEET_MANIFEST` setting
-so the export sees the same default.
+identical bytes, even when you pass `--manifest`.
+
+For the export, set `KG_MICROBE_FLEET_MANIFEST` to the absolute path of the
+supervisor's default manifest. If you keep a relative setting such as
+`fleet.yaml`, run the export from the supervisor's working directory.
+In another directory, the same setting can select a different file and
+cause the export to reject a matching pin or accept the wrong one.
 
 Each row reports the pinned parent version, stage and stage key, whether the
 stage is mandatory (derived from its key, never its number), applicability, the

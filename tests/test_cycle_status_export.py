@@ -1817,6 +1817,44 @@ def test_mixed_runtimes_compare_the_unpinned_default(tmp_path, capsys, monkeypat
     assert (code, out) == (1, "") and "cannot be read" in err and "PRIVATE" not in err
 
 
+def test_mixed_runtimes_resolve_relative_default_in_export_directory(tmp_path, capsys, monkeypatch):
+    unpinned = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    supervisor_dir = tmp_path / "supervisor"
+    export_dir = tmp_path / "export"
+    supervisor_dir.mkdir()
+    export_dir.mkdir()
+    default = manifest_with_limit(supervisor_dir / "fleet.yaml", 25)
+    other = manifest_with_limit(export_dir / "fleet.yaml", 37)
+
+    def check_pins(accepted, refused, limit):
+        args = ("--runtime", pinned, "--runtime", unpinned, "--now", NOW, "--manifest")
+        pin_manifest(pinned, str(accepted))
+        code, out, err = run_cli(capsys, *args, accepted)
+        assert code == 0, err
+        rows = json.loads(out)["repositories"]
+        assert [item["open_pr_limit"]["value"] for item in rows] == [limit, limit]
+        pin_manifest(pinned, str(refused))
+        code, out, err = run_cli(capsys, *args, refused)
+        assert (code, out) == (1, "") and "export them separately" in err
+
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", "fleet.yaml")
+    monkeypatch.chdir(supervisor_dir)
+    assert load_fleet_manifest().get(KEY).open_pr_limit == 25
+    check_pins(default, other, 25)
+    # The same setting now rejects the supervisor's pin and accepts the wrong one.
+    monkeypatch.chdir(export_dir)
+    check_pins(other, default, 37)
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(default))
+    check_pins(default, other, 25)
+
+    guide = (Path(__file__).parents[1] / "docs/guides/MECH_SESSION_WORKFLOWS.md").read_text()
+    section = guide.split("## Exporting cycle status", 1)[1].split("\n## ", 1)[0]
+    advice = " ".join(section.split())
+    assert "absolute path of the supervisor's default manifest" in advice
+    assert "supervisor's working directory" in advice
+
+
 def test_manifest_pin_matches_parsed_bytes_after_source_replacement(tmp_path):
     root = clean(tmp_path)
     source = manifest_with_limit(tmp_path / "fleet.yaml", 37)
