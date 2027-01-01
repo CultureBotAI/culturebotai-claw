@@ -89,9 +89,19 @@ def git(root: Path, *arguments: str) -> str:
 
 
 def _stop_git(process: subprocess.Popen[bytes]) -> bool:
-    """Confirm that we stopped a live Git group before allowing a retry."""
-    if process.poll() is not None:
-        return False  # Git exited. Its group ID may already have been reused.
+    """Stop the group before collecting Git, even if only a helper holds a pipe."""
+    if process.returncode is not None:
+        return False  # Cancellation arrived after Popen collected Git.
+    # An earlier SIGKILL must not count as ours. Observe without releasing
+    # the leader's PID. An unknown status prevents retry but never skips cleanup.
+    live = False
+    with suppress(OSError):
+        waitid = getattr(os, "waitid", None)
+        if waitid is not None:
+            live = waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+        elif sys.platform == "darwin":
+            # Older macOS Python lacks waitid. Darwin excludes zombies from getpgid.
+            live = os.getpgid(process.pid) == process.pid
     try:
         os.killpg(process.pid, signal.SIGKILL)
         group_signalled = True
@@ -105,7 +115,7 @@ def _stop_git(process: subprocess.Popen[bytes]) -> bool:
     except subprocess.TimeoutExpired as error:
         # Only a transfer timeout may escape to the retry loop.
         raise subprocess.SubprocessError("Git cleanup was not confirmed") from error
-    return group_signalled and code == -signal.SIGKILL
+    return live and group_signalled and code == -signal.SIGKILL
 
 
 def _run_git(

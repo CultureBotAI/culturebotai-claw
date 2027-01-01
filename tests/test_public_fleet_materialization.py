@@ -458,26 +458,38 @@ def test_real_clone_failure_returns_no_materialized_checkout(
     ('exec "$@"', 128), ("kill -KILL $$", -signal.SIGKILL),
     ("kill -TERM $$", -signal.SIGTERM), ("exit 0", 0),
 ])
-def test_exited_clone_with_inherited_stderr_is_never_signalled_or_retried(
+def test_exited_clone_with_inherited_stderr_stops_helper_without_retry(
     tmp_path, monkeypatch, local_public_remote, capsys, action, exit_code,
 ):
     run = component._run_git
+    killpg = os.killpg
+    signals = []
+    workspace = tmp_path / "failed"
+    events = tmp_path / "events"
+    os.mkfifo(events)
+    monkeypatch.setenv("EVENTS", str(events))
 
     def hold_stderr(command, **kwargs):
-        # The helper keeps stderr open past the deadline even though Git exited.
-        return run(["sh", "-c", f"sleep 2 >/dev/null & {action}", "probe", *command], **kwargs)
+        # A surviving helper writes after the deadline before closing its pipe.
+        script = 'echo $$ >leader; exec 3>"$EVENTS"; (sleep 2; echo late >&3) >/dev/null & '
+        return run(["sh", "-c", script + action, "probe", *command], **kwargs)
 
-    def forbidden(*args):
-        pytest.fail("signalled an exited clone")
+    def checked_kill(group, sig):
+        assert group == int((workspace / "leader").read_text()) != os.getpgrp()
+        signals.append(sig)
+        killpg(group, sig)
 
     monkeypatch.setattr(component, "_run_git", hold_stderr)
     _, commands = install_local_transport(monkeypatch, tmp_path / "missing.git")
     monkeypatch.setenv("CLAW_AUDIT_START", str(time.monotonic()))
     monkeypatch.setattr(manual, "transfer_remaining", lambda budget: 1)
-    monkeypatch.setattr(os, "killpg", forbidden)
-    monkeypatch.setattr(os, "kill", forbidden)
-    with pytest.raises(subprocess.SubprocessError) as failure:
-        component.clone_public(None, tmp_path / "failed", local_public_remote[-1])
+    monkeypatch.setattr(os, "killpg", checked_kill)
+    with os.fdopen(os.open(events, os.O_RDONLY | os.O_NONBLOCK), "rb", buffering=0) as reader:
+        with pytest.raises(subprocess.SubprocessError) as failure:
+            component.clone_public(None, workspace, local_public_remote[-1])
+        assert select.select([reader], [], [], 5)[0]
+        assert reader.read(64) == b""
+    assert signals == [signal.SIGKILL]
     if exit_code:
         assert isinstance(failure.value, subprocess.CalledProcessError)
         assert failure.value.returncode == exit_code
