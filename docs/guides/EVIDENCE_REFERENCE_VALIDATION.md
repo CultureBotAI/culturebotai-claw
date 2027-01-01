@@ -250,8 +250,9 @@ paths are all claw learns about the store.
   spelling, `PMID:<n>` or a lower-case `DOI:<doi>`.
 - `path` must be absolute and in normal form. A store usually names its files
   by hash, without a suffix, which is why `media_type` is mandatory.
-- `kind` is `fulltext` or `pdf`. `rights` is a free label; claw keeps it and
-  never acts on it.
+- The JSON summary lists `kind` (`fulltext` or `pdf`) for each attempted
+  source. Only `media_type` selects the reader. Claw keeps the free label
+  `rights` in memory and takes no action on it. All reports omit `rights`.
 - Each JSON object must have unique member names after decoding, even inside
   ignored metadata. A duplicate stops the check before any article is read.
 - When several entries share a reference, exactly one carries
@@ -308,9 +309,10 @@ An attempted item is matched against the mapped file by
 linkml-reference-validator 0.10.0 in the replay harness's separate uv
 environment, with the same network block, the Python version and a fixed
 set of reader and matcher package versions in the header, and the same
-`--worker-timeout` (default 1800 seconds, at most 86400, after which the
-worker's process group is killed and the command exits 2; SIGTERM and SIGHUP
-are handled as in the replay). Matching runs under a default
+`--worker-timeout` (default 1800 seconds, at most 86400). One timeout covers
+environment setup and all files. On timeout the command kills the worker
+group and exits 2. It handles SIGTERM and SIGHUP as in replay.
+Matching runs under a default
 `ReferenceValidationConfig()`, reporting the
 validator's own reason codes; bracketed text is therefore dropped and whole
 words are required exactly as in the replay. The worker hashes the bytes it

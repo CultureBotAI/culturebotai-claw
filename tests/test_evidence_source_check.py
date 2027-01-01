@@ -815,6 +815,12 @@ def test_cli_writes_counts_and_hashes_and_no_text(habitat, tmp_path, capsys):
     written = "".join(file.read_text() for file in out.iterdir()) + stdout
     for text in ("Alpha", "Zeta", "Gamma", "Eta binds", "synthetic culture", "Upsilon"):
         assert text not in written
+    loaded = load_source_map(path, {"Mech checkout": root})
+    assert loaded.entries["PMID:1"].rights == LABEL
+    assert LABEL not in written
+    assert {row["kind"] for row in summary["sources"]} == {"fulltext"}
+    guide = (Path(__file__).parents[1] / "docs/guides/EVIDENCE_REFERENCE_VALIDATION.md").read_text()
+    assert "reports omit `rights`" in guide
 
 
 @pytest.mark.parametrize("change", ["checkout", "parent-link", "output-link", "unchanged"])
