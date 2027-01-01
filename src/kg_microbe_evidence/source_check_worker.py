@@ -121,6 +121,22 @@ TEXT_MEDIA_TYPES = frozenset({"text/markdown"})
 FIELDS = ("id", "reference", "quote", "path", "sha256", "media_type")
 
 
+# XML 1.0 NameStartChar and NameChar, excluding the namespace separator.
+# Match only the opening name. Do not parse or expand an internal subset.
+_NCNAME_START = (
+    r"A-Z_a-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff"
+    r"\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf"
+    r"\ufdf0-\ufffd\U00010000-\U000effff"
+)
+_PREFIX = rf"[{_NCNAME_START}][{_NCNAME_START}0-9.\u00b7\u0300-\u036f\u203f-\u2040-]*"
+_ARTICLE_NAME = rf"(?:{_PREFIX}:)?(?:article|pmc-articleset)"
+_ARTICLE_XML = re.compile(
+    r"\ufeff?\s*(?:(?><!--.*?-->|<\?.*?\?>)\s*)*"
+    rf"(?:<!DOCTYPE\s+{_ARTICLE_NAME}(?=[\s>\[])|<{_ARTICLE_NAME}(?=[\s/>]))",
+    re.DOTALL | re.ASCII,
+)
+
+
 # The worker protocol and the public report share this allowlist. In
 # particular, an installed package name or a reader message is not a field.
 DISTRIBUTIONS = (shared.DISTRIBUTION, "pyyaml", "pypdf", "lxml", "beautifulsoup4")
@@ -174,19 +190,16 @@ def read_text(data: bytes, media_type: str, api: Any) -> tuple[str | None, str, 
     fmt = "text" if base in TEXT_MEDIA_TYPES else api.resolve_format(base, None, None)
     if fmt not in CALLS:
         return None, "", "unsupported_format", 0
-    # The sniffer can miss JATS without an XML declaration. Reading the
-    # markup as prose would let the abstract count as article body text.
-    if fmt == "text" and re.match(
-        rb"(?:\xef\xbb\xbf)?\s*(?:(?><!--.*?-->|<\?.*?\?>)\s*)*"
-        rb"<(?:!DOCTYPE\s+)?(?:[\w.-]+:)?(?:article|pmc-articleset)(?=[\s/>])", data, re.DOTALL
-    ):
-        return None, "", "media_type_mismatch", 0
     sniffed = api.sniff_format(data)
     if sniffed is not None and sniffed != fmt:
         return None, "", "media_type_mismatch", 0
     try:
         if fmt == "text":
             text = data.decode("utf-8")
+            # The sniffer can miss declaration-free JATS. Never compare its
+            # abstract as body text, even when the file is labelled as prose.
+            if _ARTICLE_XML.match(text):
+                return None, "", "media_type_mismatch", 0
         elif fmt == "pdf":
             text = api.PDFExtractor(backend=api.config.pdf_backend).extract(data)
         elif fmt == "html":

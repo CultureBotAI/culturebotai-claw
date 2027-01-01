@@ -459,7 +459,7 @@ class StubAPI:
 
     @staticmethod
     def resolve_format(media_type, url, hint):
-        return "html"
+        return "text" if media_type == "text/plain" else "html"
 
     @staticmethod
     def sniff_format(data):
@@ -494,6 +494,9 @@ def installed():
     pytest.param(b"<!-- export -->\n<pmc-articleset>", id="comment"),
     pytest.param(b'<pmc-articleset xmlns:xlink="http://www.w3.org/1999/xlink">', id="namespace"),
     pytest.param(b"<!DOCTYPE pmc-articleset>\n<pmc-articleset>", id="doctype"),
+    pytest.param(b"<!DOCTYPE pmc-articleset[]><pmc-articleset>", id="empty-subset"),
+    pytest.param(b"<!DOCTYPE pmc-articleset[<!ELEMENT pmc-articleset ANY>]><pmc-articleset>",
+                 id="populated-subset"),
 ])
 def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, installed, opening):
     data = JATS.split(b"?>", 1)[1]
@@ -516,18 +519,26 @@ def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, ins
     b'<!-- export --><?source pmc?><j:pmc-articleset xmlns:j="urn:test">',
     b'<pmc-articleset xmlns="urn:test">',
     b'<!DOCTYPE j:pmc-articleset SYSTEM "local.dtd">',
+    b'<!DOCTYPE article[]>',
+    '<π:pmc-articleset xmlns:π="urn:test">'.encode(),
+    '<文:article xmlns:文="urn:test">'.encode(),
+    '<!DOCTYPE e\u0301:article[]>'.encode(),
 ])
-def test_article_set_root_or_doctype_with_namespace_rejects_prose(prefix):
+@pytest.mark.parametrize("media_type", ["text/plain", "text/markdown"])
+def test_article_set_root_or_doctype_with_namespace_rejects_prose(prefix, media_type):
     from kg_microbe_evidence import source_check_worker
 
-    result = source_check_worker.read_text(prefix + BODY.encode(), "text/markdown", StubAPI())
+    result = source_check_worker.read_text(prefix + BODY.encode(), media_type, StubAPI())
     assert result == (None, "", "media_type_mismatch", 0)
 
 
-def test_article_set_name_must_end_at_a_tag_boundary():
+@pytest.mark.parametrize("opening", [
+    "<pmc-articleset-notes>", "<π:article-notes>", "<article[notes]>", "<some text:article>",
+])
+def test_article_set_name_must_end_at_a_tag_boundary(opening):
     from kg_microbe_evidence import source_check_worker
 
-    prose = "<pmc-articleset-notes> " + BODY
+    prose = opening + " " + BODY
     assert source_check_worker.read_text(prose.encode(), "text/markdown", StubAPI())[0] == prose
 
 
