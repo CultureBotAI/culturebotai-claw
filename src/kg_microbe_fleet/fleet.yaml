@@ -2884,9 +2884,10 @@ mechs:
         status: disabled
         reason: Initial integration scaffold; this fleet capability has not been verified.
 
-  # CofactorMech admission main 3cb9d7a6ce527c84277daf6ddfd5cd56decbb4d1 is intentionally empty.
-  # Paths are the planned scaffold contract; enabled vendored_sync is the
-  # authoritative-consumer obligation, not a deployment claim.
+  # CofactorMech at admission: the verifier seals the original reasons below.
+  # Main (2027-01-01) has cofactor records, a schema, native validation, structured
+  # reviews and a Pages build. See docs/guides/COFACTORMECH_ADMISSION.md for
+  # the current assessment. Shared capability changes need a successor review.
   cofactormech:
     display_name: CofactorMech
     github: CultureBotAI/CofactorMech
@@ -2983,14 +2984,18 @@ mechs:
         reason: The native writing path and shared writer audit remain to be verified after scaffold adoption.
       taxon_links:
         status: disabled
-        reason: The empty admission main has no cofactor records or schema; enable once records or the schema declare organism links.
+        reason: >-
+          CofactorCausalGraph.organism holds the reported organism and strain
+          as text. The shared taxon check needs a structured NCBITaxon
+          identifier and a verified selector for it.
       site_contract:
         status: disabled
         reason: No built site has been verified against the shared HTML contract.
 
-  # AssayMech admission main a85aea616168160ec7e5dc08e71f15b361455924 is intentionally empty.
-  # Paths are the planned scaffold contract; enabled vendored_sync is the
-  # authoritative-consumer obligation, not a deployment claim.
+  # AssayMech at admission: the verifier seals the original reasons below.
+  # Main (2027-01-01) has assay records, a schema, native validation, structured
+  # reviews and a Pages build. See docs/guides/ASSAYMECH_ADMISSION.md for
+  # the current assessment. Shared capability changes need a successor review.
   assaymech:
     display_name: AssayMech
     github: CultureBotAI/AssayMech
@@ -3087,7 +3092,9 @@ mechs:
         reason: The native writing path and shared writer audit remain to be verified after scaffold adoption.
       taxon_links:
         status: disabled
-        reason: The empty admission main has no assay records or schema; enable once records or the schema declare organism links.
+        reason: >-
+          The assay schema describes methods and signals. It has no organism
+          identifier slot for the shared NCBITaxon check.
       site_contract:
         status: disabled
         reason: No built site has been verified against the shared HTML contract.

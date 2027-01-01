@@ -1,5 +1,22 @@
 # CofactorMech admission and release hold
 
+## Current assessment · 2027-01-01
+
+[CofactorMech main](https://github.com/CultureBotAI/CofactorMech/tree/931f8bbbc2e400734c55428cc2aa050ca9e336a8)
+contains cofactor records, a LinkML schema with `causal_graphs`, record history
+and structured reviews. Its strict workflow runs `just check` for lint,
+validation, seed checks and tests, and checks vendored files separately.
+The Pages workflow builds and checks the site. Deployment requires an
+explicit repository setting.
+The native workflow still blocks its graph stage pending an adapter.
+
+The sealed fleet reasons describe the initial checkout. The verifier protects
+them by digest. Review the native validation, record review, history, graph
+and site checks against their shared contracts before proposing a successor
+declaration (#1504). Only vendored synchronization is enabled.
+
+## Historical admission record
+
 CofactorMech is a public cofactor corpus at
 [CultureBotAI/CofactorMech](https://github.com/CultureBotAI/CofactorMech).
 This admission reserves its integration identity and planned paths. The inspected
