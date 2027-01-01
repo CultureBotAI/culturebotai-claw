@@ -199,7 +199,7 @@ re-check already moved two of them (workflow count 46 → 48, skill files 14–3
 14–27) because MediaIngredientMech gained workflows and lost a skill.*
 
 Run `uv run python -m scripts.check_mech_standard_counts` to print the five
-local `origin/main` revisions and their counts. All five checkouts must be
+local `origin/main` revisions and their counts. Every named checkout must be
 readable. Each workflow counts once if at least one checkout disables
 credential persistence. The skill count includes all tracked files under
 `.claude/skills/`, including supporting files. Later counts can differ from
