@@ -236,6 +236,9 @@ capability_catalogue:
       # of what it publishes (#238).
       published_root:
         type: string
+      # Project URL prefix, default /<GitHub repository name>/. Use / for a root site.
+      base_path:
+        type: string
       allowed_hosts:
         type: string_list
 
