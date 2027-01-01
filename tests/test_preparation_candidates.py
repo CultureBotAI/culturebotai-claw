@@ -12,13 +12,14 @@ import pytest
 import kg_microbe_governance as governance
 from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_governance import candidates as candidates_module
+from kg_microbe_governance.__main__ import main as governance_cli
 from kg_microbe_governance.artifacts.scripts import check_vendored_sync as checker
 from kg_microbe_governance.candidates import load_candidates, registry_bytes
 from kg_microbe_skills.template import _identity
 from plugins.repository_settings import RepositoryConfigurationError, RepositorySettings
 
 ROOT = Path(__file__).resolve().parents[1]
-KEY = "stressresponsemech"
+KEY = "responsemech"
 PIN = "a" * 40
 
 
@@ -38,29 +39,33 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def repository(tmp_path):
-    root = tmp_path / "StressResponseMech"
+def repository(tmp_path, name="ResponseMech"):
+    root = tmp_path / name
     root.mkdir()
     git(root, "init", "-q")
-    git(root, "remote", "add", "origin", "https://github.com/CultureBotAI/StressResponseMech.git")
+    git(root, "remote", "add", "origin", f"https://github.com/CultureBotAI/{name}.git")
     return root
 
 
-def test_preparation_is_not_deployed_membership_or_capability_enablement():
-    candidate = load_candidates()[KEY]
-    assert KEY not in load_fleet_manifest().mechs
-    assert KEY not in manifest().consumers
+@pytest.mark.parametrize("key", ["responsemech"])
+def test_preparation_is_not_deployed_membership_or_capability_enablement(key):
+    candidate = load_candidates()[key]
+    assert key not in load_fleet_manifest().mechs
+    assert key not in manifest().consumers
     assert set(candidate["capabilities"]) == set(load_fleet_manifest().capability_catalogue)
     assert {value["status"] for value in candidate["capabilities"].values()} <= {"disabled", "not_applicable"}
     with pytest.raises(RepositoryConfigurationError, match="Unknown repository"):
-        RepositorySettings.from_environment(environ={}).get_target(KEY)
-    identity = _identity(KEY)
+        RepositorySettings.from_environment(environ={}).get_target(key)
+    identity = _identity(key)
     assert identity["candidate"] is True
-    assert identity["values"]["schema_paths"] == "`src/stressresponsemech/schema/stressresponsemech.yaml`"
+    assert identity["values"]["schema_paths"] == f"`src/{key}/schema/{key}.yaml`"
 
 
 def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_path):
     root = repository(tmp_path)
+    assert load_candidates()[KEY]["repository_id"] == 1458170146
+    configured = RepositorySettings.get_candidate_target(KEY, environ={"RESPONSEMECH_ROOT": str(root)})
+    assert configured.path == root
     target = RepositorySettings.get_candidate_target(KEY, root=root, environ={})
     assert target.path == root
     with pytest.raises(RepositoryConfigurationError, match="not configured"):
@@ -75,11 +80,11 @@ def test_candidate_target_revalidates_actual_origin_and_never_defaults_path(tmp_
 
 
 @pytest.mark.parametrize(("field", "value"), [
-    ("github", "https://github.com/CultureBotAI/StressResponseMech"),
+    ("github", "https://github.com/CultureBotAI/ResponseMech"),
     ("github", "CultureBotAI/AssayMech"),
     ("package_path", "src/../escape"),
     ("package_path", "src/assaymech"),
-    ("schema_paths", ["src/stressresponsemech/schema/../escape.yaml"]),
+    ("schema_paths", ["src/responsemech/schema/../escape.yaml"]),
     ("schema_paths", ["src/foreign/schema/schema.yaml"]),
     ("record_globs", ["../data/*.yaml"]),
     ("record_globs", ["data/.git/*.yaml"]),
@@ -125,6 +130,21 @@ def fetcher(url):
     return (ROOT / url.removeprefix(prefix)).read_bytes()
 
 
+@pytest.mark.parametrize("name", ["ResponseMech"])
+def test_candidate_cli_plans_governance_at_the_declared_package_path(name, tmp_path, monkeypatch, capsys):
+    root = repository(tmp_path, name)
+    monkeypatch.setattr(governance, "fetch_url", fetcher)
+    assert governance_cli([
+        "sync", "--candidate", "--repository", name.lower(),
+        "--target-root", str(root), "--ref", PIN, "--json",
+    ]) == 0
+    changes = json.loads(capsys.readouterr().out)
+    paths = {row["path"] for row in changes}
+    assert f"src/{name.lower()}/schema/mech_shared.yaml" in paths
+    assert "scripts/check_vendored_sync.py" in paths
+    assert all(not (root / path).exists() for path in paths)
+
+
 def test_sync_and_standalone_check_require_explicit_candidate_and_exact_bytes(tmp_path, monkeypatch):
     root = repository(tmp_path)
     # This synthetic consumer runs inside controller CI, not its own workflow.
@@ -142,7 +162,7 @@ def test_sync_and_standalone_check_require_explicit_candidate_and_exact_bytes(tm
     with pytest.raises(checker.GovernanceError, match="Unknown Mech"):
         checker.check_repository(root, fetch=fetcher, candidate=True)
     # Native CI supplies its own matching assertion; that ordinary path passes.
-    monkeypatch.setenv("GITHUB_REPOSITORY", "CultureBotAI/StressResponseMech")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "CultureBotAI/ResponseMech")
     assert checker.check_repository(root, fetch=fetcher, candidate=True) == (len(prepared.artifacts), ())
     with pytest.raises(checker.GovernanceError, match="Unknown Mech"):
         checker.check_repository(root, fetch=fetcher)

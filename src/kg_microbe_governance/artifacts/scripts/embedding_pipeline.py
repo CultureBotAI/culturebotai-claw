@@ -770,10 +770,39 @@ matches.replaceChildren();matchCount.textContent=displayed.length.toLocaleString
 for(const [,,r] of displayed.slice(0,20)){{
 const li=document.createElement('li'),a=document.createElement('a');
 a.href='../'+r.page;a.textContent=r.label+' ('+r.identifier+')';li.append(a);matches.append(li);}}}}
+const preview=document.createElement('div');
+preview.setAttribute('role','tooltip');preview.hidden=true;
+preview.style.cssText='position:fixed;pointer-events:none;background:#17252e;color:white;'+
+  'padding:.5rem;border-radius:.4rem;width:max-content;\
+max-width:min(26rem,calc(100vw - 2rem));overflow-wrap:anywhere';
+c.after(preview);
+function hidePreview(){{preview.hidden=true;}}
+function nearestPoint(event){{
+  const b=c.getBoundingClientRect(),x=event.clientX-b.left-c.clientLeft,y=event.clientY-b.top-c.clientTop;
+  let nearest=null,distance=225;
+  const scaleX=c.clientWidth/c.width,scaleY=c.clientHeight/c.height;
+  for(const [px,py,r] of displayed){{
+    const d=(x-px*scaleX)**2+(y-py*scaleY)**2;
+    if(d<distance){{distance=d;nearest=r;}}
+  }}
+  return nearest;
+}}
+c.addEventListener('pointermove',event=>{{
+  const row=event.pointerType==='touch'||event.buttons?null:nearestPoint(event);
+  if(!row){{hidePreview();return;}}
+  preview.textContent=row.label+' ('+row.identifier+')';
+  preview.style.left='0px';preview.style.top='0px';
+  preview.hidden=false;
+  const x=event.clientX+12,y=event.clientY+12;
+  preview.style.left=Math.max(6,Math.min(x,document.documentElement.clientWidth-preview.offsetWidth-6))+'px';
+  preview.style.top=Math.max(6,Math.min(y,innerHeight-preview.offsetHeight-6))+'px';
+}});
+for(const type of ['pointerleave','pointercancel','pointerdown'])c.addEventListener(type,hidePreview);
+for(const type of ['resize','scroll','pagehide'])window.addEventListener(type,hidePreview);
+search.addEventListener('input',hidePreview);
+document.addEventListener('keydown',event=>{{if(event.key==='Escape')hidePreview();}});
 c.addEventListener('click',event=>{{
-const b=c.getBoundingClientRect(),x=(event.clientX-b.left)*devicePixelRatio,
-y=(event.clientY-b.top)*devicePixelRatio;let nearest=null,distance=225;
-for(const [px,py,r] of displayed){{const d=(x-px)**2+(y-py)**2;if(d<distance){{distance=d;nearest=r;}}}}
+const nearest=nearestPoint(event);
 if(nearest){{detail.textContent='';const a=document.createElement('a');a.href='../'+nearest.page;
 a.textContent=nearest.label+' ('+nearest.identifier+')';detail.append(a);}}}});
 search.addEventListener('input',draw);window.addEventListener('resize',draw);draw();
