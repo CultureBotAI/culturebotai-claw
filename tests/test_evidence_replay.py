@@ -212,6 +212,8 @@ GOOD_HEADER = ('{"validator": "linkml-reference-validator", "version": "0.10.0",
     (GOOD_HEADER + '{"id": 0, "found": true, "reason": "match"}\n{"id": 0, "found": true, "reason": "match"}\n',
      "malformed or repeated"),
     (GOOD_HEADER + '{"id": 0, "found": "yes", "reason": "match"}\n', "malformed or repeated"),
+    (GOOD_HEADER.replace('"linkml-reference-validator": "0.10.0"', '"linkml-reference-validator": 10')
+     + '{"id": 0, "found": true, "reason": "match"}\n', "Python version and distributions"),
     (GOOD_HEADER, "every pair"),
 ])
 def test_worker_output_must_answer_each_pair_once(text, message):
@@ -435,44 +437,33 @@ def test_a_worker_that_does_not_finish_is_stopped_with_what_it_started(tmp_path,
     assert code == 2
     assert time.monotonic() - started < 30
     assert "replay worker did not finish within 5 s and was stopped" in capsys.readouterr().err
-    grandchild = int(pid_file.read_text())
-    for _ in range(50):  # once its parent is killed, init reaps it
-        try:
-            os.kill(grandchild, 0)
-        except ProcessLookupError:
-            break
-        time.sleep(0.1)
-    else:
-        pytest.fail("a process the worker started outlived the timeout")
+    assert_stopped(int(pid_file.read_text()))
 
 
-def test_an_interrupted_run_stops_the_worker_and_what_it_started(tmp_path, monkeypatch):
-    pid_file = tmp_path / "grandchild.pid"
-    command = [sys.executable, "-I", "-c", (
-        "import subprocess, sys, time\n"
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "time.sleep(60)\n")]
+def process_is_live(pid):
+    # A zombie retains its PID until the parent waits, but cannot do more work.
+    status = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True)
+    if status.returncode == 1 and not status.stdout.strip() and not status.stderr:
+        return False
+    status.check_returncode()
+    return not status.stdout.strip().startswith("Z")
 
-    def interrupted(self, *args, **kwargs):  # Ctrl-C while waiting for the worker
-        for _ in range(300):
-            if pid_file.exists() and pid_file.read_text():
-                break
-            time.sleep(0.1)
-        raise KeyboardInterrupt
 
-    monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        replay.run_worker(command, "", cwd=str(tmp_path), env=dict(os.environ), timeout=60)
-    grandchild = int(pid_file.read_text())
+def assert_stopped(pid):
     for _ in range(50):
-        try:
-            os.kill(grandchild, 0)
-        except ProcessLookupError:
-            break
+        if not process_is_live(pid):
+            return
         time.sleep(0.1)
-    else:
-        pytest.fail("a process the worker started outlived the interrupt")
+    pytest.fail("a worker process is still running")
+
+
+def test_live_child_and_unreaped_exit_are_distinct():
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        assert process_is_live(child.pid)
+        child.stdin.close()
+        child.stdout.read()  # Wait for EOF without reaping the child.
+        assert_stopped(child.pid)
 
 
 @pytest.mark.parametrize("seconds", ["0", "-1", "nan", "inf", "1e300", "86401"])
@@ -484,19 +475,19 @@ def test_worker_timeout_must_be_within_bounds(tmp_path, capsys, seconds):
     assert "--worker-timeout must be more than 0 and at most 86400 seconds" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
 def test_a_terminated_run_stops_the_worker_and_what_it_started(tmp_path, number):
     pids, errors = tmp_path / "pids", tmp_path / "caller.err"
     worker = ("import os, subprocess, sys, time\n"
               "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
               f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
               "time.sleep(60)\n")
-    # A runner may start the caller with either signal ignored, and an ignored
-    # signal is left ignored, so the caller restores both defaults first.
+    # A runner may ignore these signals, so restore the normal handlers first.
     caller = ("import os, signal, sys\n"
               "from kg_microbe_evidence import replay\n"
               "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
               "signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
+              "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
               f"replay.run_worker([sys.executable, '-c', {worker!r}], '', cwd={str(tmp_path)!r},\n"
               "                  env=dict(os.environ), timeout=60)\n")
     # The caller leads a session of its own, so the signal can go to its whole
@@ -516,15 +507,13 @@ def test_a_terminated_run_stops_the_worker_and_what_it_started(tmp_path, number)
         assert started, f"the worker did not start: {errors.read_text()}"
         os.killpg(parent.pid, number)
         status = parent.wait(timeout=30)
-        for _ in range(50):  # once its parent is killed, init reaps it
-            try:
-                os.kill(started[1], 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
+        assert_stopped(started[0])
+        assert_stopped(started[1])
+        if number == signal.SIGINT:
+            assert status in (-signal.SIGINT, 128 + signal.SIGINT), errors.read_text()
+            assert "KeyboardInterrupt" in errors.read_text()
         else:
-            pytest.fail("a process the worker started outlived the signal to its caller")
-        assert status == 128 + number, errors.read_text()
+            assert status == 128 + number, errors.read_text()
     finally:
         if parent.poll() is None:
             parent.kill()
