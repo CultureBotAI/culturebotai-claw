@@ -499,7 +499,10 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
                         matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
                    "input_state": "checkout working tree", **summary}
-        write_reports(output, f"evidence_source_check_{mech.key}", render(summary),
+        reports = render(summary)
+        # A checkout can appear around the destination while the worker runs.
+        refuse_inside(output, roots, "output directory")
+        write_reports(output, f"evidence_source_check_{mech.key}", reports,
                       inputs=source_map.input_paths, opened=opened)
     except (SourceMapError, _PublicError) as exc:
         # A subclass may override __str__ with arbitrary private text.

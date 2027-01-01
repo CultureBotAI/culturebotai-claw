@@ -817,6 +817,41 @@ def test_cli_writes_counts_and_hashes_and_no_text(habitat, tmp_path, capsys):
         assert text not in written
 
 
+@pytest.mark.parametrize("change", ["checkout", "parent-link", "output-link", "unchanged"])
+def test_recheck_report_directory_after_matching(habitat, tmp_path, capsys, change):
+    root, _, path = habitat
+    parent = tmp_path / "results"
+    out = parent / "reports"
+    out.mkdir(parents=True)
+    previous = out / "evidence_source_check_habitatmech.tsv"
+    previous.write_bytes(b"earlier report\n")
+    original = tmp_path / "original"
+
+    def match(jobs):
+        if change == "checkout":
+            git(parent, "init", "-b", "main")
+            git(parent, "-c", "user.name=Fixture", "-c", "user.email=fixture.invalid",
+                "commit", "--allow-empty", "-m", "Local fixture")
+        elif change in ("parent-link", "output-link"):
+            moved = parent if change == "parent-link" else out
+            moved.rename(original)
+            moved.symlink_to(root)
+        return FakeMatcher()(jobs)
+
+    before = snapshot(root)
+    code = source_check.main(command(root, path, out), matcher=match)
+    assert snapshot(root) == before
+    if change == "unchanged":
+        assert code == 0
+        assert previous.read_bytes() != b"earlier report\n"
+        assert {p.suffix for p in out.iterdir()} == {".tsv", ".json", ".md"}
+    else:
+        assert code == 2
+        assert "output directory is within" in capsys.readouterr().err
+        saved = {"checkout": out, "parent-link": original / "reports", "output-link": original}[change]
+        assert snapshot(saved) == {previous.name: b"earlier report\n"}
+
+
 def test_cli_prints_only_the_workers_own_line_when_it_fails(habitat, tmp_path, capsys, monkeypatch):
     root, _, path = habitat
     library = "Could not read PDF: PdfReadError: b'Omicron-binds-sigma) Tj } ET'"
