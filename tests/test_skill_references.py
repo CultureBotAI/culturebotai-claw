@@ -395,6 +395,15 @@ def test_the_claw_root_is_found_from_the_working_directory(tmp_path, monkeypatch
 def test_no_checkout_is_a_refusal_not_an_empty_pass(tmp_path, monkeypatch):
     from kg_microbe_skills.__main__ import find_claw_root
 
+    # This test declares an empty synthetic world. Host ancestors can have
+    # real skills, so expose only directories inside that world to discovery.
+    world = tmp_path.resolve()
+    actual_is_dir = Path.is_dir
+
+    def fixture_is_dir(path: Path) -> bool:
+        return path.is_relative_to(world) and actual_is_dir(path)
+
+    monkeypatch.setattr(Path, "is_dir", fixture_is_dir)
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit, match="no .claude/skills directory"):
         find_claw_root(tmp_path)
