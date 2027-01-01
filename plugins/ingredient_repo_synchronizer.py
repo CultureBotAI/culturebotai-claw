@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
+from kg_microbe_utils.culturemech_ingredients import recipe_ingredients, solution_term_id
 from plugins.repository_settings import RepositorySettings
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,30 @@ class IngredientRepoSynchronizer:
         logger.info(f"IngredientRepoSynchronizer initialized: "
                    f"CultureMech={self.culturemech_root}, MIM={self.mim_root}")
 
+    def _culturemech_index(self) -> tuple[list[Path], set[str], set[str]]:
+        """Resolve forward references before processing files, retaining only IDs."""
+        media_dir = self.culturemech_root / "data" / "normalized_yaml"
+        if not media_dir.exists():
+            media_dir = self.culturemech_root / "normalized_yaml"  # Legacy layout
+        if not media_dir.is_dir():
+            raise FileNotFoundError(f"CultureMech media directory not found: {media_dir}")
+
+        files = sorted(media_dir.rglob("*.yaml"))
+        record_ids: set[str] = set()
+        solution_ids: set[str] = set()
+        for path in files:
+            try:
+                data = yaml.safe_load(path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("expected a recipe mapping")
+                if isinstance(data.get("id"), str):
+                    record_ids.add(data["id"].strip())
+                if solution_id := solution_term_id(data):
+                    solution_ids.add(solution_id)
+            except (OSError, ValueError, yaml.YAMLError) as e:
+                raise ValueError(f"Error indexing {path}: {e}") from e
+        return files, record_ids, solution_ids
+
     def sync_to_culturemech(
         self,
         canonical_mapped: List[Dict[str, Any]],
@@ -107,32 +132,24 @@ class IngredientRepoSynchronizer:
             if name:
                 canonical_by_name[name] = ing
 
-        # Scan CultureMech media files
-        media_dir = self.culturemech_root / "normalized_yaml"
-
-        if not media_dir.exists():
-            report.errors.append(f"CultureMech media directory not found: {media_dir}")
+        try:
+            files, record_ids, solution_ids = self._culturemech_index()
+        except (OSError, ValueError) as e:
+            report.errors.append(str(e))
             return report
 
-        # Process media files by category
-        for category_dir in media_dir.iterdir():
-            if not category_dir.is_dir():
-                continue
-
-            for media_file in category_dir.glob("*.yaml"):
-                try:
-                    modified = self._update_culturemech_file(
-                        media_file, canonical_by_name, dry_run
-                    )
-
-                    if modified:
-                        report.updated += modified
-                        report.files_modified.append(str(media_file.relative_to(self.culturemech_root)))
-
-                except Exception as e:
-                    error_msg = f"Error processing {media_file}: {e}"
-                    logger.error(error_msg)
-                    report.errors.append(error_msg)
+        for media_file in files:
+            try:
+                modified = self._update_culturemech_file(
+                    media_file, canonical_by_name, dry_run, record_ids, solution_ids
+                )
+                if modified:
+                    report.updated += modified
+                    report.files_modified.append(str(media_file.relative_to(self.culturemech_root)))
+            except Exception as e:
+                error_msg = f"Error processing {media_file}: {e}"
+                logger.error(error_msg)
+                report.errors.append(error_msg)
 
         logger.info(f"CultureMech sync complete: {report.updated} updated, "
                    f"{report.skipped} skipped, {len(report.errors)} errors")
@@ -143,7 +160,9 @@ class IngredientRepoSynchronizer:
         self,
         media_file: Path,
         canonical_by_name: Dict[str, Dict[str, Any]],
-        dry_run: bool
+        dry_run: bool,
+        record_ids: set[str] | None = None,
+        solution_ids: set[str] | None = None,
     ) -> int:
         """
         Update a single CultureMech media file.
@@ -152,6 +171,8 @@ class IngredientRepoSynchronizer:
             media_file: Path to media YAML file
             canonical_by_name: Canonical mappings indexed by normalized name
             dry_run: If True, don't write file
+            record_ids: Local records in the scan
+            solution_ids: Upstream solution IDs in the scan
 
         Returns:
             Number of ingredients updated
@@ -159,12 +180,9 @@ class IngredientRepoSynchronizer:
         with open(media_file) as f:
             media_data = yaml.safe_load(f)
 
-        if not media_data or 'ingredients' not in media_data:
-            return 0
-
         updated_count = 0
 
-        for ingredient in media_data['ingredients']:
+        for ingredient in recipe_ingredients(media_data, record_ids, solution_ids):
             name = ingredient.get('preferred_term', '').strip().lower()
 
             # Skip if already has MediaIngredientMech link
@@ -337,7 +355,7 @@ class IngredientRepoSynchronizer:
         """
         logger.info(f"Generating sync diff for {len(canonical_mapped)} mappings")
 
-        diff = {
+        diff: Dict[str, Any] = {
             'culturemech': {
                 'would_update': 0,
                 'already_synced': 0,
@@ -359,40 +377,29 @@ class IngredientRepoSynchronizer:
             if name:
                 canonical_by_name[name] = ing
 
-        # Check CultureMech
-        media_dir = self.culturemech_root / "normalized_yaml"
-        if media_dir.exists():
-            for category_dir in media_dir.iterdir():
-                if not category_dir.is_dir():
+        # Resolve the same records as sync_to_culturemech.
+        try:
+            files, record_ids, solution_ids = self._culturemech_index()
+        except FileNotFoundError as e:
+            logger.warning("%s", e)
+            files = []
+
+        for media_file in files:
+            media_data = yaml.safe_load(media_file.read_text(encoding="utf-8"))
+            for ingredient in recipe_ingredients(media_data, record_ids, solution_ids):
+                name = ingredient.get('preferred_term', '').strip().lower()
+                if name not in canonical_by_name:
                     continue
-
-                for media_file in category_dir.glob("*.yaml"):
-                    try:
-                        with open(media_file) as f:
-                            media_data = yaml.safe_load(f)
-
-                        if not media_data or 'ingredients' not in media_data:
-                            continue
-
-                        for ingredient in media_data['ingredients']:
-                            name = ingredient.get('preferred_term', '').strip().lower()
-
-                            if name in canonical_by_name:
-                                if 'mediaingredientmech_term' in ingredient:
-                                    diff['culturemech']['already_synced'] += 1
-                                else:
-                                    diff['culturemech']['would_update'] += 1
-
-                                    # Sample first 5
-                                    if len(diff['culturemech']['sample_updates']) < 5:
-                                        diff['culturemech']['sample_updates'].append({
-                                            'file': str(media_file.name),
-                                            'ingredient': name,
-                                            'would_add_mim_id': canonical_by_name[name].get('ontology_id')
-                                        })
-
-                    except Exception as e:
-                        logger.warning(f"Error reading {media_file}: {e}")
+                if 'mediaingredientmech_term' in ingredient:
+                    diff['culturemech']['already_synced'] += 1
+                else:
+                    diff['culturemech']['would_update'] += 1
+                    if len(diff['culturemech']['sample_updates']) < 5:
+                        diff['culturemech']['sample_updates'].append({
+                            'file': media_file.name,
+                            'ingredient': name,
+                            'would_add_mim_id': canonical_by_name[name].get('ontology_id')
+                        })
 
         # Check MediaIngredientMech
         mapped_file = self.mim_root / "data" / "curated" / "mapped_ingredients.yaml"

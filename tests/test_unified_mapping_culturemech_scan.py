@@ -19,6 +19,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from kg_microbe_browser import build_ingredient_composition_graph
+from plugins.ingredient_repo_synchronizer import IngredientRepoSynchronizer
+
 _spec = importlib.util.spec_from_file_location(
     "build_unified_ingredient_mapping_scan",
     Path(__file__).parent.parent / "scripts" / "build_unified_ingredient_mapping.py",
@@ -395,3 +398,93 @@ def test_no_records_is_an_error_not_an_empty_mapping(tmp_path, make_tree):
 
     with pytest.raises(ValueError, match="no CultureMech records"):
         builder.scan_culturemech(tmp_path)
+
+
+def test_graph_draws_solution_composition_instead_of_placeholder():
+    stock = _solution("CM:2", "MediaIngredientMech:7", "Owned",
+                      ingredients=_items("Placeholder"))
+    graph = build_ingredient_composition_graph(stock)
+    assert '["Owned"]' in graph and "Placeholder" not in graph
+
+
+def test_graph_includes_inline_stocks_in_order_and_caps_the_combined_list():
+    medium = {
+        "ingredients": _items("First"), "composition": _items("Wrong"),
+        "solutions": [
+            {"composition": _items("Second"), "solutions": [
+                {"solutions": [{"composition": _items("Third")}]},
+            ]},
+            {"culturemech_term": {"id": "CM:2"}, "composition": _items("Copy"),
+             "solutions": [{"composition": _items("Child")}]},
+            {"term": {"id": "MediaIngredientMech:7"}, "composition": _items("Copy")},
+        ],
+    }
+    graph = build_ingredient_composition_graph(medium)
+    assert graph.index('["First"]') < graph.index('["Second"]') < graph.index('["Third"]')
+    assert not any(name in graph for name in ("Wrong", "Copy", "Child"))
+    assert 'more["...1 more"]' in build_ingredient_composition_graph(medium, 2)
+
+
+def test_graph_with_index_leaves_only_resolved_stocks_to_their_records():
+    medium = {"solutions": [
+        {"culturemech_term": {"id": "CM:stale"}, "term": {"id": "mediadive.solution:7"},
+         "composition": _items("Copy")},
+        {"culturemech_term": {"id": "CM:stale"}, "term": {"id": "mediadive.solution:8"},
+         "composition": _items("Inline")},
+    ]}
+    graph = build_ingredient_composition_graph(
+        medium, record_ids={"CM:2"}, solution_ids={"mediadive.solution:7"}
+    )
+    assert '["Inline"]' in graph and "Copy" not in graph
+
+
+@pytest.mark.parametrize("layout", ["data/normalized_yaml", "normalized_yaml"])
+def test_sync_counts_the_same_owned_components_as_the_scanner(tmp_path, layout):
+    sync = IngredientRepoSynchronizer.__new__(IngredientRepoSynchronizer)
+    sync.culturemech_root = tmp_path
+    folder = tmp_path / layout / "recipes"
+    folder.mkdir(parents=True)
+    medium = {
+        "id": "CM:1", "ingredients": _items("Direct"), "composition": _items("Wrong"),
+        "solutions": [
+            {"composition": _items("Direct"), "solutions": [
+                {"solutions": [{"composition": _items("Nested")}]},
+            ]},
+            {"culturemech_term": {"id": "CM:2"}, "composition": _items("Copy"),
+             "solutions": [{"composition": _items("Copy")}]},
+            {"culturemech_term": {"id": "CM:missing"}, "term": {"id": "mediadive.solution:7"},
+             "composition": _items("Copy")},
+            {"term": {"id": "mediadive.solution:8"}, "composition": _items("Unresolved")},
+        ],
+    }
+    stock = _solution("CM:2", "mediadive.solution:7", "Owned", ingredients=_items("Placeholder"))
+    for filename, record in [("a.yaml", medium), ("z.yaml", stock)]:
+        (folder / filename).write_text(yaml.safe_dump(record), encoding="utf-8")
+    before = {p: p.read_bytes() for p in folder.iterdir()}
+    for name, expected in {"Direct": 2, "Nested": 1, "Unresolved": 1, "Owned": 1,
+                           "Copy": 0, "Wrong": 0, "Placeholder": 0}.items():
+        result = sync.sync_to_culturemech([{"preferred_term": name, "id": "test:1"}])
+        assert not result.errors
+        assert result.updated == expected, name
+    assert {p: p.read_bytes() for p in folder.iterdir()} == before
+
+
+def test_sync_preview_counts_inline_and_already_linked_components(tmp_path):
+    sync = IngredientRepoSynchronizer.__new__(IngredientRepoSynchronizer)
+    sync.culturemech_root = tmp_path
+    sync.mim_root = tmp_path / "other"
+    _write(tmp_path, "recipes/medium.yaml", {
+        "id": "CM:1", "ingredients": [],
+        "solutions": [
+            {"composition": _items("Inline")},
+            {"culturemech_term": {"id": "CM:2"}, "composition": _items("Copy")},
+        ],
+    })
+    stock = _solution("CM:2", "mediadive.solution:7", "Owned")
+    stock["composition"][0]["mediaingredientmech_term"] = {"id": "test:1"}
+    _write(tmp_path, "recipes/stock.yaml", stock)
+    mappings = [dict(item, ontology_id="test:1") for item in _items("Inline", "Copy", "Owned")]
+    preview = sync.generate_sync_diff(mappings)["culturemech"]
+    assert preview["would_update"] == 1
+    assert preview["already_synced"] == 1
+    assert [item["ingredient"] for item in preview["sample_updates"]] == ["inline"]

@@ -40,6 +40,11 @@ MIM_ROOT = Path(
 )
 sys.path.insert(0, str(REPO_ROOT / "src"))
 from kg_microbe_fleet import require_mech_roots  # noqa: E402
+from kg_microbe_utils.culturemech_ingredients import (  # noqa: E402
+    inline_solution_compositions,
+    references_scanned_record,
+    solution_term_id,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from plugins.ingredient_name_normalizer import canonicalize_hydrate  # noqa: E402
@@ -384,44 +389,6 @@ def _normalize(s: str) -> str:
 # Step 2: Scan CultureMech for all ingredient occurrences
 # ---------------------------------------------------------------------------
 
-# CultureMech's record contract, as its own occurrence table reads it
-# (CultureMech scripts/record_kinds.py and scripts/ingredient_occurrences.py,
-# CultureMech#605). A record whose upstream term.id is a solution id is shaped as
-# a SolutionRecipe and keeps its components in `composition`; any other record
-# is a MediaRecipe and keeps them in `ingredients`. Reading the field a record's
-# shape does not own is wrong both ways: a MediaDive solution record carries its
-# real components in `composition` and only a "See source for composition"
-# placeholder in `ingredients`.
-SOLUTION_TERM_PREFIXES = ('mediadive.solution:', 'MediaIngredientMech:')
-
-
-def _solution_term_id(record: dict) -> str:
-    """The upstream solution id that makes ``record`` SolutionRecipe-shaped, else ''."""
-    term = record.get('term')
-    term_id = term.get('id') if isinstance(term, dict) else None
-    if isinstance(term_id, str) and term_id.startswith(SOLUTION_TERM_PREFIXES):
-        return term_id
-    return ''
-
-
-def _references_scanned_record(solution: dict, scanned_records, solution_records) -> bool:
-    """Whether a nested solution names a record that this scan counts on its own.
-
-    The rule of CultureMech#605's scanner: a ``culturemech_term`` naming a
-    scanned record, then a ``term.id`` that a scanned solution record carries.
-    A ``culturemech_term`` naming no scanned record falls back to the
-    ``term.id``, so a stale local link cannot count a stock's components a
-    second time. CultureMech's KGX export checks the same two links in the same
-    order, but takes any ``CultureMech:`` id as given (#610).
-    """
-    local = solution.get('culturemech_term')
-    if isinstance(local, dict) and str(local.get('id', '')) in scanned_records:
-        return True
-    term = solution.get('term')
-    term_id = term.get('id') if isinstance(term, dict) else None
-    return isinstance(term_id, str) and term_id in solution_records
-
-
 def _component_errors(record: dict, field: str) -> list:
     """Where ``record``'s components are not lists of mappings, as ``path problem``.
 
@@ -458,30 +425,6 @@ def _component_errors(record: dict, field: str) -> list:
 
     walk(record, '')
     return errors
-
-
-def _inline_solution_compositions(owner: dict, is_reference, prefix: str = '') -> list:
-    """``(path, composition)`` for every stock written inline in ``owner``'s ``solutions[]``.
-
-    Since CultureMech#577 a recipe's inline stocks hold components that exist
-    nowhere else, so they are occurrences of that recipe. The walk stops at a
-    reference to a scanned record, together with everything below it: that
-    record's components are counted once where it is scanned, and expanding
-    the reference would count them again for every medium that uses it
-    (CultureMech#312).
-    """
-    found = []
-    solutions = owner.get('solutions')
-    if not isinstance(solutions, list):
-        return found
-    for index, solution in enumerate(solutions):
-        if not isinstance(solution, dict) or is_reference(solution):
-            continue
-        path = f'{prefix}solutions/{index}'
-        if 'composition' in solution:
-            found.append((f'{path}/composition', solution.get('composition')))
-        found.extend(_inline_solution_compositions(solution, is_reference, f'{path}/'))
-    return found
 
 
 def scan_culturemech(culturemech_root: Path) -> dict:
@@ -585,7 +528,7 @@ def scan_culturemech(culturemech_root: Path) -> dict:
             continue
         record_sources[record_id] = source
 
-        solution_id = _solution_term_id(data)
+        solution_id = solution_term_id(data)
         field = 'composition' if solution_id else 'ingredients'
         problems = _component_errors(data, field)
         if problems:
@@ -612,11 +555,11 @@ def scan_culturemech(culturemech_root: Path) -> dict:
     refuse_if_any()
 
     def is_reference(solution: dict) -> bool:
-        return _references_scanned_record(solution, record_sources, solution_records)
+        return references_scanned_record(solution, record_sources, solution_records)
 
     inline = []
     for media_id, source, owner, rank in pending:
-        for path, components in _inline_solution_compositions(owner, is_reference):
+        for path, components in inline_solution_compositions(owner, is_reference):
             if components is None:
                 # Walked, so not a reference: CultureMech refuses a null here (#614).
                 errors.append(f'{source}: {path} must be a list (got missing or null)')
