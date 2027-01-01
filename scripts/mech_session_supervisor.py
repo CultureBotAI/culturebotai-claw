@@ -728,6 +728,8 @@ def message_for(target: dict, ledger: dict, decision: dict, repository_runtime: 
                "For infrastructure, use the exact supervisor-frozen infra_scope content/hash/time in status.json. "
                "For open_issue_triage, use the exact supervisor-frozen issue_scope and its prior-cycle carry-forward evidence; "
                "new issues outside that inventory belong to the next cycle. "
+               "At first deferred selection report deferred_budget in progress.json with selected_group_ids "
+               "and the UTC started_at (Z). Retain that start when adding a group. "
                "Under parent 2.1, also consume the exact supervisor-frozen pr_scope and preserve pr_inventory/pr_dispositions. "
                "Maintain stale/superseded/conflicting PRs, repair majority check failures at source and finish every green PR's "
                "exact-head closure_policy. Read the manifest open_pr_limit before opening or readying another PR (default25). "
@@ -2552,7 +2554,7 @@ class Supervisor:
                 errors.append(f"required canonical skill missing: {path}")
         return errors
 
-    def progress(self, target: dict, ledger: dict) -> dict | None:
+    def progress(self, target: dict, ledger: dict, *, retain_budget: bool = False) -> dict | None:
         """Informational agent phase; this can never authorize a transition."""
         directory = self.directory(target)
         path = directory / "progress.json"
@@ -2575,9 +2577,27 @@ class Supervisor:
                 current = stamp.tzinfo is not None and last_dispatch <= stamp.timestamp() <= time.time() + 60 and time.time() - stamp.timestamp() < 86400
             except (TypeError, ValueError):
                 pass
-            return {"authority": "informational_only", "stage": reported["stage"], "cycle": reported.get("cycle", 1), "current": current,
-                    **{key: str(reported[key])[:500]
-                    for key in ("phase", "summary", "updated_at", "pr_url") if key in reported}}
+            result = {"authority": "informational_only", "stage": reported["stage"],
+                      "cycle": reported.get("cycle", 1), "current": current,
+                      **{key: str(reported[key])[:500]
+                         for key in ("phase", "summary", "updated_at", "pr_url") if key in reported}}
+            if (retain_budget and current and workflow_stage_key(ledger) == "open_issue_triage"
+                    and type(reported["stage"]) is int and type(reported.get("cycle")) is int
+                    and "deferred_budget" in reported):
+                from kg_microbe_workflows.issue_triage import live_deferred_budget
+                budget = live_deferred_budget(ledger, reported["deferred_budget"], stamp)
+                previous = ledger.get("deferred_budget")
+                if previous is not None:
+                    # Only append groups to a valid clock from this same goal.
+                    if live_deferred_budget(ledger, previous, stamp) != previous:
+                        return result
+                    groups = previous["selected_group_ids"]
+                    if groups and (budget is None or previous["started_at"] != budget["started_at"]
+                                   or groups != budget["selected_group_ids"][:len(groups)]):
+                        return result
+                if budget is not None and stamp.timestamp() <= time.time():
+                    ledger["deferred_budget"] = budget  # Private to the ledger, never in the dashboard.
+            return result
         except Exception as error:
             return {"authority": "ignored", "error": str(error)[:300]}
 
@@ -2802,6 +2822,7 @@ class Supervisor:
     def advance(self, target: dict, ledger: dict, receipt: dict, verification: dict, authority: str, *, apply: bool = False) -> dict:
         closed_stage = ledger["stage"]
         advanced = copy.deepcopy(ledger)
+        advanced.pop("deferred_budget", None)
         record = {"stage": closed_stage, "cycle": ledger.get("cycle", 1), "goal_identity": ledger["adopted_goal"],
                   "receipt_sha256": digest(receipt), "verification": verification, "completion_authority": authority}
         if ledger.get("schema_version") == 2:
@@ -2956,7 +2977,9 @@ class Supervisor:
                 self.baseline(target, ledger)
             except Exception as error:
                 observation.update(error=str(error)[:700], ready=False)
-            observation["agent_progress"] = self.progress(target, ledger)
+            observation["agent_progress"] = self.progress(
+                target, ledger, retain_budget=not workflow_error and not freshness_error,
+            )
             receipt_path = directory / "completion.json"
             verification = None
             receipt_errors = []

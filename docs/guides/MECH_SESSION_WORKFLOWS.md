@@ -415,8 +415,8 @@ stage is mandatory (derived from its key, never its number), applicability, the
 supervisor and latest-tick phase with hold reasons, the portable
 `effective_profile_hash` beside the host-dependent `workflow_sha256` pin, the
 open-PR limit (a frozen stage-1 value wins over the manifest), stage-1
-inventory counts, the stage-1 budget (`unobservable` while stage 1 is active,
-since no runtime owner records it), closure obligations split into remote and
+inventory counts, the stage-1 budget (elapsed and remaining seconds when
+`active`, `unobservable` without a current selection report), closure obligations split into remote and
 per-host local steps, revision heads and `observed_at`. Local steps are
 `unknown`/`host_unobserved` whenever the supervisor heartbeat is missing, older
 than `--max-age-seconds` or dated more than 60 seconds in the future; whenever
@@ -612,7 +612,17 @@ save reviewed severity/reasons, stable groups, plans, dispositions and the
 shared four-hour budget in the structured issue_triage evidence. A critical or
 high blocker retains its prerequisite and prevents goal closure. The budget
 starts only after critical/high work is resolved, is shared across both
-workers, and cannot reset for a second group or another worker. Stage-1 work
+workers, and cannot reset for a second group or another worker.
+
+At first selection include `"deferred_budget": {"selected_group_ids": ["group-a"],
+"started_at": "2026-11-30T05:00:00Z"}` in the matching `progress.json`. Use the
+actual selection time and append any second group without changing the start.
+An explicit empty list without a start means no group yet. The supervisor saves
+this observation across restarts. Only counts and times reach cycle status.
+Remaining time stops at zero. Verified closure evidence still determines the
+final budget independently of progress.
+
+Stage-1 work
 does not alter the current cycle's later review-findings or infrastructure
 policy. See the [contract](MECH_WORKFLOW_CONTRACT.md) and the stage's
 triage-and-resolve-issues skill for selection and label rules.
