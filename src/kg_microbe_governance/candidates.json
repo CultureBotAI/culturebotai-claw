@@ -1,15 +1,15 @@
 {
   "version": 1,
   "candidates": {
-    "stressresponsemech": {
+    "responsemech": {
       "state": "preparation",
-      "display_name": "StressResponseMech",
-      "github": "CultureBotAI/StressResponseMech",
+      "display_name": "ResponseMech",
+      "github": "CultureBotAI/ResponseMech",
       "repository_id": 1458170146,
-      "environment_variable": "STRESSRESPONSEMECH_ROOT",
-      "package_path": "src/stressresponsemech",
+      "environment_variable": "RESPONSEMECH_ROOT",
+      "package_path": "src/responsemech",
       "schema_paths": [
-        "src/stressresponsemech/schema/stressresponsemech.yaml"
+        "src/responsemech/schema/responsemech.yaml"
       ],
       "record_globs": [
         "data/response_systems/*.yaml"

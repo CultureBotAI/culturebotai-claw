@@ -23,6 +23,8 @@ Other maintained references:
 - [`guides/MECH_SITE_FEATURES.md`](guides/MECH_SITE_FEATURES.md) — the X-Mech
   website feature set every published site is expected to provide, reference
   implementations, verified sibling routes, and candidate catalogue features.
+- [Record content facets](guides/RECORD_CONTENT_FACETS.md) describes the shared card strip,
+  accessible controls and full-index filtering for static and sharded catalogues.
 - [`guides/MECH_STANDARD.md`](guides/MECH_STANDARD.md) — the measured Mech
   standard: universal requirements, declared-decision capabilities, and
   domain-specific work; what a new Mech adopts, and in what order
@@ -56,3 +58,4 @@ repository paths defined by the workflow contract.
 
 - [CofactorMech pending admission](guides/COFACTORMECH_ADMISSION.md): bootstrap provenance, capability gaps and the coordinated release hold.
 - [AssayMech pending admission](guides/ASSAYMECH_ADMISSION.md): bootstrap provenance, conservative capability declarations and release dependencies.
+- [RNATraitsMech admission](guides/RNATRAITSMECH_ADMISSION.md): what admission covers, the order of steps and what stays off.
