@@ -275,14 +275,6 @@ def load_mim_index(
                 redirects.setdefault(identifier, set()).add(target)
             continue
 
-        # Retain nonidentity source claimants as well. A RAW_TEXT synonym on
-        # an unresolved record can compete with a preferred mapped name (#1384).
-        claimed = [preferred] + [_synonym_text(value) for value in data.get('synonyms') or []
-                                 if _is_publishable_mim_synonym(value)]
-        for literal in claimed:
-            name_index.literal_claimants.setdefault(_label_key(literal), set()).add(
-                inputs.subjects.get(yaml_file, str(yaml_file)))
-
         nonidentity = (
             data.get('mapping_status') in NON_IDENTITY_MIM_STATUSES
             or identifier.startswith('UNMAPPED')
@@ -325,6 +317,18 @@ def load_mim_index(
             and (syn.get('synonym_type') or '').strip().upper()
             in NON_PUBLISHABLE_MIM_SYNONYM_TYPES
         }
+
+        # Retain nonidentity source claimants as well. A RAW_TEXT synonym on
+        # an unresolved record can compete with a preferred mapped name (#1384).
+        claimed = [preferred] + [_synonym_text(value) for value in data.get('synonyms') or []
+                                 if _is_publishable_mim_synonym(value)]
+        for literal in claimed:
+            norm = _normalize(literal)
+            if not norm or norm in rejected_names:
+                continue
+            name_index.literal_claimants.setdefault(_label_key(literal), set()).add(
+                inputs.subjects.get(yaml_file, str(yaml_file)))
+
         name_records.append((data, record, rejected_names))
         if identifier:
             live_by_id.setdefault(identifier, (record, rejected_names))
