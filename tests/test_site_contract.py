@@ -648,21 +648,23 @@ def test_structure_pages_resolve_only_published_sibling_images(tmp_path, count):
     folder.mkdir(parents=True)
     images = tmp_path / "data" / "images"
     images.mkdir(parents=True)
+    image = images / "shared.png"
+    image.write_bytes(b"fixture")
+    link = f"../../../data/images/{image.name}"
     expected = []
     for index in range(count):
         name = f"sample-{index}"
-        link = f"../../../data/images/{name}.png"
-        (images / f"{name}.png").write_bytes(b"fixture")
         page = folder / f"{name}.html"
         page.write_text(PAGE.replace("</body>", f'<img src="{link}" alt="sample"></body>'))
         expected.append((page.relative_to(site).as_posix(), "REFERENCE_OUTSIDE_SITE", repr(link)))
 
     assert [(f.page, f.code, f.detail.split()[0]) for f in check_site(site)] == expected
     assert check_site(site, published_root=tmp_path) == []
-    (images / "sample-0.png").rename(images / "renamed.png")
-    missing, = check_site(site, published_root=tmp_path)
-    assert (missing.page, missing.code) == (expected[0][0], "BROKEN_REFERENCE")
-    assert expected[0][2] in missing.detail
+    image.unlink()
+    missing = check_site(site, published_root=tmp_path)
+    assert [(f.page, f.code, f.detail.split()[0]) for f in missing] == [
+        (page, "BROKEN_REFERENCE", reference) for page, _, reference in expected
+    ]
 
 
 def test_cellstructuremech_needs_its_published_root_to_come_out_clean():
