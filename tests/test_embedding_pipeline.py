@@ -10,7 +10,9 @@ import importlib.util
 import json
 import math
 import random
+import shutil
 import sqlite3
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -513,6 +515,22 @@ def test_html_escapes_title_and_record_payload_without_changing_labels(tmp_path,
     assert "\\u003c/script>" in html
 
 
+def test_standalone_hover_uses_the_displayed_points_without_selecting():
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node is required to check the standalone map viewer")
+    rows = [
+        dict(document(1, label="<Lake & pond>"), x=0, y=0),
+        dict(document(2, label="Sediment"), x=1, y=1),
+    ]
+    subprocess.run(
+        [node, str(Path(__file__).with_name("standalone_map_hover.mjs"))],
+        input=pipeline.render_html("Habitats", rows, len(rows)),
+        text=True,
+        check=True,
+    )
+
+
 def test_inspect_cli_does_not_load_model_or_write_cache(tmp_path, monkeypatch, capsys):
     source = write_inputs(tmp_path / "input.jsonl", [document(1), document(2), document(3)])
 
@@ -890,7 +908,7 @@ def test_preflight_unchanged_generation_can_be_staged(deployable_bundle, tmp_pat
     [
         (
             "artifacts/scripts/embedding_pipeline.py",
-            "9ef7708303150938c8f2c2a81885d9184ed0a7af0a78d9acc88c01224339b5fe",
+            "917f424f33b3c704355a10b6a74274e56adbc1bab5ac044538938202cc7696af",
         ),
         (
             "artifacts/scripts/graph_embedding_receipts.py",
@@ -906,7 +924,7 @@ def test_preflight_unchanged_generation_can_be_staged(deployable_bundle, tmp_pat
         ),
         (
             "artifacts/embedding-runtime/README.md",
-            "4b833edb2ffb81cb01c5bcac4c7940bb798976543a2059a914c8dfa4ed0202a6",
+            "545b9368beb9cb2bf65fce5ffdd61f95aaf01dc3ec7281fefde159b4b06f9d49",
         ),
     ],
 )
