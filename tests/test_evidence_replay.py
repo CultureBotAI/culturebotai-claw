@@ -329,6 +329,7 @@ def test_block_network_refuses_each_named_call():
         "local = ('127.0.0.1', 9)\n"
         "attempts = {\n"
         "    'socket.socket': lambda: socket.socket(),\n"
+        "    'socket.socketpair': socket.socketpair,\n"
         "    '_socket.socket': lambda: _socket.socket(),\n"
         "    'create_connection': lambda: socket.create_connection(local),\n"
         "    'connect': lambda: existing.connect(local),\n"
@@ -354,12 +355,14 @@ def test_block_network_refuses_each_named_call():
     )
     completed = subprocess.run([sys.executable, "-I", "-c", code, str(replay.WORKER)],
                                text=True, capture_output=True, check=True)
-    names = ["socket.socket", "_socket.socket", "create_connection", "connect", "connect_ex", "sendto",
+    names = ["socket.socket", "socket.socketpair", "_socket.socket", "create_connection", "connect", "connect_ex", "sendto",
              "sendmsg", "urlopen"] + [f"{module}.{call}" for module in ("socket", "_socket")
                                       for call in ("getaddrinfo", "gethostbyname", "gethostbyname_ex",
                                                    "gethostbyaddr", "getnameinfo")]
     assert completed.stdout.splitlines() == [f"{name} network access is disabled in the replay worker"
                                              for name in names]
+    guide = (Path(__file__).parents[1] / "docs/guides/EVIDENCE_REFERENCE_VALIDATION.md").read_text()
+    assert "socket.socketpair()" in guide and "asyncio.new_event_loop()" in guide
 
 
 UV_UNSATISFIABLE = (

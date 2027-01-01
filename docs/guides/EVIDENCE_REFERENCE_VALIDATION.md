@@ -177,16 +177,11 @@ that header. If the worker, environment build included, has not finished
 within `--worker-timeout` seconds (default 1800), the command kills the
 worker's process group and exits 2. The value must be more than 0 and at most
 86400; anything else, `inf` and `nan` included, is refused with exit 2.
-Killing the group stops uv and the processes uv started that are still in it;
-a process that moved to a session or group of its own is out of reach. Ctrl-C
-kills the group too. So do SIGTERM and SIGHUP, which by default would end the
-command at once and leave the group running: while the worker runs they raise
-`SystemExit`, the group is killed, and the command exits with 128 plus the
-signal number (143 or 129); the previous handlers are put back when the worker
-is done. A signal that is ignored, such as SIGHUP under `nohup`, stays
-ignored. Python lets only the main thread set signal handlers, so when
-`run_worker` is called from another thread nothing is installed, and by
-default either signal ends the process and leaves the group running.
+Cleanup requires POSIX process groups. Windows is unsupported. While waiting
+for the worker, Ctrl-C, SIGTERM and SIGHUP stop uv and children still in its
+group. A signal between launch and the wait can miss that cleanup. The main
+thread restores the previous handlers and exits with 143 for SIGTERM or 129
+for SIGHUP. Ignored signals stay ignored. Other threads install no handlers.
 
 Inside the worker, `block_network()` makes the listed calls raise: creating
 a socket with `socket.socket` or `_socket.socket`; `connect`, `connect_ex`,
@@ -198,14 +193,19 @@ network through those calls, such as `urllib`, `http.client` and `requests`.
 It does not cover the raw socket class `socket.SocketType` (the same class as
 `_socket.SocketType`), from which a socket can still be made and connected,
 nor native code or a child process that opens a connection itself.
+The block also stops local `socket.socketpair()` calls. On systems where
+`asyncio.new_event_loop()` needs a socket pair, it fails too.
 
 Pairs travel over the worker's stdin and stdout; no cache is converted to the
 validator's format. Before anything is sent, every recovered pair is checked
 against the gate's row: the quote and the cache must hash as the gate
 recorded, and claw's comparison of the pair must give the gate's verdict.
 
-The command writes three files, and none of them holds quote or abstract
-text. `evidence_replay_<mech>.tsv` has one row per selected evidence item
+The three reports omit quote and abstract bodies. Before sharing, check
+record paths, keys in `location` and raw references on `UNSUPPORTED_REFERENCE`
+rows. Replay stderr can include input text from the last line of a traceback.
+
+`evidence_replay_<mech>.tsv` has one row per selected evidence item
 (items outside the manifest's `evidence_paths` are not listed): the record
 path, the item's location, the reference as the gate recorded it, the
 known-finding issue, the quote and cache hashes, the gate verdict, the replay
