@@ -384,9 +384,10 @@ uv run kg-microbe-workflows cycle-status-export \
 
 `--manifest` defaults to the file `KG_MICROBE_FLEET_MANIFEST` names, else the
 packaged manifest. The configuration recipe above always pins `manifest_path`,
-so the export compares the pinned file's SHA-256 with the bytes of the manifest
-it loaded: a pin with the same bytes as that default, wherever it lives, needs
-no `--manifest`; for a pin with other bytes, pass that file as `--manifest`. A
+so the export compares the pinned file's SHA-256 with the digest of the exact
+bytes the fleet loader parsed. Replacing the file cannot change a cached
+manifest's digest. A pin with the same bytes as the default needs no
+`--manifest`. For a pin with other bytes, pass that file as `--manifest`. A
 leading `~` in a pin is expanded as the supervisor's manifest loader expands
 it, but against the exporting process's `HOME`: run the export with the
 supervisor's `HOME`, or a `~` pin names another file. A pin whose bytes differ, or one that is relative, unreadable, not a
@@ -394,6 +395,18 @@ regular file or larger than 64 MiB, is refused (exit 1) without naming it.
 Runtimes whose pins differ from each other cannot share one `--manifest`: the
 export refuses them together (exit 1) and says to export them separately, each
 with its own pinned file.
+
+The supervisor records the SHA-256 of the bytes it loaded in each heartbeat,
+including its final stopped heartbeat. The exporter checks that digest against
+the manifest used for the export. An explicit pin must also retain those bytes.
+Pinned and unpinned runs can share an export when all their digests agree,
+even if the supervisor's default path later points to a different file.
+To select the matching bytes, set `KG_MICROBE_FLEET_MANIFEST` to an absolute
+path or pass a saved copy with `--manifest`.
+
+An older unpinned runtime without a recorded digest can still be exported on
+its own. Supply the original manifest for that run. Export it separately from
+runtimes with an explicit pin or a recorded digest.
 
 Each row reports the pinned parent version, stage and stage key, whether the
 stage is mandatory (derived from its key, never its number), applicability, the
@@ -413,6 +426,19 @@ while the adversarial review
 and checkout readiness stay required, as the supervisor's receipt validation
 demands. `durability_alert` warns only of an alert the observation reports; a
 missing, uncollected, unknown or invalid observation warns `durability_unverified`.
+
+For a busy agent in `waiting`, `blocker_code` follows the reason saved in the
+ledger. The readiness check records the busy reason directly. If a new,
+unarchived completion receipt fails review validation, the repair decision
+records the receipt error even while the agent is busy. The export reports
+only the code. A code of `none` does not establish readiness.
+
+| Waiting decision | Ledger `blocked_reason` | Exported `blocker_code` |
+|---|---|---|
+| `decide()` | `native execution is busy` | `agent_busy` |
+| `decide()` | `busy, background, or queued terminal state` | `agent_busy` |
+| `repair_decision()` | `review incomplete, has findings, or does not cover final head` | `none` |
+
 `latest_tick` is the supervisor's `status.json` tick. Each sweep saves the ledger
 with a new `last_observed_at`, scans session durability and only then rewrites
 `status.json`, so for part of every sweep `status.json` still holds the previous

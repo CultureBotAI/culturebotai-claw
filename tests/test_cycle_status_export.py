@@ -1783,6 +1783,119 @@ def manifest_copy(path, suffix=b""):
     return path
 
 
+def manifest_with_limit(path, limit):
+    data = yaml.safe_load(MANIFEST.source.read_bytes())
+    data["mechs"][KEY]["open_pr_limit"] = limit
+    path.write_bytes(yaml.safe_dump(data, sort_keys=False).encode())
+    return path
+
+
+def record_default(root, manifest):
+    heartbeat = root / "heartbeat.json"
+    write(heartbeat, {**json.loads(heartbeat.read_text()), "run_id": root.name,
+                      "fleet_manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()})
+
+
+def test_replaced_default_cannot_mask_the_supervisors_different_limit(tmp_path, capsys, monkeypatch):
+    unpinned = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    default = manifest_with_limit(tmp_path / "PRIVATE_DEFAULT.yaml", 25)
+    other = manifest_with_limit(tmp_path / "PRIVATE_OTHER.yaml", 37)
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(default))
+    record_default(unpinned, default)
+    pin_manifest(pinned, str(other))
+    default.write_bytes(other.read_bytes())
+
+    code, out, err = run_cli(capsys, "--runtime", pinned, "--runtime", unpinned, "--manifest", other,
+                             "--now", NOW)
+    assert (code, out) == (1, ""), err
+    assert "default" in err and "KG_MICROBE_FLEET_MANIFEST" in err and "export them separately" in err
+    assert "PRIVATE" not in err
+
+
+def test_recorded_default_matches_pin_across_export_directories(tmp_path, capsys, monkeypatch):
+    unpinned = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    supervisor_dir = tmp_path / "supervisor"
+    export_dir = tmp_path / "export"
+    supervisor_dir.mkdir()
+    export_dir.mkdir()
+    source = manifest_with_limit(supervisor_dir / "fleet.yaml", 25)
+    pin = tmp_path / "PRIVATE_PIN.yaml"
+    pin.write_bytes(source.read_bytes())
+    pin_manifest(pinned, str(pin))
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", "fleet.yaml")
+    monkeypatch.chdir(supervisor_dir)
+    record_default(unpinned, source)
+    manifest_with_limit(export_dir / "fleet.yaml", 37)
+    monkeypatch.chdir(export_dir)
+
+    code, out, err = run_cli(capsys, "--runtime", pinned, "--runtime", unpinned, "--manifest", pin,
+                             "--now", NOW)
+    assert code == 0, err
+    assert [item["open_pr_limit"]["value"] for item in json.loads(out)["repositories"]] == [25, 25]
+    assert "fleet_manifest_sha256" not in out and "PRIVATE" not in out
+
+
+def test_legacy_default_can_export_alone_but_cannot_prove_a_mixed_limit(tmp_path, capsys, monkeypatch):
+    legacy = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    source = manifest_with_limit(tmp_path / "PRIVATE_DEFAULT.yaml", 37)
+    pin_manifest(pinned, str(source))
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(source))
+
+    code, out, err = run_cli(capsys, "--runtime", legacy, "--now", NOW)
+    assert code == 0 and row(json.loads(out))["open_pr_limit"]["value"] == 37, err
+    code, out, err = run_cli(capsys, "--runtime", pinned, "--runtime", legacy, "--manifest", source,
+                             "--now", NOW)
+    assert (code, out) == (1, ""), err
+    assert "recorded" in err and "export" in err and "separately" in err and "PRIVATE" not in err
+
+
+@pytest.mark.parametrize("field,value", [
+    ("run_id", "PRIVATE_OTHER_RUN"), ("fleet_manifest_sha256", "PRIVATE_INVALID_DIGEST"),
+])
+def test_mixed_export_refuses_unbound_or_invalid_manifest_evidence(tmp_path, capsys, field, value):
+    unpinned = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    pin_manifest(pinned, str(MANIFEST.source))
+    record_default(unpinned, MANIFEST.source)
+    heartbeat = unpinned / "heartbeat.json"
+    write(heartbeat, {**json.loads(heartbeat.read_text()), field: value})
+
+    code, out, err = run_cli(capsys, "--runtime", pinned, "--runtime", unpinned, "--now", NOW)
+    assert (code, out) == (1, "") and "PRIVATE" not in err, err
+
+
+def test_manifest_pin_matches_parsed_bytes_after_source_replacement(tmp_path):
+    root = clean(tmp_path)
+    source = manifest_with_limit(tmp_path / "fleet.yaml", 37)
+    # A digest of newline-normalized text would lose the CRs.
+    original = source.read_bytes().replace(b"\n", b"\r\n")
+    source.write_bytes(original)
+    loaded = load_fleet_manifest(source)
+    assert loaded.get(KEY).open_pr_limit == 37
+    manifest_with_limit(tmp_path / "replacement.yaml", 73).replace(source)
+    pin_manifest(root, str(source))
+    assert load_fleet_manifest(source) is loaded
+    with pytest.raises(cs.ExportInputError, match="bytes differ"):
+        export(root, manifest=loaded)
+    # A separate copy of the original bytes still proves the cached limit.
+    copy_path = tmp_path / "original.yaml"
+    copy_path.write_bytes(original)
+    pin_manifest(root, str(copy_path))
+    document, code = export(root, manifest=loaded)
+    assert code == 0 and row(document)["open_pr_limit"]["value"] == 37
+
+
+def test_pinned_export_requires_a_digest_from_the_loader(tmp_path):
+    root = clean(tmp_path)
+    pin_manifest(root, str(MANIFEST.source))
+    # A constructed manifest can name the right file but contain different limits.
+    with pytest.raises(cs.ExportInputError, match="digest"):
+        export(root, manifest=fleet({}, {KEY: 37}))
+
+
 def test_runtimes_pinning_different_manifests_are_told_to_export_separately(tmp_path, capsys):
     one = clean(tmp_path / "one")
     two = make_runtime(tmp_path / "two", name="run-two")
@@ -1797,6 +1910,7 @@ def test_runtimes_pinning_different_manifests_are_told_to_export_separately(tmp_
         code, out, err = run_cli(capsys, "--runtime", one, "--runtime", two, "--now", NOW, *manifest)
         assert (code, out) == (1, ""), err
         assert "export them separately" in err and "PRIVATE" not in err, err
+        assert "pin fleet manifests with different bytes" in err and "default" not in err, err
     for root, manifest in ((one, first), (two, second)):
         code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", manifest)
         assert code == 0 and json.loads(out)["repositories"], err
@@ -1917,7 +2031,7 @@ BUSY_SCREEN = "PRIVATE_OUTPUT\n\n  thinking...  (esc to interrupt)\n"
 
 
 def test_agent_busy_derives_from_the_supervisor_decision(tmp_path):
-    # The supervisor's waiting decision carries its readiness reason verbatim:
+    # The supervisor's decide() readiness check records its reason verbatim:
     # terminal_busy_reason's text, or "native execution is " + the native
     # execution state (observe(), SUP:2391-2394). The ledger saves that reason
     # as blocked_reason (SUP:2908-2909). Only these whole reasons are agent_busy.
