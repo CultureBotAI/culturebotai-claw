@@ -145,6 +145,241 @@ failures. This distinction implements the concern tracked in
 [#333](https://github.com/CultureBotAI/culturebotai-claw/issues/333) and
 [#352](https://github.com/CultureBotAI/culturebotai-claw/issues/352) as context.
 
+### Replaying the comparison through linkml-reference-validator
+
+`python -m kg_microbe_evidence.replay --mech <mech> --root <checkout> --output-dir <dir>`
+measures how linkml-reference-validator 0.10.0 would judge the comparisons this
+gate makes. It changes no verdict, cache or record. The gate still selects
+every evidence item and decides its verdict through `validate_corpus`. For
+each item the gate compared -- verdict `OK` or `SNIPPET_NOT_IN_SOURCE` -- the
+raw quote and the raw abstract body go to
+`SupportingTextValidator.find_text_in_reference`, the validator's public
+method for matching a quote against text already in hand, with the validator's
+default configuration. Its `validate()` is not used, because that method looks
+the reference up through the validator's fetcher.
+
+Both replay and the private source check preflight all three report names
+before replacing any file. Use a directory with no symlink components.
+Existing outputs must be regular, single-link files, untracked and distinct
+from every input, including the source map and all its articles even when
+unselected or uncited. The commands stage the reports in the destination
+directory and replace each file atomically. The three renames are separate.
+
+The validator runs in a separate uv environment
+(`uv run --isolated --no-project --with linkml-reference-validator==0.10.0`),
+so claw's own dependency pin is neither used nor changed, and the worker
+refuses any other installed version. Building that environment may need the
+package index: uv resolves and downloads the validator and its dependencies
+unless its cache already holds them. The environment's contents are recorded
+rather than assumed: the worker's header names the Python version and every
+distribution on its import path with its version, and the JSON summary keeps
+that header. If the worker, environment build included, has not finished
+within `--worker-timeout` seconds (default 1800), the command kills the
+worker's process group and exits 2. The value must be more than 0 and at most
+86400; anything else, `inf` and `nan` included, is refused with exit 2.
+Killing the group stops uv and the processes uv started that are still in it;
+a process that moved to a session or group of its own is out of reach. Ctrl-C
+kills the group too. So do SIGTERM and SIGHUP, which by default would end the
+command at once and leave the group running: while the worker runs they raise
+`SystemExit`, the group is killed, and the command exits with 128 plus the
+signal number (143 or 129); the previous handlers are put back when the worker
+is done. A signal that is ignored, such as SIGHUP under `nohup`, stays
+ignored. Python lets only the main thread set signal handlers, so when
+`run_worker` is called from another thread nothing is installed, and by
+default either signal ends the process and leaves the group running.
+
+Inside the worker, `block_network()` makes the listed calls raise: creating
+a socket with `socket.socket` or `_socket.socket`; `connect`, `connect_ex`,
+`sendto` and `sendmsg` on a `socket.socket`, including one made before the
+block; and `getaddrinfo`, `gethostbyname`, `gethostbyname_ex`,
+`gethostbyaddr` and `getnameinfo` in both `socket` and `_socket`. The worker
+calls it before importing the validator. This covers libraries that reach the
+network through those calls, such as `urllib`, `http.client` and `requests`.
+It does not cover the raw socket class `socket.SocketType` (the same class as
+`_socket.SocketType`), from which a socket can still be made and connected,
+nor native code or a child process that opens a connection itself.
+
+Pairs travel over the worker's stdin and stdout; no cache is converted to the
+validator's format. Before anything is sent, every recovered pair is checked
+against the gate's row: the quote and the cache must hash as the gate
+recorded, and claw's comparison of the pair must give the gate's verdict.
+
+The command writes three files, and none of them holds quote or abstract
+text. `evidence_replay_<mech>.tsv` has one row per selected evidence item
+(items outside the manifest's `evidence_paths` are not listed): the record
+path, the item's location, the reference as the gate recorded it, the
+known-finding issue, the quote and cache hashes, the gate verdict, the replay
+result (`match`, `no_match` or `not_compared`) and a reason code. The JSON
+summary holds the counts and reason codes, the repository, revision and input
+state, and the worker's header; a record the gate could not read is listed
+there by its path, with the line and column when the failure is a YAML error
+that gives them. The error message is not copied, because a YAML message
+quotes the offending line of the record. The Markdown table holds the same
+counts, the repository, revision and input state, the validator and Python
+versions, and the number of unreadable records. The first table splits the
+gate's `OK` items by validator match and no match; the second does the same
+for `SNIPPET_NOT_IN_SOURCE` and lists the other quote-bearing verdicts as not
+compared, because the gate made no comparison for them. A disagreement is a
+finding to report, never something to tune away with extra normalization or
+special cases. The command exits 0 whatever the counts are and 2 when it
+cannot vouch for them.
+
+### Comparing quotes with privately held article text
+
+When a Mech caches only abstracts, a quote copied from the main text of an
+article comes out as `MISSING_CACHE` or `SNIPPET_NOT_IN_SOURCE`, and the gate
+cannot say whether the quote is wrong or the passage is simply not in front of
+it. Such text may be held in a private full-text store, outside every
+repository. Claw reaches it only through a **source map**, a JSON file that
+whoever holds the text writes outside the repositories; the map's absolute file
+paths are all claw learns about the store.
+
+```json
+{"schema_version": 1,
+ "entries": [{"reference": "PMID:123", "path": "/absolute/path/to/file",
+              "sha256": "<64 lowercase hex digits>", "kind": "fulltext",
+              "media_type": "application/xml", "rights": "<label>"}]}
+```
+
+- `reference` is parsed as the gate parses a citation and stored in the gate's
+  spelling, `PMID:<n>` or a lower-case `DOI:<doi>`.
+- `path` must be absolute and in normal form. A store usually names its files
+  by hash, without a suffix, which is why `media_type` is mandatory.
+- `kind` is `fulltext` or `pdf`. `rights` is a free label; claw keeps it and
+  never acts on it.
+- Each JSON object must have unique member names after decoding, even inside
+  ignored metadata. A duplicate stops the check before any article is read.
+- When several entries share a reference, exactly one carries
+  `"selected": true`.
+- Unknown top-level and entry fields contribute one per occurrence to
+  `unread_key_count`. Both their names and their values are private.
+
+`kg_microbe_evidence.source_map` rejects the map as a whole, so that no quote
+is compared and the command exits 2, if any entry has a relative or
+non-normal path, lies in a refused place (below), names no file, or names a
+file whose bytes do not hash to its `sha256`; if several entries share a
+reference and not exactly one is selected; or if any field is malformed. The
+same places are refused for the map file itself and for `--output-dir`.
+
+A path lies in a refused place when it is inside the Mech checkout under
+examination or the claw checkout, or inside any other git checkout. Checkouts
+are recognised by identity, not by spelling. Every existing directory on the
+way to the path is looked at: the path as written and its ancestors, each link
+it passes through and that link's target with its ancestors, and the fully
+resolved path and its ancestors. If any of those directories has the device
+and inode of either checkout's root, the path is refused, so a different
+letter case on a case-insensitive volume, another name for the same volume or
+a link from elsewhere cannot hide a checkout. If any of them holds git metadata
+(a `.git` directory, or the `.git` file of a worktree or submodule), the path
+is refused as well, whatever repository that is: another worktree or clone of
+the same Mech, a clone of claw, or an unrelated repository. A hard link kept
+outside every checkout is a separate name for the same bytes and is accepted,
+as a copy would be.
+
+The comparison runs outside the gate, as
+`python -m kg_microbe_evidence.source_check --mech <mech> --root <checkout> --source-map <map> --output-dir <dir>`,
+and leaves every gate verdict and the gate's exit status untouched. The gate's
+`validate_corpus` picks the evidence items from the manifest profile and
+supplies their current verdicts and references; a Mech whose profile is
+disabled is rejected, since the gate picks nothing there. Each item falls in
+exactly one class:
+
+- **without a quote**: nothing to compare;
+- **no reference the gate could use**: the item carries a quote, but the gate
+  recorded no reference for it (`MISSING_REFERENCE`, or `INVALID_EVIDENCE`
+  such as two different PMIDs); left out, unverified;
+- **reference not in the source map**: none of the PMIDs and DOIs the item
+  cites in the manifest's `reference_fields` is in the map; left out,
+  unverified;
+- **attempted**: at least one of them is. Among the cited references the map
+  lists, the gate's own precedence picks the one compared with: a PMID before
+  any DOI. An item citing an unmapped PMID and a mapped DOI is therefore
+  compared with the DOI's file; an item citing a mapped PMID is compared with
+  the PMID's file whatever DOIs it also cites. Two mapped DOIs with no mapped
+  PMID conflict, as two DOIs do for the gate, and the item is not compared
+  (`conflicting_references`).
+
+An attempted item is matched against the mapped file by
+linkml-reference-validator 0.10.0 in the replay harness's separate uv
+environment, with the same network block, the Python version and a fixed
+set of reader and matcher package versions in the header, and the same
+`--worker-timeout` (default 1800 seconds, at most 86400, after which the
+worker's process group is killed and the command exits 2; SIGTERM and SIGHUP
+are handled as in the replay). Matching runs under a default
+`ReferenceValidationConfig()`, reporting the
+validator's own reason codes; bracketed text is therefore dropped and whole
+words are required exactly as in the replay. The worker hashes the bytes it
+reads, stops the run if they have changed since the map was checked, and hands
+those bytes to the validator's own reader for the declared `media_type`, which
+the validator's `resolve_format` maps to a format. What each reader's text
+holds decides what a match or a no match means:
+
+| Media type | Reader | What its text holds |
+|---|---|---|
+| `application/xml`, `text/xml` | `XMLExtractor.extract`, as the validator's PMC and Europe PMC full-text providers call it on JATS | the article body and tables, without title or abstract, so an abstract-only quote finds no match here; the gate already compares the abstract |
+| `text/html` | `HTMLExtractor().extract_full_text`, as the validator's full-text fetcher calls it on a downloaded page | the publisher's article-body container if the page has one, else the whole `article` or `main` element, kept only when it has a research section (introduction, methods, results, discussion and the like) or is a body container of two or more paragraphs; navigation, header, footer, aside, abstract and bibliography are removed, but other blocks inside that region, such as a cited-by box, stay; a page with no such region, a landing page or a list of other papers, gives no text and is not compared |
+| `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF | all text drawn on every page, running heads, footers and download stamps included |
+| `text/plain`, `text/markdown` | the bytes decoded as UTF-8, as `FileSource` reads a local text or Markdown file; the validator registers no text extractor | the whole file, markup included |
+
+The same statements are in the JSON summary (`text_coverage`) and the
+Markdown summary of every run.
+
+An attempted item is recorded as `not_compared`, never as a match and never
+as a wrong quote, when its media type has no reader (`unsupported_format`),
+when the validator's `sniff_format` recognises the bytes as some other format
+(`media_type_mismatch`), when the reader returns nothing
+(`no_text_extracted`) or raises (`extraction_failed`), when text bytes are
+not UTF-8 (`not_utf8`), or when the reader returns fewer than 200 characters
+(`too_little_text`, the worker's `MIN_TEXT_CHARACTERS`): that is a download
+stamp, a cover page or an error page rather than an article. A media type the
+sniffer cannot recognise is taken as declared. It is also `not_compared`,
+with the validator's own reason, when the validator rejects the quote before
+comparing it with any text: nothing left once brackets are removed
+(`no_quoted_text`), or too short or too long under its settings
+(`too_short`, `too_long`, `part_too_long`; the default configuration sets
+no length limit). The validator's matching is used as it is.
+
+`evidence_source_check_<mech>.tsv` has a row per attempted item with the
+record, location, the reference the gate recorded (`gate_reference`), the
+mapped reference compared with (`source_reference`), quote hash, current gate
+verdict, the outcome column `private_verdict` holding `match`, `no_match` or
+`not_compared`, reason, the file's sha256, the number of characters its reader
+returned (`source_characters`) and the validator version. The JSON and
+Markdown summaries count each class on its own line, so an unchecked item
+cannot pass for a checked one: items in the gate's scope, without a quote,
+quote-bearing, with no reference the gate could use, citing nothing the map
+lists, attempted, and the attempted items split into compared (match, no match)
+and not compared; the outcomes are also broken down by current gate verdict.
+"Compared" never includes "not compared". The summaries also list, per
+reference compared with, its media type, how many items used it and how many
+characters its reader returned. The field
+`references_cited_by_no_quote_bearing_item` gives a count so that uncited
+map identifiers stay private. Media types outside the report allowlist are
+shown as `other`. A record the gate could not read
+is listed in the JSON summary by path, never by its error message, as in the
+replay, and makes the command exit 2.
+
+The worker is sent paths, hashes and quotes and sends back verdicts, reason
+codes, hashes and character counts only, so no article text is written or
+printed. Libraries can write text from the file they read to the console: the
+validator's PDF reader logs raw bytes of the page it could not parse. So the
+worker disables logging, ignores warnings and points its standard output and
+error descriptors at the null device before importing the validator, and
+writes its own lines through duplicates of the original descriptors. The
+caller accepts only fixed refusal formats after the worker prefix. Diagnostic
+fields can include an entry or line number and a controlled reason. Paths,
+map values, parser messages, library output and unexpected exception details
+are withheld. The command exits 0
+for any counts and 2 when it cannot stand behind them.
+
+`tests/test_evidence_source_check.py` runs the worker under the validator the
+dev extra installs, and runs the 0.10.0-specific behaviour above (XML front
+matter, HTML full text, the short-text threshold, a quote rejected before
+comparing, and the PDF reader's log line) through the command's own isolated
+uv environment with `UV_OFFLINE=1`. Those tests are skipped only when uv is
+missing or the 0.10.0 environment cannot be built from uv's cache without the
+network, as on a fresh CI runner.
+
 ## The MIM canary
 
 The 2026-10-31 committed-main audit selected MIM because its existing strict

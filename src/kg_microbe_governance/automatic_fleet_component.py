@@ -21,9 +21,14 @@ from . import GovernanceError
 from . import automatic_private_audit as auto
 from . import private_audit_coverage as coverage
 from . import private_scaleup_audit as manual
+from . import scaleup_transition as transition
 from .artifacts.scripts.check_vendored_sync import _git_environment, parse_manifest
 from .fleet_audit import _commit_at
-from .public_repository_metadata import PublicRepositoryMetadata, diagnostic_suffix
+from .public_repository_metadata import (
+    PublicMetadataFailure,
+    PublicRepositoryMetadata,
+    diagnostic_suffix,
+)
 
 LANES = ("protected", "candidate")
 ROW_FIELDS = {
@@ -129,7 +134,7 @@ def bootstrap_refs(root: Path) -> dict[str, str]:
 
         for spec in SPECS:
             path = root / spec.declaration
-            if path.is_file():
+            if spec.consumer.key != "scaleupmech" and path.is_file():
                 result[spec.consumer.key] = parse_policy(path.read_bytes(), spec)[
                     "bootstrap_main_ref"
                 ]
@@ -215,16 +220,22 @@ def pending_by_lane(trusted: Path, binding: dict, values: dict, rows: dict) -> d
 
 def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
     consumers: dict[str, Any] = {}
+    reviewed = transition.public_lane(values)
     for manifest in values.values():
+        deferred = transition.private_keys(manifest)
         for key, consumer in manifest.consumers.items():
-            if key == "scaleupmech":
+            if key in deferred:
                 coverage.obligation(manifest)  # exact policy or refusal, never clone
                 continue
             auto.check(
                 key not in consumers or consumers[key] == consumer, "source_unverified"
             )
             consumers[key] = consumer
-    metadata_client = PublicRepositoryMetadata({consumer.github for consumer in consumers.values()})
+    names = {consumer.github for consumer in consumers.values()}
+    metadata_client = (
+        PublicRepositoryMetadata(names) if reviewed is None
+        else PublicRepositoryMetadata(names, reviewed_manifest=reviewed)
+    )
     roots = {}
     workspace.mkdir(parents=True, exist_ok=False)
     for key, consumer in sorted(consumers.items()):
@@ -233,6 +244,9 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
             auto.check(
                 metadata.get("full_name") == consumer.github
                 and metadata.get("private") is False
+                and (key != transition.KEY or (
+                    metadata.get("id") == manual.PRIVATE_ID and metadata.get("visibility") == "public"
+                ))
                 and metadata.get("default_branch") == "main",
                 "source_unverified",
             )
@@ -264,6 +278,8 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
             git(target, "sparse-checkout", "init", "--no-cone")
             git(target, "sparse-checkout", "set", "--no-cone", *sorted(targets))
             git(target, "checkout", "--detach", "origin/main")
+            if key == transition.KEY:
+                transition.verify_installation(target, _commit_at(target, "origin/main"), reviewed)
         roots[key] = target
     return roots
 
@@ -336,8 +352,9 @@ def public_component(public, trusted: Path, binding: dict, workspace: Path) -> d
             }
         )
     with diagnostic_stage("candidate_completeness"):
+        candidate_private = transition.private_keys(values["candidate"])
         for key, consumer in values["candidate"].consumers.items():
-            if key == "scaleupmech":
+            if key in candidate_private:
                 continue
             root = roots[key]
             head = _commit_at(root, "origin/main")
@@ -433,12 +450,21 @@ def validate_report(
             "lanes",
         }
     )
-    private = any("scaleupmech" in manifest.consumers for manifest in values.values())
+    transition.public_lane(values)
+    private = any(transition.private_keys(manifest) for manifest in values.values())
+    parent = value["parent"]
     auto.check(
         type(value["version"]) is int
         and value["version"] == 1
         and value["kind"] == "public_fleet_component"
-        and value["parent"] == binding
+        and isinstance(parent, dict)
+        # Dict equality alone treats True and 1.0 as the integer 1.
+        and all(
+            manual.positive(parent.get(field))
+            for field, identifier in binding.items()
+            if type(identifier) is int
+        )
+        and parent == binding
         and value["manifest_sha256"] == hashes
         and value["public_component_ok"] is True
         and value["private_required"] is private
@@ -446,15 +472,12 @@ def validate_report(
         and isinstance(value["lanes"], dict)
         and set(value["lanes"]) == set(LANES)
     )
+    heads: dict[str, str] = {}
     for lane in LANES:
         manifest = values[lane]
         rows = value["lanes"][lane]
-        auto.check(
-            isinstance(rows, list)
-            and len(rows)
-            == len(manifest.consumers) - ("scaleupmech" in manifest.consumers)
-        )
-        expected = set(manifest.consumers) - {"scaleupmech"}
+        expected = set(manifest.consumers) - transition.private_keys(manifest)
+        auto.check(isinstance(rows, list) and len(rows) == len(expected))
         keys = []
         for row in rows:
             auto.check(
@@ -464,6 +487,8 @@ def validate_report(
             )
             key = row["key"]
             keys.append(key)
+            if key == transition.KEY:
+                auto.check(transition.complete_public_row(manifest, row))
             consumer = manifest.consumers[key]
             count = len(manifest.artifacts_for(consumer))
             auto.check(
@@ -475,6 +500,9 @@ def validate_report(
                 and row["expected_artifacts"] == count
                 and type(row["checked_artifacts"]) is int
             )
+            # Both lanes use the same checkout for each shared consumer.
+            auto.check(key not in heads or heads[key] == row["head"])
+            heads[key] = row["head"]
             if row["state"] == "pending_bootstrap":
                 auto.check(
                     pending.get(lane, {}).get(key) == row["head"]
@@ -534,7 +562,7 @@ def finalize(public, trusted: Path, binding: dict, evidence, *, report: dict) ->
     )
     for lane in LANES:
         manifest = values[lane]
-        required = "scaleupmech" in manifest.consumers
+        required = bool(transition.private_keys(manifest))
         private = {"scaleupmech": evidence} if required else {}
         auto.check(not required or isinstance(evidence, auto.VerifiedPrivateEvidence))
         coverage.complete_rows(
@@ -610,6 +638,23 @@ def main(argv=None) -> int:
             f"public_fleet_component_failed stage={stage} code={failure_code(error)}{metadata_diagnostic}",
             file=sys.stderr,
         )
+        # The first job may request one fresh runner. Never classify stderr,
+        # a generic exit code or a failure in another phase as quota exhaustion.
+        if (
+            stage == "public_metadata"
+            and type(error) is PublicMetadataFailure
+            and metadata_diagnostic
+            and error.quota_exhausted
+            and os.environ.get("GITHUB_JOB") == "public-first"
+            and (output := os.environ.get("GITHUB_OUTPUT"))
+        ):
+            try:
+                with Path(output).open("a", encoding="utf-8") as stream:
+                    stream.write("reason=anonymous_quota_exhausted\n")
+            except OSError:
+                # A close can fail even after the marker reached the file.
+                print("public_fleet_quota_handoff_failed code=filesystem_error", file=sys.stderr)
+                return 1
         return 2
 
 

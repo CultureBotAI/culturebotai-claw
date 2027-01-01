@@ -27,6 +27,21 @@ EXPECTED_PROFILES = {
         ("src/assaymech/schema/assaymech.yaml",),
         ("data/assays/*.yaml",),
     ),
+    "scaleupmech": (
+        "src/scaleupmech",
+        ("src/scaleupmech/schema/scaleupmech.yaml",),
+        ("data/scale_transfers/*.yaml",),
+    ),
+    "rnatraitsmech": (
+        "src/rnatraitsmech",
+        ("src/rnatraitsmech/schema/rnatraitsmech.yaml",),
+        ("data/traits/**/*.yaml",),
+    ),
+    "gapmech": (
+        "src/gapmech",
+        ("src/gapmech/schema/gapmech.yaml",),
+        ("data/knowledge_gaps/**/*.yaml",),
+    ),
     "aimech": (
         "src/aimech",
         ("src/aimech/schema/aimech.yaml",),

@@ -1,13 +1,52 @@
 # ScaleupMech admission after scaffold adoption
 
-The current proposal is a **review-only candidate**, recorded in
+The November 15, 2026 review recorded the scaffold and proposed admission in
 [`candidate.yaml`](../reviews/2026-11-15-scaleup-admission/candidate.yaml) and
 [`evidence.json`](../reviews/2026-11-15-scaleup-admission/evidence.json).
-It changes neither fleet membership nor protected audit authority. This refresh
-preserves the unfinished work from retired proposals #1074 and #1146 under
+The candidate is review evidence. The remaining admission work from retired
+proposals #1074 and #1146 is tracked in
 [#1254](https://github.com/CultureBotAI/culturebotai-claw/issues/1254).
 
-## Verified starting point
+## Public membership decision
+
+The maintainer approved including ScaleupMech in the public fleet upon
+admission. The [December 28 candidate](../reviews/2026-12-28-scaleup-admission/candidate.yaml)
+sets `public_projection_tags` to `[]` and omits `exclude-from-public`. The November
+candidate records the earlier exclusion proposal and
+its generator reproduces that historical decision.
+
+At admission, verify that `scaleupmech` appears in both the full manifest and
+its [public projection](PUBLIC_FLEET_OUTPUT.md). The X-Mech directory already
+lists the project. Count it as a public CLAW member once the canonical
+registration lands and the site refreshes its pinned manifest. Protected audit
+and installation requirements follow below.
+
+## December 28 installation check
+
+The [installation inventory](../reviews/2026-12-28-scaleup-admission/evidence.json)
+records the public [native commit](https://github.com/CultureBotAI/ScaleupMech/tree/9152d1bca15f2f15419a2c59ff51b1cd0f6880c8),
+its Git tree, and the installed and proposed hashes and modes. All 22 installed
+files match the immutable source named in the native pin and the inventory
+in the retained audit policy. The registry has no committed scale transfers.
+Comparison with CLAW `67d47940aa9e94e5dd783f8e514b6628bdfcc0cd` calls for
+updates to the standalone checker, backlog prompt, shared schema and queue
+admission controller. Recalculate the comparison when publishing a new source.
+
+From a CLAW checkout containing both source revisions and a native clone with
+its canonical HTTPS origin, run
+
+```sh
+uv run python scripts/adhoc/verify_scaleup_transition_20261228.py /path/to/ScaleupMech --verify
+```
+
+This reads committed trees, checks GitHub identity and main before and after
+inspection, and compares both review files. A changed main needs a fresh
+capture. The tests load the candidate into a temporary manifest and verify
+that it appears once in both views. Only `vendored_sync` is proposed.
+Neither the evidence nor the temporary projection selects an audit transport,
+supplies a receipt or admits a member.
+
+## November 15 starting point
 
 At the recorded acquisition time, `CultureBotAI/ScaleupMech` is public,
 repository ID `1450887724`, with default `main` at
@@ -35,13 +74,40 @@ The workflow mapping comes from the committed `validate-strict` job, including
 its unconditional pull-request and merge-group triggers. No remote queue rule
 is enabled here.
 
-Suite exclusion is independent of repository visibility. The candidate records
-`exclude-from-public` as its public-projection intent. The public-projection
-prerequisite must support that tag before a membership change adds it to the
-fleet entry. It does not require private GitHub visibility or disable a native
-Pages site. Scientific seed work remains outside this admission.
-
 ## Required protected-framework change
+
+### Review the public audit route before activation
+
+The first protected adapter in #1534 shipped disabled. The second review
+binds the public route to the published source in #1536, commit
+`80c13d234d7cd0a71878da93797129f46c46121c`. The raw
+`src/kg_microbe_governance/vendored_artifacts.json` must have SHA-256
+`f70e323df4a6f2fa1ab8569fa1aa776588ce564b02c941e297e7879350e83795`.
+The December 28 proposed file set has a fixed
+fingerprint reproduced by `scripts/adhoc/scaleup_review_profile_20261228.py`
+from CLAW `67d47940aa9e94e5dd783f8e514b6628bdfcc0cd`. This fingerprint covers
+the repository identity, package, pin path and each file's identifier, source,
+target, digest and mode. It grants no checkout authority on its own.
+
+The protected check authenticates the exact snapshot independently of
+candidate changes, including changes to other memberships. A candidate
+may include GapMech while retaining the exact reviewed ScaleupMech profile.
+Only after this binding is installed may the registration proceed to
+native installation and membership review. Never use the
+historical pin as the new source. Keep independent changes to the canonical
+files on hold for a new profile review if the fingerprints differ.
+
+The existing workflow still refuses a legacy fallback for the reserved
+identity. Public acquisition requires the fixed source and profile, a matching
+CLAW source snapshot, and anonymous GitHub metadata for public repository
+`1450887724` on `main`. The adapter checks all committed bytes and modes,
+including the exact pin, before reporting a candidate. A public row cannot
+use pending bootstrap or satisfy an old private obligation. A run that needs
+both routes for this identity stops. The earlier policy and receipt files
+stay unchanged. A later membership PR must separately bind the declaration,
+preserve all older cohorts and pass the complete audit.
+
+### Remaining admission constraints
 
 The current mechanism cannot honestly treat this repository as the old empty
 bootstrap. Do not republish the historical Scaleup declaration unchanged.

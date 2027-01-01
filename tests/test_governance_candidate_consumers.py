@@ -184,7 +184,8 @@ def test_candidate_preconditions_fail_before_mandatory_completeness(admission, f
 
 def test_candidate_roots_are_prepared_after_authority_validation():
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
-    assert jobs["fleet-audit"]["needs"] == "candidate-contracts"
+    assert jobs["public-first"]["needs"] == "candidate-contracts"
+    assert jobs["fleet-audit"]["needs"] == ["candidate-contracts", "public-first"]
     candidate = jobs["candidate-contracts"]
     assert "needs" not in candidate and "if" not in candidate
     assert not candidate.get("continue-on-error")

@@ -4,6 +4,7 @@ import io
 import json
 import socket
 import urllib.error
+from types import SimpleNamespace
 
 import pytest
 
@@ -67,6 +68,8 @@ def invoke(monkeypatch, tmp_path, capsys, error):
 
 
 def test_native_cli_preserves_http_failure_with_bounded_diagnostics(monkeypatch, tmp_path, capsys):
+    clock = SimpleNamespace(time=lambda: 1794718300, monotonic=lambda: 0)
+    monkeypatch.setattr(metadata, "time", clock)
     error = urllib.error.HTTPError(
         "https://example.invalid/" + SENTINEL, 403, SENTINEL,
         {"X-RateLimit-Limit": "60", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1794718296",
@@ -77,12 +80,13 @@ def test_native_cli_preserves_http_failure_with_bounded_diagnostics(monkeypatch,
     assert actual == (
         "public_fleet_component_failed stage=public_metadata code=transport_refused"
         " repository=CultureBotAI/PublicMech category=http_error http_status=403"
-        " rate_limit=60 rate_remaining=0 rate_reset=1794718296\n"
+        " rate_limit=60 rate_remaining=0 rate_reset=1794718296"
+        " reason=anonymous_quota_exhausted action=rerun_after_reset\n"
     )
 
 
 @pytest.mark.parametrize("status", [301, 302, 307, 403, 404, 429, 500])
-def test_http_status_never_retries_follows_or_passes(monkeypatch, tmp_path, capsys, status):
+def test_http_status_alone_never_retries_follows_or_passes(monkeypatch, tmp_path, capsys, status):
     error = urllib.error.HTTPError("https://example.invalid/" + SENTINEL, status, SENTINEL,
                                    {"Location": "https://example.invalid/" + SENTINEL}, None)
     actual = invoke(monkeypatch, tmp_path, capsys, error)

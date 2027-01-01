@@ -57,6 +57,28 @@ class EvidenceError(ValueError):
     """An input or declaration cannot be interpreted without guessing."""
 
 
+FileId = tuple[int, int]
+
+
+def file_id(info: os.stat_result) -> FileId:
+    return info.st_dev, info.st_ino
+
+
+def read_input_text(path: Path, opened: set[FileId] | None) -> str:
+    """Record the file supplying the bytes, even if its path is later rebound."""
+    with path.open(encoding="utf-8") as stream:
+        if opened is not None:
+            opened.add(file_id(os.fstat(stream.fileno())))
+        return stream.read()
+
+
+def read_input_bytes(path: Path, opened: set[FileId] | None) -> bytes:
+    with path.open("rb") as stream:
+        if opened is not None:
+            opened.add(file_id(os.fstat(stream.fileno())))
+        return stream.read()
+
+
 def normalize(text: str) -> str:
     """The explicit MIM comparison contract: NFKC, whitespace, lowercase."""
     return " ".join(unicodedata.normalize("NFKC", text).split()).lower()
@@ -252,7 +274,8 @@ class CachedSource:
 class EvidenceValidator:
     """One read-only cache memo per corpus worker; never network or repair."""
 
-    def __init__(self, root: Path, config: EvidenceConfig):
+    def __init__(self, root: Path, config: EvidenceConfig, *, opened: set[FileId] | None = None):
+        self._opened = opened
         self.root = root.resolve()
         self.config = config
         self.cache_root = self.root / config.cache_dir
@@ -278,7 +301,7 @@ class EvidenceValidator:
                 raise EvidenceError("cache resolves outside the active repository")
             if path.is_symlink() or self.cache_root.is_symlink():
                 raise EvidenceError("cache files and directory must not be symlinks")
-            raw = path.read_bytes()
+            raw = read_input_bytes(path, self._opened)
             body = parse_cache_text(raw.decode("utf-8"), kind, pmid)
             result = CachedSource(body, relative, hashlib.sha256(raw).hexdigest())
         except FileNotFoundError:
@@ -411,14 +434,15 @@ def _ledger_path(root: Path, relative: str) -> Path:
     return path
 
 
-def load_known_findings(root: Path, relative: str, *, missing_ok: bool = False) -> list[KnownFinding]:
+def load_known_findings(root: Path, relative: str, *, missing_ok: bool = False,
+                        opened: set[FileId] | None = None) -> list[KnownFinding]:
     """Parse a declared ledger strictly; a declared but absent ledger is an error.
 
     `missing_ok` exists only so the ledger writer can create the first one.
     """
     path = _ledger_path(root, relative)
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_input_text(path, opened)
     except FileNotFoundError as exc:
         if missing_ok:
             return []
@@ -518,17 +542,17 @@ def write_known_findings(root: Path, relative: str, rows: Iterable[KnownFinding]
 
 
 def validate_corpus(root: Path, globs: Sequence[str], config: EvidenceConfig, *,
-                    missing_ledger_ok: bool = False) -> dict[str, Any]:
+                    missing_ledger_ok: bool = False, opened: set[FileId] | None = None) -> dict[str, Any]:
     """Read every selected record. Malformed/unreadable input cannot disappear."""
     root = root.resolve()
-    known = (load_known_findings(root, config.known_findings, missing_ok=missing_ledger_ok)
+    known = (load_known_findings(root, config.known_findings, missing_ok=missing_ledger_ok, opened=opened)
              if config.known_findings else [])
     # Do not filter through is_file(): it would silently drop broken symlinks
     # and other unreadable selected inputs before the error gate sees them.
     files = sorted({path for pattern in globs for path in root.glob(pattern)})
     if not files:
         raise EvidenceError("record globs selected no files")
-    validator = EvidenceValidator(root, config)
+    validator = EvidenceValidator(root, config, opened=opened)
     results: list[dict[str, Any]] = []
     quote_bearing = 0
     errors: list[dict[str, str]] = []
@@ -538,7 +562,7 @@ def validate_corpus(root: Path, globs: Sequence[str], config: EvidenceConfig, *,
         try:
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
                 raise EvidenceError("record must be a regular file inside the active repository")
-            document = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeySafeLoader)
+            document = yaml.load(read_input_text(path, opened), Loader=UniqueKeySafeLoader)
             if not isinstance(document, (dict, list)) or not document:
                 raise EvidenceError("record document must be a nonempty object or collection")
             if isinstance(document, list) and any(not isinstance(item, dict) or not item for item in document):
