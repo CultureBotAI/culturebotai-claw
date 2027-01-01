@@ -196,6 +196,11 @@ claw's `vendored_artifacts.json`.*
 
 *They are also prose, and prose about other repositories rots — the one-day
 re-check already moved two of them (workflow count 46 → 48, skill files 14–31 →
-14–27) because MediaIngredientMech gained workflows and lost a skill. Nothing
-checks them, which is the same gap #236 closed for capability reasons and which
-claw#278 proposes closing here. Re-derive rather than trust this document.*
+14–27) because MediaIngredientMech gained workflows and lost a skill.*
+
+Run `uv run python -m scripts.check_mech_standard_counts` to print the five
+local `origin/main` revisions and their counts. All five checkouts must be
+readable. Each workflow counts once if at least one checkout disables
+credential persistence. The skill count includes all tracked files under
+`.claude/skills/`, including supporting files. Later counts can differ from
+the dated figures above.
