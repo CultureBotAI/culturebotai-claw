@@ -483,10 +483,11 @@ mechs:
       causal_graph_coverage:
         status: disabled
         reason: >-
-          IngredientRecord has no causal-graph slot. Its role facets and
-          components are typed assertions around one ingredient, a star with
-          nothing to connect, and scripts/score_causal_graph_readiness.py ranks
-          their readiness to seed a graph. Enable once records carry graphs.
+          IngredientRecord declares causal_graphs. The mapped and unmapped
+          records have no populated graphs yet. The readiness scorer
+          scripts/score_causal_graph_readiness.py ranks candidates. Before
+          enabling coverage, exclude backups, define eligible records and
+          map ingredient anchors and edge evidence to the shared reader.
         reason_claims:
           present: ["scripts/score_causal_graph_readiness.py"]
       page_budgets:
@@ -1800,9 +1801,10 @@ mechs:
       knowledge_gap_scan:
         status: disabled
         reason: >-
-          Records do not carry the shared Discussion section the scan reads,
-          and this repository is not in the knowledge-gap-scan workflow
-          matrix. Enable once records carry it.
+          Records carry Discussions. NaturalProductMech#1269 tracks the
+          read-only scan decision. Check record identifiers and saved results
+          against the native census and define the scan window before adding
+          this repository to the workflow.
       vendored_sync:
         status: enabled
       corpus_statistics:
@@ -2009,9 +2011,9 @@ mechs:
       page_budgets:
         status: disabled
         reason: >-
-          Publishes tracked pages under pages/ but has no
-          conf/pages_budgets.json. Enable once explicit size and file-count
-          budgets are configured and measured.
+          The native Pages build caps the artifact at 950 MB (decimal).
+          Measure what ships from pages/ and declare shared byte and file
+          limits in conf/pages_budgets.json before enabling this check.
         reason_claims:
           present: ["pages"]
           absent: ["conf/pages_budgets.json"]
@@ -2114,14 +2116,10 @@ mechs:
       id_label_validation:
         status: disabled
         reason: >-
-          Every taxon, participant and reaction pairs a CURIE with a label
-          (CHEBI, NCBITaxon, RHEA, EC, SGD and others), so the check applies.
-          The vendored scripts/validate_id_label_correspondence.py is present,
-          but nothing runs it over the records: there is no
-          conf/id_label_targets.yaml telling it which id and label slots to
-          read, and its only callers are the vendored tests, on synthetic
-          fixtures. Enable once it runs over data/pathways/ on every pull
-          request.
+          Native QC checks identifiers and labels against its policy. The
+          shared scripts/validate_id_label_correspondence.py still needs
+          conf/id_label_targets.yaml to select the paired fields and apply
+          the appropriate policies across data/pathways/ on pull requests.
         reason_claims:
           present:
             - "data/pathways"
@@ -2736,8 +2734,10 @@ mechs:
       causal_graph_coverage:
         status: disabled
         reason: >-
-          Ontology hierarchy edges alone do not establish mechanistic causal
-          graphs in a supported shared coverage shape.
+          AIMech marks biological causal graphs inapplicable to its catalogue.
+          Its ontology hierarchy and computational coordination mechanisms
+          fall outside that scope. Fleet applicability awaits alignment with
+          the native decision.
       page_budgets:
         status: disabled
         reason: No conf/pages_budgets.json declares budgets for a built site.
