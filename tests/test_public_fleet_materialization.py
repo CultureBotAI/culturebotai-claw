@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -491,13 +492,132 @@ def test_failed_clone_with_inherited_stderr_is_not_retried(
     assert "public_clone_timeout" not in capsys.readouterr().err
 
 
-def test_refused_group_signal_preserves_live_process_timeout(tmp_path, monkeypatch, waitid_support):
+@pytest.mark.parametrize("disposition", ["ignored", "handler", "other-waiter"])
+def test_child_reaper_refused_before_launch(tmp_path, monkeypatch, disposition):
+    def reap(*_):
+        pytest.fail("unexpected child")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("started a child without exclusive wait status")
+
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    handler = signal.SIG_IGN if disposition == "ignored" else reap
+    if disposition == "other-waiter":
+        handler = signal.SIG_DFL
+        monkeypatch.setattr(threading, "active_count", lambda: 2)
+    previous = signal.signal(signal.SIGCHLD, handler)
+    try:
+        with pytest.raises(ChildProcessError):
+            component._run_git(["sh", "-c", "exit 128"], cwd=tmp_path, env={}, timeout=1)
+        assert signal.getsignal(signal.SIGCHLD) == handler
+    finally:
+        signal.signal(signal.SIGCHLD, previous)
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_lost_child_is_never_signalled_or_accepted(tmp_path, monkeypatch, waitid_support, timeout):
+    read_git = component._read_git
+    signals = []
+
+    def stolen(child, *args):
+        # Model another waiter consuming exactly our short-lived child's status.
+        pid, status = os.waitpid(child.pid, 0)
+        assert pid == child.pid and os.waitstatus_to_exitcode(status) == 128
+        if timeout:
+            raise subprocess.TimeoutExpired(child.args, 1)
+        return read_git(child, *args)
+
+    def record(pid, sig):
+        signals.append((pid, sig))
+
+    monkeypatch.setattr(component, "_read_git", stolen)
+    monkeypatch.setattr(os, "killpg", record)
+    monkeypatch.setattr(os, "kill", record)
+    with pytest.raises(ChildProcessError):
+        component._run_git(["sh", "-c", "exit 128"], cwd=tmp_path, env={}, timeout=1)
+    assert not signals
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_status_lost_at_reap_is_not_a_zero_exit(tmp_path, monkeypatch, refused):
+    def reap_first(group, sig):
+        # Simulate loss between the last observation and collection. No signal is sent.
+        pid, status = os.waitpid(group, 0)
+        assert pid == group and os.waitstatus_to_exitcode(status) == 128
+        if refused:
+            raise PermissionError("group signal refused")
+
+    monkeypatch.setattr(os, "killpg", reap_first)
+    monkeypatch.setattr(os, "kill", lambda *_: pytest.fail("signalled a released PID"))
+    with pytest.raises(ChildProcessError):
+        component._run_git(["sh", "-c", "exit 128"], cwd=tmp_path, env={}, timeout=2)
+
+
+@pytest.mark.parametrize("mode", ["ignored", "denied", "cancel"])
+def test_unconfirmed_cleanup_is_bounded_and_never_retried(
+    tmp_path, monkeypatch, local_public_remote, mode,
+):
+    remote, _, _, values = local_public_remote
+    run = component._run_git
+    install_local_transport(monkeypatch, remote)
+    monkeypatch.setenv("CLAW_AUDIT_START", str(time.monotonic()))
+    popen = subprocess.Popen
+    children, waits = [], []
+
+    def launch(*args, **kwargs):
+        child = popen(*args, **kwargs)
+        children.append(child)
+        wait = child.wait
+
+        def observed_wait(timeout=None):
+            waits.append(timeout)
+            return wait(timeout=timeout)
+
+        child.wait = observed_wait
+        return child
+
+    def sleepy_clone(command, **kwargs):
+        assert "clone" in command
+        return run(["sleep", "1.2"], cwd=kwargs["cwd"], env=kwargs["env"], timeout=0.08)
+
+    def refuse(pid, sig):
+        assert pid == children[-1].pid
+        if mode == "ignored":
+            return  # The signal is reported sent but the child never confirms exit.
+        if mode == "cancel":
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        raise PermissionError("signal refused")
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(component, "_run_git", sleepy_clone)
+    monkeypatch.setattr(os, "killpg", refuse)
+    monkeypatch.setattr(os, "kill", refuse)
+    start = time.monotonic()
+    try:
+        with pytest.raises((SystemExit, OSError, subprocess.SubprocessError)) as caught:
+            component.clone_public(None, tmp_path / "failed", values)
+        assert time.monotonic() - start < 1
+        assert len(children) == 1 and None not in waits
+        assert not isinstance(caught.value, subprocess.TimeoutExpired)
+        if mode == "cancel":
+            assert isinstance(caught.value, SystemExit) and caught.value.code == 143
+        else:
+            assert component.failure_stage(caught.value, "") == "public_clone"
+        assert children[0].stdout.closed and children[0].stderr.closed
+    finally:
+        # Let only our own finite sleepers exit, outside the measured audit interval.
+        for child in children:
+            popen.wait(child, timeout=3)
+
+
+def test_refused_group_signal_makes_timeout_nonretryable(tmp_path, monkeypatch, waitid_support):
     def refuse(group, sig):
         raise PermissionError("group signal refused")
 
     monkeypatch.setattr(os, "killpg", refuse)
-    with pytest.raises(subprocess.TimeoutExpired):
+    with pytest.raises(subprocess.SubprocessError) as caught:
         component._run_git(["sleep", "2"], cwd=tmp_path, env=_git_environment(), timeout=0.1)
+    assert not isinstance(caught.value, subprocess.TimeoutExpired)
 
 
 def test_missing_promised_objects_hold_even_when_source_is_reachable(
