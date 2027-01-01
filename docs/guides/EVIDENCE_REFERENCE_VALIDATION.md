@@ -326,8 +326,9 @@ holds decides what a match or a no match means:
 | `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF | all text drawn on every page, running heads, footers and download stamps included |
 | `text/plain`, `text/markdown` | the bytes decoded as UTF-8, as `FileSource` reads a local text or Markdown file; the validator registers no text extractor | the whole file, markup included |
 
-The JSON summary (`text_coverage`) and Markdown describe the readers the
-worker reports. If the HTML reader lacks `extract_full_text`, HTML items
+The table describes version 0.10.0. For other versions the JSON summary
+(`text_coverage`) and Markdown mark coverage as unverified.
+If the HTML reader lacks `extract_full_text`, HTML items
 receive `no_full_text_reader` and the summaries claim no HTML coverage.
 
 An attempted item is recorded as `not_compared`, never as a match and never
@@ -374,7 +375,8 @@ validator's PDF reader logs raw bytes of the page it could not parse. So the
 worker disables logging, ignores warnings and points its standard output and
 error descriptors at the null device before importing the validator, and
 writes its own lines through duplicates of the original descriptors. The
-caller accepts only fixed refusal formats after the worker prefix. Diagnostic
+caller shows the last recognized worker refusal. If none arrives on a
+failed run, check uv and its offline cache. Diagnostic
 fields can include an entry or line number and a controlled reason. Paths,
 map values, parser messages, library output and unexpected exception details
 are withheld. The command exits 0
@@ -386,7 +388,8 @@ matter, HTML full text, the short-text threshold, a quote rejected before
 comparing, and the PDF reader's log line) through the command's own isolated
 uv environment with `UV_OFFLINE=1`. Those tests are skipped only when uv is
 missing or the 0.10.0 environment cannot be built from uv's cache without the
-network, as on a fresh CI runner.
+network, as on a fresh CI runner. Alternate spellings need a case-insensitive
+volume or a macOS volume alias. The root alias test also runs on Linux.
 
 ## The MIM canary
 

@@ -548,6 +548,33 @@ def test_article_set_name_must_end_at_a_tag_boundary(opening):
     assert source_check_worker.read_text(prose.encode(), "text/markdown", StubAPI())[0] == prose
 
 
+@pytest.mark.parametrize("version", ["0.10.0", "0.2.1"])
+def test_coverage_depends_on_reported_validator_version(setup, version):
+    from kg_microbe_evidence.source_check_worker import CALLS
+
+    root, _, roots, path = setup
+    loaded = load_source_map(path, roots)
+    selection = source_check.collect(root, ["data/*.yaml"], CONFIG, loaded)
+
+    def offline(jobs):
+        header = {"validator": "linkml-reference-validator", "version": version, "calls": CALLS,
+                  "python": "3.13.0", "distributions": {"linkml-reference-validator": version}}
+        rows = [{"id": job.id, "sha256": job.sha256, "characters": 500,
+                 "status": "match", "reason": "match"} for job in jobs]
+        return source_check.parse_worker_output("\n".join(map(json.dumps, [header, *rows])), jobs, version)
+
+    summary = source_check.check(selection, loaded, offline)
+    reports = source_check.render(dict(summary, mech="sample", repository="example/sample", revision="abc"))
+    coverage = json.loads(reports["json"])["text_coverage"]
+    assert set(coverage) == {"xml", "html", "pdf", "text"}
+    if version == "0.10.0":
+        assert "JATS body and tables" in coverage["xml"]
+        assert "article-body container" in reports["md"]
+    else:
+        assert all("unverified" in value for value in coverage.values())
+        assert "unverified" in reports["md"] and "JATS body" not in reports["md"]
+
+
 def test_missing_html_reader_does_not_claim_body_coverage(setup):
     from kg_microbe_evidence import source_check_worker
 
@@ -794,7 +821,9 @@ def test_cli_prints_only_the_workers_own_line_when_it_fails(habitat, tmp_path, c
     root, _, path = habitat
     library = "Could not read PDF: PdfReadError: b'Omicron-binds-sigma) Tj } ET'"
     refusal = "source check worker: input line 3: the mapped file no longer has the sha256 the map records"
-    script = f"import sys; print({library!r}, file=sys.stderr); print({refusal!r}, file=sys.stderr); sys.exit(2)"
+    startup = "source check worker: input line 1 is not a source check job"
+    script = (f"import sys; print({startup!r}, file=sys.stderr); print({library!r}, file=sys.stderr); "
+              f"print({refusal!r}, file=sys.stderr); sys.exit(2)")
     monkeypatch.setattr(source_check, "worker_command", lambda *args: [sys.executable, "-I", "-c", script])
     assert source_check.main(command(root, path, tmp_path / "out")) == 2
     assert capsys.readouterr().err == f"evidence source check: source check worker exited 2: {refusal}\n"
@@ -807,6 +836,35 @@ def test_cli_withholds_a_failed_workers_other_output(habitat, tmp_path, capsys, 
     assert source_check.main(command(root, path, tmp_path / "out")) == 2
     err = capsys.readouterr().err
     assert "no message of its own" in err and "Omicron" not in err
+    assert all(word in err for word in ("uv", "cache", "offline"))
+
+
+def test_missing_uv_gives_an_offline_hint_without_the_private_path(habitat, tmp_path, capsys, monkeypatch):
+    root, _, path = habitat
+    monkeypatch.setattr(source_check, "worker_command", lambda *args: [str(tmp_path / "private-builder")])
+    assert source_check.main(command(root, path, tmp_path / "out")) == 2
+    err = capsys.readouterr().err
+    assert all(word in err for word in ("uv", "cache", "offline"))
+    assert "private-builder" not in err
+
+
+def test_checkout_identity_through_an_unresolved_root_alias(tmp_path):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+    with pytest.raises(SourceMapError, match="within the Mech checkout"):
+        source_check.refuse_inside(root / "new", {"Mech checkout": alias}, "output directory")
+
+
+def test_directory_link_through_checkout_and_back_out(setup, tmp_path):
+    root, files, roots, path = setup
+    (root / "inner").symlink_to("../store")
+    (tmp_path / "outer").symlink_to("mech/inner")
+    document = source_map(files)
+    document["entries"][0]["path"] = str(tmp_path / "outer" / files["jats"].name)
+    with pytest.raises(SourceMapError, match="within the Mech checkout"):
+        load_source_map(save(path, document), roots)
 
 
 def spell(root: Path, tmp_path: Path, how: str) -> Path:
