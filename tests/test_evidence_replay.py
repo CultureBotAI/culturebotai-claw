@@ -164,6 +164,53 @@ def test_injected_matcher_cannot_contradict_the_reason(fixture):
         replay.replay(*replay.collect(root, ["data/*.yaml"], CONFIG), matcher)
 
 
+def test_repeated_display_locations_keep_each_occurrence(fixture):
+    root, matcher = fixture
+    first, second = [ITEMS[i][0] for i in (0, 1)], [ITEMS[i][0] for i in (5, 2)]
+    (root / "data/r.yaml").write_text(yaml.safe_dump(
+        {"a.b": {"evidence": first}, "a": {"b": {"evidence": second}}}, sort_keys=False))
+    summary = replay.replay(*replay.collect(root, ["data/*.yaml"], CONFIG), matcher)
+    assert [row["quote_bearing"] for row in summary["rows"]] == ["yes", "yes", "no", "yes"]
+    assert summary["gate_failing"]["not_compared"] == {"MISSING_CACHE": 1}
+    (pairs,) = matcher.calls
+    assert [(pair.id, pair.quote) for pair in pairs] == [(1, first[1]["snippet"]), (3, second[1]["snippet"])]
+
+
+@pytest.mark.parametrize("replacement", ['evidence: [MARKER', 'evidence: [MARKER, MARKER]'])
+def test_changed_record_exits_two_without_printing_yaml(tmp_path, monkeypatch, capsys, replacement):
+    root = habitat_checkout(tmp_path)
+    real = replay.validate_corpus
+
+    def changed(*args, **kwargs):
+        report = real(*args, **kwargs)
+        (root / "data/habitats/r.yaml").write_text(replacement)
+        return report
+
+    monkeypatch.setattr(replay, "validate_corpus", changed)
+    out = tmp_path / "out"
+    assert replay.main(["--mech", "habitatmech", "--root", str(root), "--output-dir", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "data/habitats/r.yaml" in err and "MARKER" not in err
+    assert not out.exists()
+
+
+def test_recursive_record_contributes_no_partial_rows(tmp_path, capsys):
+    root = habitat_checkout(tmp_path, {
+        "data/habitats/recursive.yaml": "evidence:\n- &item\n  snippet: invented\n  loop: *item\n",
+    })
+    code, files = run_cli(tmp_path, root)
+    assert code == 2
+    assert "could not be read" in capsys.readouterr().err
+    summary = json.loads(files["json"])
+    assert summary["unreadable_records"] == [
+        {"record": "data/habitats/recursive.yaml", "line": None, "column": None}]
+    assert summary["evidence_items"] == len(ITEMS)
+    assert summary["quote_bearing_items"] == len(ITEMS) - 1
+    assert summary["gate_verdicts"]["MISSING_REFERENCE"] == 1
+    assert summary["gate_failing"]["not_compared"] == {"MISSING_REFERENCE": 1, "MISSING_CACHE": 1}
+    assert "recursive.yaml" not in files["tsv"]
+
+
 def test_an_unanswered_item_is_refused_not_dropped(fixture):
     root, _ = fixture
 
@@ -214,6 +261,9 @@ GOOD_HEADER = ('{"validator": "linkml-reference-validator", "version": "0.10.0",
     (GOOD_HEADER + '{"id": 0, "found": "yes", "reason": "match"}\n', "malformed or repeated"),
     (GOOD_HEADER.replace('"linkml-reference-validator": "0.10.0"', '"linkml-reference-validator": 10')
      + '{"id": 0, "found": true, "reason": "match"}\n', "Python version and distributions"),
+    ("[]", "did not report"),
+    (GOOD_HEADER + "null", "malformed or repeated"),
+    (GOOD_HEADER + '{"id": [], "found": true, "reason": "match"}', "malformed or repeated"),
     (GOOD_HEADER, "every pair"),
 ])
 def test_worker_output_must_answer_each_pair_once(text, message):
