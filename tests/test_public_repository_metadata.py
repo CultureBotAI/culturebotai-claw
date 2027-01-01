@@ -7,7 +7,9 @@ import urllib.error
 from pathlib import Path
 
 import pytest
+from test_public_fleet_materialization import fixture_git
 
+from kg_microbe_governance import GovernanceError
 from kg_microbe_governance import automatic_fleet_component as component
 from kg_microbe_governance import private_scaleup_audit as manual
 from kg_microbe_governance import public_repository_metadata as metadata
@@ -37,6 +39,9 @@ class Opener:
         raw = self.payload
         if raw is None:
             raw = json.dumps({"full_name": name, "private": False, "default_branch": "main"}).encode()
+            if name == manual.PRIVATE:
+                raw = json.dumps({"full_name": name, "private": False, "default_branch": "main",
+                                  "visibility": "public", "id": manual.PRIVATE_ID}).encode()
         return Response(raw)
 
 
@@ -138,10 +143,48 @@ def test_actual_clone_entry_composes_real_public_transport(monkeypatch, tmp_path
     monkeypatch.setattr(metadata.urllib.request, "build_opener", lambda *args: opener)
     strict = manual.GitHubRead("synthetic-placeholder")
     model = component.parse_manifest((ROOT / component.auto.MANIFEST_PATH).read_bytes())
+    # Check the disabled release as well as the reviewed binding in isolation.
+    # A missing protected binding must fail before any metadata request.
+    with monkeypatch.context() as disabled:
+        disabled.setattr(component.transition, "PUBLIC_SOURCE", None)
+        with pytest.raises(GovernanceError, match="Private consumer obligations differ"):
+            component.clone_public(strict, tmp_path / "disabled", {"protected": model, "candidate": model})
+    assert opener.calls == []
+    declaration = json.loads((ROOT / "src/kg_microbe_governance/releases"
+                              / "scaleupmech-infrastructure-admission-v1.json").read_bytes())
+    assert component.transition.PUBLIC_SOURCE == declaration["source_ref"]
+    assert component.transition.SOURCE_MANIFEST_SHA256 == declaration["source_manifest_sha256"]
+    # The public registry must pass the real committed-installation check.
+    # Use the governed payloads in the checkout and route only its clone to
+    # local Git. The other repositories exercise metadata transport only.
+    source = tmp_path / "scaleup"
+    source.mkdir()
+    fixture_git(source, "init", "--template=", "--initial-branch=main")
+    consumer = model.consumers["scaleupmech"]
+    for artifact in model.artifacts_for(consumer):
+        path = source / artifact.target.replace("{package_path}", consumer.package_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / artifact.source).read_bytes())
+        path.chmod(artifact.mode)
+    (source / model.pin_path).write_text(f"{component.transition.PUBLIC_SOURCE}\n")
+    fixture_git(source, "add", ".")
+    fixture_git(source, "-c", "user.name=Offline fixture", "-c",
+                "user.email=fixture@example.invalid", "commit", "-m", "Reviewed installation")
     calls = []
-    monkeypatch.setattr(component, "git", lambda root, *args: calls.append(args) or "")
+    original = component.git
+
+    def offline(root, *args):
+        calls.append(args)
+        if args[0] == "clone" and args[-2] == f"https://github.com/{manual.PRIVATE}.git":
+            return original(root, *args[:-2], source.as_uri(), args[-1])
+        if root.name == consumer.key:
+            return original(root, *args)
+        return ""
+
+    monkeypatch.setattr(component, "git", offline)
     roots = component.clone_public(strict, tmp_path / "clones", {"protected": model, "candidate": model})
-    expected = {consumer.github for key, consumer in model.consumers.items() if key != "scaleupmech"}
+    expected = {consumer.github for consumer in model.consumers.values()}
+    assert manual.PRIVATE in expected
     assert set(opener.calls) == {"https://api.github.com/repos/" + name for name in expected}
     assert len(opener.calls) == len(expected) == len(roots)
     assert {args[-2] for args in calls if args[0] == "clone"} == {"https://github.com/" + name + ".git" for name in expected}

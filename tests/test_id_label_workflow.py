@@ -174,10 +174,11 @@ def test_fleet_and_governance_manifests_define_the_same_consumers() -> None:
     } == FLEET_IDENTITIES
 
 
-def test_fleet_audit_uses_only_immutable_local_claw_checkouts() -> None:
+@pytest.mark.parametrize("job", ["public-first", "fleet-audit", "verified-fleet"])
+def test_fleet_audit_separates_event_candidate_from_protected_checkout(job) -> None:
     checkouts = [
         step
-        for step in _steps(FLEET_AUDIT_WORKFLOW, "fleet-audit")
+        for step in _steps(FLEET_AUDIT_WORKFLOW, job)
         if step.get("uses", "").startswith("actions/checkout@")
     ]
 
@@ -192,13 +193,10 @@ def test_fleet_audit_uses_only_immutable_local_claw_checkouts() -> None:
     )
     trusted = by_path["fleet/trusted-claw"]["with"]
     assert trusted["fetch-depth"] == 0
-    assert "github.event_name == 'pull_request'" in trusted["ref"]
-    assert "github.event.pull_request.base.sha" in trusted["ref"]
-    assert "github.event_name == 'merge_group'" in trusted["ref"]
-    assert "github.event.merge_group.base_sha" in trusted["ref"]
-    assert "github.event_name == 'push'" in trusted["ref"]
-    assert "github.sha" in trusted["ref"]
-    assert "|| 'main'" in trusted["ref"]
+    assert "ref" not in by_path["control"]["with"]
+    assert trusted["ref"] == (
+        "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+    )
 
 
 def test_runtime_mech_checkouts_and_sparse_paths_come_from_manifest() -> None:

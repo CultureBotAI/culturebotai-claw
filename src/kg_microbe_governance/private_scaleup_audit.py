@@ -382,6 +382,14 @@ def validate_receipt(raw: bytes, policy: dict, *, subject_head: str, app_id: int
     return receipt
 
 
+def _require_current_main(public: GitHubRead, expected: str) -> None:
+    remote = public.get(f"/repos/{CONTROL}/git/ref/heads/main")
+    require(remote.get("ref") == "refs/heads/main"
+            and remote.get("object", {}).get("type") == "commit"
+            and is_sha(remote["object"].get("sha"))
+            and remote["object"]["sha"] == expected, "producer_untrusted")
+
+
 def trusted_producer_shas(root: Path, public: GitHubRead) -> set[str]:
     """Trust only today's exact authoritative main, never selected historical files.
 
@@ -395,11 +403,8 @@ def trusted_producer_shas(root: Path, public: GitHubRead) -> set[str]:
         _require_clean_worktree(root)
         head = _run_git(root, ("rev-parse", "HEAD")).strip()
         local_main = _run_git(root, ("rev-parse", "refs/remotes/origin/main")).strip()
-        remote = public.get(f"/repos/{CONTROL}/git/ref/heads/main")
-        require(remote.get("ref") == "refs/heads/main"
-                and remote.get("object", {}).get("type") == "commit"
-                and is_sha(remote["object"].get("sha"))
-                and head == local_main == remote["object"]["sha"], "producer_untrusted")
+        require(head == local_main, "producer_untrusted")
+        _require_current_main(public, head)
         # Main advancing invalidates earlier receipts even when governed bytes
         # did not change: all executable startup/build/import context is bound.
         return {head}
@@ -445,6 +450,8 @@ def verified_receipt(public: GitHubRead, policy: dict, *, run_id: int, attempt: 
             and receipt["producer"]["sha"] == run["head_sha"]
             and utc(run["run_started_at"]) <= utc(receipt["created_at"]) <= utc(run["updated_at"]), "producer_untrusted")
     require(receipt["state"] != "invalid", "inspection_invalid")
+    # Main may have advanced while we fetched and authenticated the artifact.
+    _require_current_main(public, run["head_sha"])
     return receipt
 
 

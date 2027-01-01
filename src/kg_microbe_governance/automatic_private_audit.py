@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import private_scaleup_audit as manual
+from . import scaleup_transition as transition
 
 PARENT_WORKFLOW = ".github/workflows/governance-fleet-audit.yaml"
 PRODUCER_WORKFLOW = ".github/workflows/private-scaleup-automatic.yaml"
@@ -35,14 +36,18 @@ def canonical(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
-def current_main(public) -> str:
-    value = public.get(f"/repos/{manual.CONTROL}/git/ref/heads/main")
+def _branch_head(public, branch: str) -> str:
+    value = public.get(f"/repos/{manual.CONTROL}/git/ref/heads/{branch}")
     check(
-        value.get("ref") == "refs/heads/main"
+        value.get("ref") == f"refs/heads/{branch}"
         and value.get("object", {}).get("type") == "commit"
         and manual.is_sha(value["object"].get("sha"))
     )
     return value["object"]["sha"]
+
+
+def current_main(public) -> str:
+    return _branch_head(public, "main")
 
 
 def public_blob(public, path: str, ref: str) -> bytes:
@@ -148,7 +153,7 @@ def parent_binding(
         head_repository_id = pr["head"].get("repo", {}).get("id")
         check(
             manual.positive(head_repository_id)
-            and base == main
+            and manual.is_sha(base)
             and pr["head"]["sha"] == source
             and manual.is_sha(pr.get("merge_commit_sha"))
         )
@@ -160,21 +165,34 @@ def parent_binding(
             commit.get("sha") == tested
             and isinstance(parents, list)
             and len(parents) == 2
-            and [row.get("sha") for row in parents] == [base, source]
+            and [row.get("sha") for row in parents] == [main, source]
+        )
+        # The PR snapshot can lag the tested merge. Keep it in the receipt as
+        # metadata only, and require GitHub to prove it precedes current main.
+        if base != main:
+            comparison = public.get(
+                f"/repos/{manual.CONTROL}/compare/{base}...{main}?per_page=1"
+            )
+            check(
+                comparison.get("status") == "ahead"
+                and comparison.get("merge_base_commit", {}).get("sha") == base
+            )
+        # An immutable commit proof can outlive the PR or queue entry it proves.
+        live = _pull_request(public, run)
+        check(
+            live.get("number") == pr_number
+            and live["base"].get("sha") == base
+            and live.get("merge_commit_sha") == tested
         )
     elif event == "merge_group":
         check(run["head_branch"].startswith("gh-readonly-queue/main/"))
-        ref = public.get(f"/repos/{manual.CONTROL}/git/ref/heads/{run['head_branch']}")
-        check(
-            ref.get("ref") == "refs/heads/" + run["head_branch"]
-            and ref.get("object", {}).get("type") == "commit"
-            and ref["object"].get("sha") == source
-        )
+        check(_branch_head(public, run["head_branch"]) == source)
         comparison = public.get(f"/repos/{manual.CONTROL}/compare/{main}...{source}")
         check(
             comparison.get("merge_base_commit", {}).get("sha") == main
-            and comparison.get("status") in {"ahead", "identical"}
+            and comparison.get("status") == ("identical" if main == source else "ahead")
         )
+        check(_branch_head(public, run["head_branch"]) == source)
         tested = source
     elif event in {"push", "schedule", "workflow_dispatch"}:
         check(run["head_branch"] == "main" and source == main)
@@ -183,6 +201,8 @@ def parent_binding(
         raise manual.AuditError("producer_untrusted")
     if checkout_sha is not None:
         check(manual.is_sha(checkout_sha) and checkout_sha == tested)
+    if event in {"pull_request", "merge_group"}:
+        check(current_main(public) == main)
     return {
         "repository_id": manual.CONTROL_ID,
         "workflow_id": workflow["id"],
@@ -302,6 +322,7 @@ def wait_verifier_ready(
 def private_obligation(public, binding: dict, policy: dict) -> dict:
     """Bind candidate and protected authority bytes; only exact Scaleup is delegated."""
     manifests = {}
+    models = {}
     required = False
     for label, ref in (
         ("candidate", binding["checkout_sha"]),
@@ -309,9 +330,10 @@ def private_obligation(public, binding: dict, policy: dict) -> dict:
     ):
         raw = public_blob(public, MANIFEST_PATH, ref)
         manifest = manual.parse_manifest(raw)
+        models[label] = manifest
         manifests[label] = manual.digest(raw)
         consumer = manifest.consumers.get("scaleupmech")
-        if consumer is None:
+        if transition.is_public(manifest) or consumer is None:
             continue
         required = True
         check(
@@ -336,6 +358,15 @@ def private_obligation(public, binding: dict, policy: dict) -> dict:
             manifest.pin_path == policy["pin_path"] and rows == policy["artifacts"],
             "source_unverified",
         )
+    if transition.public_lane(models) is not None:
+        # Authenticate the reviewed origin before requesting any public clone.
+        source = transition.PUBLIC_SOURCE
+        if source is None:
+            raise manual.AuditError("source_unverified")
+        raw_source = public_blob(public, MANIFEST_PATH, source)
+        check(manual.digest(raw_source) == transition.SOURCE_MANIFEST_SHA256, "source_unverified")
+        snapshot = manual.parse_manifest(raw_source)
+        check(transition.is_public(snapshot), "source_unverified")
     return {
         "required": required,
         "manifest_sha256": manifests,
