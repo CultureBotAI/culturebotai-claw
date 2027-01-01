@@ -173,6 +173,11 @@ def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None,
     return [*command, "python", "-I", str(script), version]
 
 
+def _check_answer(found: bool, reason: str) -> None:
+    if not isinstance(found, bool) or not isinstance(reason, str) or found != (reason == "match"):
+        raise EvidenceError("replay result contradicts its reason")
+
+
 def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> MatchRun:
     """Read the worker's answer; every pair must be answered exactly once.
 
@@ -193,6 +198,7 @@ def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> Match
         found, reason = row.get("found"), row.get("reason")
         if row.get("id") in results or not isinstance(found, bool) or not isinstance(reason, str):
             raise EvidenceError("replay worker returned a malformed or repeated answer")
+        _check_answer(found, reason)
         results[row["id"]] = (found, reason)
     if set(results) != {pair.id for pair in pairs}:
         raise EvidenceError("replay worker did not answer every pair exactly once")
@@ -340,8 +346,11 @@ def unreadable_records(errors: Sequence[Mapping[str, str]]) -> list[dict[str, An
 def replay(report: Mapping[str, Any], pairs: Sequence[Pair], quote_bearing: Sequence[bool],
            matcher: Matcher) -> dict[str, Any]:
     """Tabulate the matcher's answers against the gate's verdicts."""
+    expected = {i for i, row in enumerate(report["results"]) if row["verdict"] in COMPARED}
+    if len(pairs) != len(expected) or {pair.id for pair in pairs} != expected:
+        raise EvidenceError("replay requires exactly one pair per compared item")
     run = matcher(pairs) if pairs else MatchRun({}, {})
-    if set(run.results) != {pair.id for pair in pairs}:
+    if set(run.results) != expected:
         raise EvidenceError("matcher did not answer every compared item exactly once")
     rows: list[dict[str, Any]] = []
     agreement: dict[str, Counter[str]] = {verdict: Counter() for verdict in COMPARED}
@@ -351,6 +360,7 @@ def replay(report: Mapping[str, Any], pairs: Sequence[Pair], quote_bearing: Sequ
         verdict = row["verdict"]
         if index in run.results:
             found, reason = run.results[index]
+            _check_answer(found, reason)
             replayed = "match" if found else "no_match"
             agreement[verdict][replayed] += 1
             reasons[verdict][reason] += 1
@@ -400,12 +410,13 @@ def render(summary: Mapping[str, Any]) -> dict[str, str]:
     lines = [
         f"# Quote gate replay: {summary['mech']}", "",
         f"Repository {summary['repository']} at {summary['revision']}; input: {summary['input_state']}.",
+        "Working tree is modified." if summary["working_tree_dirty"] else "Working tree is clean.",
         f"Matcher: {validator.get('validator', VALIDATOR)} {validator.get('version', 'not run')}{python}.",
         f"Evidence items: {summary['evidence_items']}; quote-bearing: {summary['quote_bearing_items']}.",
         "", "## Gate OK items", "",
         "| Gate OK | Validator match | Validator no match |", "|---:|---:|---:|",
         f"| {ok['items']} | {ok['match']} | {ok['no_match']} |",
-        "", "## Gate failing quote-bearing items", "",
+        "", "## Quote-bearing items with non-OK gate verdicts", "",
         "| Gate verdict | Items | Validator match | Validator no match |", "|---|---:|---:|---:|",
         f"| SNIPPET_NOT_IN_SOURCE | {snippet['items']} | {snippet['match']} | {snippet['no_match']} |",
     ]
@@ -450,13 +461,15 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
             raise EvidenceError(f"{args.mech}: evidence validation is not enabled")
         config = EvidenceConfig.from_settings(capability.settings)
         target = RepositoryTarget(mech.key, args.root.expanduser().resolve(), mech.github)
-        revision = target.open().head.commit.hexsha
+        repo = target.open()
+        revision = repo.head.commit.hexsha
+        dirty = repo.is_dirty(untracked_files=True)
         opened: set[FileId] = set()
         report, pairs, quote_bearing = collect(target.path, mech.record_globs, config, opened)
         summary = replay(report, pairs, quote_bearing,
                          matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
-                   "input_state": "checkout working tree", **summary}
+                   "input_state": "checkout working tree", "working_tree_dirty": dirty, **summary}
 
         def inputs() -> Iterator[Path]:
             # Include records with no evidence rows and an untracked ledger.

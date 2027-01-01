@@ -216,7 +216,12 @@ there by its path, with the line and column when the failure is a YAML error
 that gives them. The error message is not copied, because a YAML message
 quotes the offending line of the record. The Markdown table holds the same
 counts, the repository, revision and input state, the validator and Python
-versions, and the number of unreadable records. The first table splits the
+versions, and the number of unreadable records. The revision identifies HEAD.
+The Markdown and JSON (`working_tree_dirty`) report whether Git saw staged,
+unstaged or untracked changes before collection. Git ignores excluded files.
+The historical JSON key `gate_failing` groups non-OK quote-bearing verdicts,
+including nonblocking verdicts and findings excused by the ledger.
+The first table splits the
 gate's `OK` items by validator match and no match; the second does the same
 for `SNIPPET_NOT_IN_SOURCE` and lists the other quote-bearing verdicts as not
 compared, because the gate made no comparison for them. A disagreement is a

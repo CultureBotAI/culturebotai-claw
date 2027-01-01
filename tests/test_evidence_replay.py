@@ -130,6 +130,39 @@ def test_a_pair_that_differs_from_the_gate_row_is_refused(fixture, monkeypatch, 
         replay.collect(root, ["data/*.yaml"], CONFIG)
 
 
+@pytest.mark.parametrize("damage", ["omit", "duplicate", "extra"])
+def test_only_one_pair_per_compared_row(fixture, damage):
+    root, matcher = fixture
+    report, pairs, bearing = replay.collect(root, ["data/*.yaml"], CONFIG)
+    if damage == "omit":
+        pairs.pop(0)  # An OK row is still in the report.
+    elif damage == "duplicate":
+        pairs.append(pairs[0])
+    else:
+        pairs.append(Pair(0, "PMID:2", pairs[0].quote, ABSTRACT))
+    with pytest.raises(EvidenceError, match="one pair"):
+        replay.replay(report, pairs, bearing, matcher)
+    assert not matcher.calls
+
+
+def test_excused_verdict_is_not_labelled_a_failure(fixture):
+    root, matcher = fixture
+    report, pairs, bearing = replay.collect(root, ["data/*.yaml"], CONFIG)
+    report["results"][2]["known_issue"] = "recorded-issue"
+    summary = replay.replay(report, pairs, bearing, matcher)
+    files = replay.render(dict(summary, mech="fixture", repository="o/r", revision="0" * 40,
+                               input_state="checkout working tree", working_tree_dirty=False))
+    assert "recorded-issue" in files["tsv"]
+    assert "non-OK" in files["md"] and "failing" not in files["md"]
+
+
+def test_injected_matcher_cannot_contradict_the_reason(fixture):
+    root, matcher = fixture
+    matcher.answers[ITEMS[1][0]["snippet"]] = (False, "match")
+    with pytest.raises(EvidenceError, match="reason"):
+        replay.replay(*replay.collect(root, ["data/*.yaml"], CONFIG), matcher)
+
+
 def test_an_unanswered_item_is_refused_not_dropped(fixture):
     root, _ = fixture
 
@@ -150,7 +183,7 @@ def test_nothing_comparable_reports_zero_without_calling_the_matcher(tmp_path):
     assert summary["gate_ok"]["items"] == summary["gate_ok"]["match"] == summary["gate_ok"]["no_match"] == 0
     assert summary["gate_failing"]["not_compared"] == {"MISSING_CACHE": 1}
     rendered = replay.render({"mech": "m", "repository": "o/r", "revision": "0" * 40,
-                              "input_state": "checkout working tree", **summary})
+                              "input_state": "checkout working tree", "working_tree_dirty": False, **summary})
     assert rendered["tsv"].splitlines()[0].split("\t") == list(replay.TSV_COLUMNS)
     assert "Matcher: linkml-reference-validator not run." in rendered["md"].splitlines()
 
@@ -183,6 +216,13 @@ GOOD_HEADER = ('{"validator": "linkml-reference-validator", "version": "0.10.0",
 def test_worker_output_must_answer_each_pair_once(text, message):
     with pytest.raises(EvidenceError, match=message):
         replay.parse_worker_output(text, [Pair(0, "PMID:1", "q", "s")], "0.10.0")
+
+
+@pytest.mark.parametrize(("found", "reason"), [(False, "match"), (True, "part_not_found")])
+def test_contradictory_match_reason_is_refused(found, reason):
+    reply = json.dumps({"id": 0, "found": found, "reason": reason})
+    with pytest.raises(EvidenceError, match="reason"):
+        replay.parse_worker_output(GOOD_HEADER + reply, [Pair(0, "PMID:1", "q", "s")], "0.10.0")
 
 
 def test_worker_output_keeps_the_header_it_was_given():
@@ -513,6 +553,23 @@ def run_cli(tmp_path: Path, root: Path) -> tuple[int, dict[str, str]]:
                        matcher=matcher)
     return code, {suffix: (out / f"evidence_replay_habitatmech.{suffix}").read_text()
                   for suffix in ("tsv", "json", "md")}
+
+
+@pytest.mark.parametrize("change", ["tracked", "staged", "untracked"])
+def test_replay_reports_working_tree_state(tmp_path, change):
+    root = habitat_checkout(tmp_path)
+    _, clean = run_cli(tmp_path, root)
+    path = root / "data/habitats" / ("new.yaml" if change == "untracked" else "r.yaml")
+    with path.open("a") as stream:
+        stream.write("# local edit\n")
+    if change == "staged":
+        git(root, "add", str(path))
+    _, changed = run_cli(tmp_path, root)
+    for files, dirty in ((clean, False), (changed, True)):
+        summary = json.loads(files["json"])
+        assert summary["revision"] == git(root, "rev-parse", "HEAD")
+        assert summary["working_tree_dirty"] is dirty
+        assert ("Working tree is modified." if dirty else "Working tree is clean.") in files["md"]
 
 
 def test_cli_writes_tables_for_a_manifest_mech(tmp_path, capsys):
