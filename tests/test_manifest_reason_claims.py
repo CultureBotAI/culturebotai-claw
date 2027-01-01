@@ -389,6 +389,40 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
+@pytest.mark.parametrize("size", [4, 39])
+def test_cellstructure_writer_audit_depends_on_the_script_not_corpus_size(
+    tmp_path, monkeypatch, size
+):
+    mech = MANIFEST.mechs["cellstructuremech"]
+    audit = mech.capabilities["writer_audit"]
+    script = "scripts/audit_writers.py"
+    assert audit.status == "disabled"
+    assert audit.reason_claims.absent == (script,)
+    assert not re.search(r"\b(corpus|grows|records)\b", audit.reason, re.IGNORECASE)
+
+    _git(tmp_path, "init", "-b", "main")
+    monkeypatch.setenv(mech.environment_variable, str(tmp_path))
+    records = tmp_path / "data/structures/example"
+    records.mkdir(parents=True)
+    for index in range(size):
+        (records / f"{index}.yaml").touch()
+    assert len(list(tmp_path.glob(mech.record_globs[0]))) == size
+
+    def check_main():
+        _git(tmp_path, "add", ".")
+        tree = subprocess.check_output(["git", "-C", tmp_path, "write-tree"], text=True).strip()
+        _git(tmp_path, "update-ref", "refs/remotes/origin/main", tree)
+        test_a_declared_claim_holds_against_the_repository(
+            "cellstructuremech", "writer_audit", audit.reason, audit
+        )
+
+    check_main()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / script).touch()
+    with pytest.raises(AssertionError, match="audit_writers.py.*and it does"):
+        check_main()
+
+
 @pytest.fixture
 def repository(tmp_path: Path) -> Path:
     """A checkout with an `origin/main` and a feature branch that adds a file.
