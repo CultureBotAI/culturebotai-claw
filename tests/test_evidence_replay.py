@@ -642,6 +642,32 @@ def test_explanation_checks_both_hashes_before_printing(explanation_command, fie
     assert result.returncode and not result.stdout and "hash" in result.stderr
 
 
+@pytest.mark.parametrize("problem,diagnostic", [
+    ("missing", "pairs: cannot read replay TSV"),
+    ("root", "pairs: cannot read checkout"),
+    ("columns", "pairs: invalid TSV at line 1"),
+    ("encoding", "pairs: invalid TSV at line 2"),
+])
+def test_explanation_pairs_hide_input_paths(explanation_command, tmp_path, problem, diagnostic):
+    private = tmp_path / "private-path-marker"
+    tsv = Path(explanation_command[-1])
+    if problem == "missing":
+        explanation_command[-1] = str(private)
+    elif problem == "root":
+        explanation_command[explanation_command.index("--root") + 1] = str(private)
+    elif problem == "columns":
+        tsv.write_text("private-path-marker\nbad\n")
+    else:
+        header = tsv.read_bytes().splitlines()[0]
+        tsv.write_bytes(header + b"\nprivate-path-marker\xff\n")
+
+    result = subprocess.run(explanation_command, capture_output=True, text=True)
+    assert result.returncode and not result.stdout
+    for marker in (str(tmp_path), private.name, str(EXPLAIN), "Traceback"):
+        assert marker not in result.stdout + result.stderr
+    assert result.stderr.strip() == diagnostic
+
+
 def test_explanation_pairs_refuse_terminal_and_regular_file(explanation_command, tmp_path):
     master, terminal = os.openpty()
     try:
@@ -673,6 +699,25 @@ def cached_validator():
     if probe.returncode:
         pytest.skip("validator 0.10.0 is unavailable in the offline uv cache")
     return command
+
+
+@pytest.mark.parametrize("bad", [
+    b'{"quote":"private-marker"',
+    b'{"quote":"private-marker\xff","source":"s","record":"r","location":"l"}',
+    b'{"source":"private-marker"}',
+    b'{"quote":null,"source":"private-marker","record":"r","location":"l"}',
+    br'{"quote":"q","source":"s","record":"private-marker\ud800","location":"l"}',
+], ids=["truncated", "encoding", "missing-field", "wrong-type", "surrogate"])
+def test_explanation_json_error_has_only_stage_and_line(cached_validator, bad):
+    first = {"record": "r", "location": "l", "quote": "Alpha binds beta", "source": ABSTRACT}
+    result = subprocess.run([*cached_validator, str(EXPLAIN), "explain"],
+                            input=json.dumps(first).encode() + b"\n" + bad + b"\n",
+                            capture_output=True, env={**os.environ, "UV_OFFLINE": "1"})
+    assert result.returncode
+    for marker in (b"private-marker", str(EXPLAIN).encode(), b"Traceback"):
+        assert marker not in result.stdout + result.stderr
+    assert json.loads(result.stdout)["record"] == "r"
+    assert result.stderr.strip() == b"explain: invalid JSON pair at line 2"
 
 
 def test_explanation_piped_pair(explanation_command, cached_validator):
@@ -712,6 +757,15 @@ def test_explanation_hides_private_text_unless_requested(cached_validator):
     assert private["bracket_spans"] == [f"[{marker}]"]
     assert [p["normalized_part"] for p in private["failing_parts"]] == [
         missing[:120], "activation of gamma"]
+
+
+def test_explanation_argument_error_hides_private_path(tmp_path):
+    private = tmp_path / "private-argument-marker"
+    result = subprocess.run([sys.executable, str(EXPLAIN), "pairs", "--table", str(private)],
+                            text=True, capture_output=True)
+    assert result.returncode == 2 and not result.stdout
+    assert private.name not in result.stderr
+    assert "--help" in result.stderr
 
 
 def test_explanation_private_text_requires_explicit_option():

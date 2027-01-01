@@ -32,6 +32,45 @@ import re
 import stat
 import sys
 from pathlib import Path
+from typing import NoReturn
+
+# Invalid UTF-8 carried by surrogateescape, or an unpaired JSON Unicode escape.
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def read_selection(path: str) -> dict[tuple[str, str], tuple[str, str]]:
+    """Select replay rows, keeping filenames and malformed field values private."""
+    required = {"gate_verdict", "replay", "record", "location", "quote_sha256", "cache_sha256"}
+    wanted = {}
+    number = 0
+
+    def lines(stream):
+        # Check decoding on each physical line, even when the text stream
+        # reads ahead or the CSV reader joins quoted multiline fields.
+        nonlocal number
+        for number, line in enumerate(stream, 1):
+            if _SURROGATE.search(line):
+                raise ValueError
+            yield line
+
+    try:
+        with open(path, newline="", encoding="utf-8", errors="surrogateescape") as stream:
+            rows = csv.DictReader(lines(stream), delimiter="\t", strict=True)
+            if not required.issubset(rows.fieldnames or ()):
+                raise ValueError
+            for row in rows:
+                if None in row or any(row[field] is None for field in required):
+                    raise ValueError
+                if row["gate_verdict"] == "OK" and row["replay"] == "no_match":
+                    key = row["record"], row["location"]
+                    if key in wanted:
+                        raise SystemExit("duplicate replay item")
+                    wanted[key] = row["quote_sha256"], row["cache_sha256"]
+    except OSError:
+        raise SystemExit("pairs: cannot read replay TSV") from None
+    except (csv.Error, ValueError):
+        raise SystemExit(f"pairs: invalid TSV at line {number or 1}") from None
+    return wanted
 
 
 def pairs(args: argparse.Namespace) -> None:
@@ -39,26 +78,27 @@ def pairs(args: argparse.Namespace) -> None:
     if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
         raise SystemExit("pairs requires a pipe to the explain stage")
 
+    from yaml import YAMLError
+
     from kg_microbe_evidence import CAPABILITY, EvidenceConfig
     from kg_microbe_evidence.replay import collect
     from kg_microbe_fleet import load_fleet_manifest
     from plugins.repository_settings import RepositoryTarget
 
-    mech = load_fleet_manifest().mechs[args.mech]
-    capability = mech.capability(CAPABILITY)
-    assert capability is not None and capability.is_enabled
-    config = EvidenceConfig.from_settings(capability.settings)
-    target = RepositoryTarget(mech.key, Path(args.root).expanduser().resolve(), mech.github)
-    target.open()
-    with open(args.tsv, newline="", encoding="utf-8") as stream:
-        wanted = {}
-        for row in csv.DictReader(stream, delimiter="\t"):
-            if row["gate_verdict"] == "OK" and row["replay"] == "no_match":
-                key = row["record"], row["location"]
-                if key in wanted:
-                    raise SystemExit("duplicate replay item")
-                wanted[key] = row["quote_sha256"], row["cache_sha256"]
-    report, found, _ = collect(target.path, mech.record_globs, config)
+    try:
+        mech = load_fleet_manifest().mechs.get(args.mech)
+        if mech is None:
+            raise SystemExit("pairs: unknown Mech")
+        capability = mech.capability(CAPABILITY)
+        if capability is None or not capability.is_enabled:
+            raise SystemExit("pairs: evidence validation is not enabled")
+        config = EvidenceConfig.from_settings(capability.settings)
+        target = RepositoryTarget(mech.key, Path(args.root).expanduser().resolve(), mech.github)
+        target.open()
+        wanted = read_selection(args.tsv)
+        report, found, _ = collect(target.path, mech.record_globs, config)
+    except (OSError, ValueError, RuntimeError, YAMLError):
+        raise SystemExit("pairs: cannot read checkout") from None
     selected = []
     for pair in found:
         row = report["results"][pair.id]
@@ -85,8 +125,16 @@ def explain(args: argparse.Namespace) -> None:
         SupportingTextValidator,
     )
 
-    for line in sys.stdin:
-        item = json.loads(line)
+    fields = ("record", "location", "quote", "source")
+    for number, line in enumerate(sys.stdin.buffer, 1):
+        try:
+            item = json.loads(line.decode("utf-8"))
+            if not isinstance(item, dict) or any(
+                not isinstance(item.get(k), str) or _SURROGATE.search(item[k]) for k in fields
+            ):
+                raise ValueError
+        except (ValueError, RecursionError):
+            raise SystemExit(f"explain: invalid JSON pair at line {number}") from None
         quote = item["quote"]
         source = SupportingTextValidator.normalize_text(item["source"])
         brackets = list(re.finditer(r"\[.*?\]", quote))
@@ -118,8 +166,14 @@ def explain(args: argparse.Namespace) -> None:
         print(json.dumps(result, ensure_ascii=False))
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        # argparse may include private values in the text of a usage error.
+        self.exit(2, "replay explanation: invalid arguments (see --help)\n")
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         description=__doc__.split("\n\n")[0],
         allow_abbrev=False,
         epilog="Pipe pairs directly to a trusted explain process. The pipe carries raw quotes and "
@@ -137,5 +191,10 @@ if __name__ == "__main__":
     )
     arguments = parser.parse_args()
     if arguments.show_private_text and arguments.stage != "explain":
-        parser.error("--show-private-text requires the explain stage")
-    (pairs if arguments.stage == "pairs" else explain)(arguments)
+        parser.exit(2, "--show-private-text requires the explain stage\n")
+    if arguments.stage == "pairs" and not (arguments.mech and arguments.root and arguments.tsv):
+        parser.exit(2, "pairs requires --mech, --root and --tsv\n")
+    try:
+        (pairs if arguments.stage == "pairs" else explain)(arguments)
+    except (OSError, ImportError):
+        raise SystemExit(f"{arguments.stage}: cannot access input or dependencies") from None
