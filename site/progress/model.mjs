@@ -108,6 +108,8 @@ export function validateSnapshot(snapshot, publicRepositories) {
     keys.add(repo.key);
     demand(typeof repo.name === "string" && repo.name.length > 0 && repo.name.length < 150 && githubURL(repo.github_url));
     demand(counts(repo.counters) && ["partial", "unobserved"].includes(repo.history_coverage));
+    const excluded = repo.excluded_pr_associations;
+    demand(excluded === undefined || (Number.isSafeInteger(excluded) && excluded >= 0));
     demand(repo.last_observed_at == null || validTime(repo.last_observed_at));
     const currentStages = stagesForVersion(repo.current?.parent_version);
     demand(repo.current == null || (
@@ -147,6 +149,11 @@ export function validateSnapshot(snapshot, publicRepositories) {
   }
   demand(COUNT_KEYS.every((key) => snapshot.totals[key] === snapshot.repositories.reduce((total, repo) => total + repo.counters[key], 0)));
   return snapshot;
+}
+
+export function exclusionLabel(repo) {
+  const count = repo.excluded_pr_associations ?? "unknown";
+  return `Excluded PR registry records · ${count}. A single PR can have several records.`;
 }
 
 export function stageLabel(number, version = "1.0.0") {

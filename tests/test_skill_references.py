@@ -191,15 +191,16 @@ def test_a_prefixed_path_is_judged_against_that_repository(tmp_path):
     assert finding.detail.startswith("not in OtherMech")
 
 
-def test_a_repeated_prefix_is_a_layout_not_a_typo(tmp_path):
-    """CommunityMech's checkout sits at CommunityMech/CommunityMech, so a path
-    written from the shared parent carries the name twice and both are real."""
-    root = tmp_path / "CommunityMech" / "CommunityMech"
-    (root / "reports").mkdir(parents=True)
-    (root / "reports" / "x.csv").write_text("", encoding="utf-8")
+@pytest.mark.parametrize("layout", ["CommunityMech", "CommunityMech/CommunityMech"])
+@pytest.mark.parametrize("tracked,expected", [
+    ("reports/x.csv", "missing"),
+    ("CommunityMech/reports/x.csv", "ok"),
+])
+def test_only_the_first_repository_prefix_selects_the_checkout(tmp_path, layout, tracked, expected):
+    root = _repository(tmp_path / layout, {tracked: "x"})
     _skill(tmp_path, "s", "Read `CommunityMech/CommunityMech/reports/x.csv`.\n")
 
-    assert check(tmp_path, {"CommunityMech": root})[0].verdict == "ok"
+    assert check(tmp_path, {"CommunityMech": root})[0].verdict == expected
 
 
 def test_a_bare_repeated_prefix_is_judged_not_assumed(tmp_path):

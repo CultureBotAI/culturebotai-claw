@@ -2641,9 +2641,16 @@ class Supervisor:
             if path.is_symlink() or path.resolve().parent != directory or path.stat().st_size > 65536:
                 raise SupervisorError("invalid progress file path/size")
             reported = read_json(path)
-            for key in (("run_id", "repository_key", "stage", "cycle") if ledger.get("schema_version") == 2 else ("run_id", "repository_key", "stage")):
-                if reported.get(key) != ledger[key]:
-                    raise SupervisorError("progress identity mismatch")
+            if any(reported.get(key) != ledger[key] for key in ("run_id", "repository_key")):
+                raise SupervisorError("progress identity mismatch")
+            cycle = reported.get("cycle", None if ledger.get("schema_version") == 2 else 1)
+            stage = reported.get("stage")
+            position = (ledger.get("cycle", 1), ledger["stage"])
+            if (type(cycle) is not int or cycle < 1 or type(stage) is not int or stage < 0
+                    or (cycle, stage) > position):
+                raise SupervisorError("progress identity mismatch")
+            if (cycle, stage) < position:
+                return {"authority": "ignored", "stale": True, "error": f"progress.json is from cycle {cycle} stage {stage}"}
             if reported.get("goal_identity") != ledger["adopted_goal"]:
                 raise SupervisorError("progress goal identity mismatch")
             current = False
