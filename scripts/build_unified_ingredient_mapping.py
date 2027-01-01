@@ -6,6 +6,7 @@ and CommunityMech.
 Outputs a TSV where each row is a unique ingredient name observed in CultureMech,
 annotated with all available identifiers from MIM:
   - MIM record ID (identifier field)
+  - permanent MIM owner reference (mim_record_id; comparison provenance only)
   - CHEBI ID
   - CAS-RN
   - KG-Microbe node ID
@@ -45,9 +46,11 @@ from kg_microbe_utils.culturemech_ingredients import (  # noqa: E402
     references_scanned_record,
     solution_term_id,
 )
+from kg_microbe_utils.unified_owner_references import OwnerInputs  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from plugins.ingredient_name_normalizer import canonicalize_hydrate  # noqa: E402
+from scripts import unified_source_owners  # noqa: E402
 
 DEFAULT_OUTPUT = Path('workspace/unified_ingredient_mapping.tsv')
 NON_PUBLISHABLE_MIM_SYNONYM_TYPES = {"REJECTED_LABEL"}
@@ -69,6 +72,7 @@ def load_mapping_rejections(
     *,
     label_index: Optional[dict] = None,
     live: Optional[tuple] = None,
+    decisions: Optional[dict] = None,
 ) -> dict:
     """Read reviewed source-ID rejections; never infer them from prefix alone.
 
@@ -81,6 +85,8 @@ def load_mapping_rejections(
     """
     path = mim_root / REJECTIONS_PATH
     if not path.exists():
+        if decisions:
+            raise ValueError('Source-owner decisions require the original rejection ledger')
         return {}
     rejections = {}
     with path.open(encoding='utf-8', newline='') as handle:
@@ -100,13 +106,34 @@ def load_mapping_rejections(
                 raise ValueError(f'{path}:{line}: duplicate or invalid rejection')
             mim = _anchor_record(row['ingredient_name'], name_index, label_index, live)
             if not source_hold:
-                if (not mim or mim['mim_id'] != row['mim_id']
+                decision = (decisions or {}).get(row['ingredient_name'])
+                if decision and (decision['ledger_label'], decision['legacy_owner_id'], decision['rejected_id']) == (
+                    row['ingredient_name'], row['mim_id'], row['rejected_id']
+                ):
+                    owner = next(record for data, record in name_index.source_records
+                                 if data.get('mim_id') == decision['permanent_owner']
+                                 and data.get('mapping_status') != 'REJECTED')
+                    if row['rejected_id'] in (owner['mim_id'], owner['chebi_id'], owner['kg_microbe_node_id']):
+                        raise ValueError(f'{path}:{line}: migrated owner publishes the rejected ID')
+                    # Keep the legacy veto and apply the same veto across all
+                    # names that resolve to its verified current scientific ID.
+                    rejections[(owner['mim_id'], row['rejected_id'])] = owner['mim_id']
+                elif (not mim or mim['mim_id'] != row['mim_id']
                         or mim['mapping_status'] not in ('MAPPED', 'REJECTED')
                         or row['rejected_id'] == row['mim_id']):
                     raise ValueError(f'{path}:{line}: rejection disagrees with MIM identity')
             if mim and row['rejected_id'] in (mim['mim_id'], mim['chebi_id'], mim['kg_microbe_node_id']):
                 raise ValueError(f'{path}:{line}: MIM still publishes the rejected ID')
             rejections[key] = row['mim_id']
+    for name, decision in (decisions or {}).items():
+        parent = decisions.get(decision['ledger_label'])
+        if (not parent or any(parent[k] != decision[k] for k in (
+                'rejected_id', 'legacy_owner_id', 'owner_sha256', 'permanent_owner', 'scientific_id'))
+                or (decision['legacy_owner_id'], decision['rejected_id']) not in rejections
+                or (decision['scientific_id'], decision['rejected_id']) not in rejections
+                or (name != decision['ledger_label'] and
+                    ('source_label', _label_key(name), decision['rejected_id']) not in rejections)):
+            raise ValueError(f'{name}: reviewed source decision lacks its original rejection')
     return rejections
 
 
@@ -196,9 +223,26 @@ class MIMNameIndex(dict):
     def __init__(self):
         super().__init__()
         self.source_records: list[tuple[dict, dict]] = []
+        self.owner_inputs: OwnerInputs | None = None
+        self.unreadable_records: list[Path] = []
+        self.literal_claimants: dict[str, set[str]] = {}
+
+    def allows_literal_claim(self, name: str, owner_id: str, record: dict) -> bool:
+        # A case-folded claimant (Maß) can differ from a source spelling (MASS)
+        # under the normalization used for this owner's rejected labels.
+        return (
+            _normalize(name) not in record.get('_rejected_names', ())
+            and self.literal_claimants.get(_label_key(name)) == {owner_id}
+        )
+
+    def check_owner_inputs(self):
+        if self.owner_inputs is not None:
+            self.owner_inputs.check(_mim_record_files(self.owner_inputs.root / 'data/ingredients'))
 
 
-def load_mim_index(mim_root: Path) -> tuple[dict, dict, dict]:
+def load_mim_index(
+    mim_root: Path, *, native_contract_sha256: str | None = None,
+) -> tuple[dict, dict, dict]:
     """
     Load only direct mapped/unmapped records. Retired labels resolve through
     live representatives; retired IDs and nested backups never supply identities.
@@ -222,17 +266,18 @@ def load_mim_index(mim_root: Path) -> tuple[dict, dict, dict]:
     print("Loading MIM ingredient records...")
     count = 0
     yaml_files = _mim_record_files(ingredients_dir)
-    for yaml_file in yaml_files:
-        try:
-            data = yaml.safe_load(yaml_file.read_text())
-        except Exception:
-            continue
+    inputs = OwnerInputs(mim_root, yaml_files, native_contract_sha256)
+    name_index.owner_inputs = inputs
+    for yaml_file in inputs.paths:
+        data = inputs.records[yaml_file]
         if not data or not isinstance(data, dict):
+            name_index.unreadable_records.append(yaml_file)
             continue
 
         preferred = data.get('preferred_term', '').strip()
         identifier = data.get('identifier', '').strip()
         if not preferred:
+            name_index.unreadable_records.append(yaml_file)
             continue
         count += 1
 
@@ -266,6 +311,8 @@ def load_mim_index(mim_root: Path) -> tuple[dict, dict, dict]:
             syn_set.add(txt)
 
         record = {
+            # Provenance of this exact owner, not a source-to-MIM assertion.
+            'mim_record_id': inputs.subjects.get(yaml_file, ''),
             # Preserve local UNMAPPED identifiers, but never publish a retained
             # ontology ID as the identity of an explicitly unresolved record.
             'mim_id': identifier if not nonidentity or identifier.startswith('UNMAPPED') else '',
@@ -283,6 +330,18 @@ def load_mim_index(mim_root: Path) -> tuple[dict, dict, dict]:
             and (syn.get('synonym_type') or '').strip().upper()
             in NON_PUBLISHABLE_MIM_SYNONYM_TYPES
         }
+
+        # Retain nonidentity source claimants as well. A RAW_TEXT synonym on
+        # an unresolved record can compete with a preferred mapped name (#1384).
+        claimed = [preferred] + [_synonym_text(value) for value in data.get('synonyms') or []
+                                 if _is_publishable_mim_synonym(value)]
+        for literal in claimed:
+            norm = _normalize(literal)
+            if not norm or norm in rejected_names:
+                continue
+            name_index.literal_claimants.setdefault(_label_key(literal), set()).add(
+                inputs.subjects.get(yaml_file, str(yaml_file)))
+
         name_records.append((data, record, rejected_names))
         if identifier:
             live_by_id.setdefault(identifier, (record, rejected_names))
@@ -318,6 +377,7 @@ def load_mim_index(mim_root: Path) -> tuple[dict, dict, dict]:
 
         if resolved is None:
             record = {
+                'mim_record_id': '',
                 'mim_id': '', 'preferred_term': data['preferred_term'],
                 'chebi_id': '', 'cas_rn': '', 'kg_microbe_node_id': '',
                 'mapping_status': 'REJECTED', 'synonyms': [],
@@ -374,6 +434,7 @@ def load_mim_index(mim_root: Path) -> tuple[dict, dict, dict]:
         ]
 
     name_index.source_records = [(data, record) for data, record, _ in name_records]
+    name_index.check_owner_inputs()
     print(f"  {count} MIM records → {len(name_index)} name entries, "
           f"{len(chebi_index)} CHEBI, {len(ontology_index)} ontology IDs\n")
     return name_index, chebi_index, ontology_index
@@ -427,7 +488,7 @@ def _component_errors(record: dict, field: str) -> list:
     return errors
 
 
-def scan_culturemech(culturemech_root: Path) -> dict:
+def scan_culturemech(culturemech_root: Path, *, decision_names=()) -> dict:
     """
     Returns: name → {'count': N, 'term_id': str, 'example_media': [list]}
 
@@ -472,10 +533,11 @@ def scan_culturemech(culturemech_root: Path) -> dict:
     medium_rank, solution_rank = 0, 1
     term_ranks: Dict[str, int] = {}
     examples: Dict[str, tuple] = {}
+    reviewed_digests = {name: [] for name in decision_names}
 
-    def count(media_id, components: list, rank: int) -> int:
+    def count(media_id, source, field, components: list, rank: int) -> int:
         counted = 0
-        for ing in components:
+        for index, ing in enumerate(components):
             name = ing.get('preferred_term')
             name = name.strip() if isinstance(name, str) else ''
             if not name:
@@ -494,6 +556,9 @@ def scan_culturemech(culturemech_root: Path) -> dict:
                 examples[name] = ([], [])
 
             entry = occurrences[name]
+            if name in reviewed_digests:
+                reviewed_digests[name].append(unified_source_owners.source_digest(
+                    source, media_id, field, index, ing))
             entry['count'] += 1
             counted += 1
             # Prefer entries that have a term_id, and a medium's to a solution record's
@@ -536,7 +601,7 @@ def scan_culturemech(culturemech_root: Path) -> dict:
             continue
         file_count += 1
         rank = solution_rank if solution_id else medium_rank
-        root_count += count(media_id, data[field], rank)
+        root_count += count(media_id, source, field, data[field], rank)
         if solution_id:
             solution_records.add(solution_id)
         if data.get('solutions'):
@@ -564,16 +629,18 @@ def scan_culturemech(culturemech_root: Path) -> dict:
                 # Walked, so not a reference: CultureMech refuses a null here (#614).
                 errors.append(f'{source}: {path} must be a list (got missing or null)')
             else:
-                inline.append((media_id, components, rank))
+                inline.append((media_id, source, path, components, rank))
     refuse_if_any()
 
     inline_count = 0
-    for media_id, components, rank in inline:
-        inline_count += count(media_id, components, rank)
+    for media_id, source, field, components, rank in inline:
+        inline_count += count(media_id, source, field, components, rank)
 
     for name, entry in occurrences.items():
         medium_examples, solution_examples = examples[name]
         entry['example_media'] = (medium_examples + solution_examples)[:3]
+        if name in reviewed_digests:
+            entry['cohort_sha256'] = unified_source_owners.cohort_digest(reviewed_digests[name])
 
     print(f"  {file_count} records → {root_count} root and {inline_count} inline-stock "
           f"occurrences, {len(occurrences)} unique ingredient names\n")
@@ -843,6 +910,7 @@ def build_unified_rows(
     ontology_index: dict,
     rejections: dict | None = None,
     label_index: dict | None = None,
+    decisions: dict | None = None,
 ) -> list:
     """
     Join CultureMech occurrences with MIM records.
@@ -854,10 +922,19 @@ def build_unified_rows(
     Returns list of row dicts, sorted by occurrence count descending.
     """
     rows = []
+    if isinstance(name_index, MIMNameIndex):
+        name_index.check_owner_inputs()
     matched = unmatched = 0
     live = live_records(name_index, chebi_index, ontology_index)
+    unified_source_owners.validate_groups(decisions or {}, occurrences)
 
     for name, info in occurrences.items():
+        if name in (decisions or {}):
+            row = unified_source_owners.reviewed_row(name, info, decisions[name])
+            rows.append(row)
+            matched += bool(row['mim_record_id'])
+            unmatched += not row['mim_record_id']
+            continue
         term_id = info['term_id']
         if ('source_label', _label_key(name), term_id) in (rejections or {}):
             # Hold this exact pair before source-ID lookup can lend a different
@@ -890,6 +967,7 @@ def build_unified_rows(
             'occurrence_count': info['count'],
             'chebi_id': chebi_id,
             'mim_id': mim['mim_id'] if mim else '',
+            'mim_record_id': mim.get('mim_record_id', '') if mim else '',
             'cas_rn': mim['cas_rn'] if mim else '',
             'kg_microbe_node_id': mim['kg_microbe_node_id'] if mim else '',
             'mapping_status': '',
@@ -916,6 +994,8 @@ def build_unified_rows(
         rows.append(row)
 
     rows.sort(key=lambda r: -r['occurrence_count'])
+    if isinstance(name_index, MIMNameIndex):
+        name_index.check_owner_inputs()
 
     print(f"Resolved: {matched} matched to MIM, {unmatched} not in MIM")
     return rows
@@ -936,6 +1016,7 @@ COLUMNS = [
     'mapping_status',
     'synonyms',       # pipe-separated alternate labels harvested from MIM
     'example_media',
+    'mim_record_id',  # registered selected-owner reference; never a mapping candidate
 ]
 
 
@@ -984,7 +1065,12 @@ def print_coverage_report(rows: list) -> None:
     has_chebi = sum(1 for r in rows if r['chebi_id'])
     has_cas = sum(1 for r in rows if r['cas_rn'])
     has_kg = sum(1 for r in rows if r['kg_microbe_node_id'])
-    has_mim = sum(1 for r in rows if r['mim_id'])
+    # Keep the legacy coverage rule for ordinary rows. A reviewed owner
+    # counts as a record match without publishing an external identifier.
+    has_mim = sum(
+        1 for r in rows
+        if r['mim_id'] or (r['mapping_status'] == 'MIM_OWNER_ONLY' and r['mim_record_id'])
+    )
     fully_mapped = sum(1 for r in rows if r['chebi_id'] and r['cas_rn'])
     chebi_from_cm = sum(1 for r in rows if r['chebi_id'] and r['culturemech_term_id'].startswith('CHEBI:'))
     chebi_from_mim = sum(1 for r in rows if r['chebi_id'] and not r['culturemech_term_id'].startswith('CHEBI:'))
@@ -1018,6 +1104,8 @@ def main():
     )
     parser.add_argument('--culturemech', type=Path, default=CULTUREMECH_ROOT)
     parser.add_argument('--mim', type=Path, default=MIM_ROOT)
+    parser.add_argument('--mim-stable-id-contract-sha256',
+                        help='reviewed native stable_ids.py digest; required for current MIM IDs')
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--format', choices=['tsv', 'yaml', 'both'], default='both',
                         help='Output format (default: both TSV and YAML summary)')
@@ -1038,22 +1126,24 @@ def main():
     print()
 
     # Load MIM index
-    name_index, chebi_index, ontology_index = load_mim_index(args.mim)
+    name_index, chebi_index, ontology_index = load_mim_index(
+        args.mim, native_contract_sha256=args.mim_stable_id_contract_sha256)
     label_index = load_mim_label_index(args.mim)
     if label_index:
         print(f"  {len(label_index)} MIM label-index labels (trusted verdicts outrank recipe term.ids)")
     else:
         print("  WARNING: no MIM docs/data/label_index.csv; recipe term.ids outrank MIM's label rulings")
     live = live_records(name_index, chebi_index, ontology_index)
+    decisions = unified_source_owners.load_decisions(args.mim, name_index)
     rejections = load_mapping_rejections(
-        args.mim, name_index, label_index=label_index, live=live)
+        args.mim, name_index, label_index=label_index, live=live, decisions=decisions)
 
     # Scan CultureMech
-    occurrences = scan_culturemech(args.culturemech)
+    occurrences = scan_culturemech(args.culturemech, decision_names=decisions)
 
     # Join
     rows = build_unified_rows(
-        occurrences, name_index, chebi_index, ontology_index, rejections, label_index,
+        occurrences, name_index, chebi_index, ontology_index, rejections, label_index, decisions,
     )
 
     # Print coverage report
@@ -1061,10 +1151,12 @@ def main():
 
     # Write output
     print()
+    name_index.check_owner_inputs()
     if args.format in ('tsv', 'both'):
         write_tsv(rows, args.output)
     if args.format in ('yaml', 'both'):
         write_yaml_summary(rows, args.output)
+    name_index.check_owner_inputs()
 
 
 if __name__ == '__main__':
