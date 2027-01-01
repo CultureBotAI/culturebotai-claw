@@ -21,11 +21,21 @@ const snapshot = {
 
 if (process.argv[3]) {
   const actual = JSON.parse(readFileSync(process.argv[3], "utf8"));
-  validateSnapshot(actual);
+  const publication = JSON.parse(readFileSync(process.argv[4], "utf8"));
+  validateSnapshot(actual, publication.public_repositories);
   process.stdout.write(`Real snapshot validated: ${actual.repositories.length} repositories\n`);
 }
 
-validateSnapshot(snapshot);
+const publicRows = [{ key: row.key, name: row.name, github_url: row.github_url }];
+const checkSnapshot = (data) => validateSnapshot(data, publicRows);
+checkSnapshot(snapshot);
+const unfiltered = structuredClone(snapshot);
+unfiltered.repositories.push({ ...row, key: "hidden", name: "HiddenMech", github_url: "https://github.com/Example/HiddenMech" });
+assert.throws(() => checkSnapshot(unfiltered), /supported progress format/);
+for (const override of [{ name: "HiddenMech" }, { key: "elsewhere" }, { github_url: "https://github.com/Example/Other" }]) {
+  assert.throws(() => checkSnapshot({ ...snapshot, repositories: [{ ...row, ...override }] }));
+}
+assert.throws(() => validateSnapshot(snapshot));
 const seven = structuredClone(snapshot);
 const sevenRepo = seven.repositories[0];
 sevenRepo.current = { ...sevenRepo.current, stage_number: 7, stage_id: "infrastructure", parent_version: "2.0.0" };
@@ -36,22 +46,39 @@ sevenRepo.closures = stagesForVersion("2.0.0").slice(0, 6).map((stage, index) =>
 }));
 sevenRepo.counters = { ...counters, completed_goals: 6, no_change_goals: 6 };
 seven.totals = { ...sevenRepo.counters };
-validateSnapshot(seven);
+checkSnapshot(seven);
+const merged = structuredClone(seven);
+const goal = merged.repositories[0].closures[0];
+Object.assign(goal, { outcome: "merged", pr_number: 7, pr_url: row.github_url + "/pull/7" });
+merged.totals.no_change_goals = merged.repositories[0].counters.no_change_goals = 5;
+checkSnapshot(merged);
+for (const number of ["7", "secret", 0, -1, 1.5, true, null, 8, Number.MAX_SAFE_INTEGER + 1]) {
+  goal.pr_number = number;
+  assert.throws(() => checkSnapshot(merged), /supported progress format/);
+}
+goal.pr_number = 7;
+delete goal.pr_url;
+assert.throws(() => checkSnapshot(merged));
+for (const extra of [{ pr_number: 7 }, { pr_url: row.github_url + "/pull/7" }]) {
+  const bad = structuredClone(seven);
+  Object.assign(bad.repositories[0].closures[0], extra);
+  assert.throws(() => checkSnapshot(bad));
+}
 const premature = structuredClone(seven);
 premature.repositories[0].counters.completed_cycles = premature.totals.completed_cycles = 1;
-assert.throws(() => validateSnapshot(premature));
+assert.throws(() => checkSnapshot(premature));
 sevenRepo.closures.push({ ...sevenRepo.closures[0], id: "v2-goal-7", stage_number: 7, stage_id: "infrastructure" });
 sevenRepo.current = { ...sevenRepo.current, cycle: 2, stage_number: 1, stage_id: "open_issue_triage" };
 sevenRepo.counters = { ...counters, completed_goals: 7, no_change_goals: 7, completed_cycles: 1 };
 seven.totals = { ...sevenRepo.counters };
-validateSnapshot(seven);
+checkSnapshot(seven);
 const mixed = structuredClone(seven);
 delete mixed.repositories[0].closures[0].parent_version;
 mixed.repositories[0].closures[0].stage_id = "add_records";
-assert.throws(() => validateSnapshot(mixed));
+assert.throws(() => checkSnapshot(mixed));
 const unknown = structuredClone(seven);
 unknown.repositories[0].current.parent_version = "3.0.0";
-assert.throws(() => validateSnapshot(unknown));
+assert.throws(() => checkSnapshot(unknown));
 assert.equal(stageLabel(6), "Infrastructure");
 assert.equal(stageLabel(6, "2.0.0"), "Resolve findings");
 assert.equal(stageLabel(7, "2.0.0"), "Infrastructure");
@@ -63,14 +90,14 @@ const offsetSnapshot = structuredClone(snapshot);
 offsetSnapshot.generated_at = "2026-10-20T04:59:00-07:00";
 offsetSnapshot.repositories[0].last_observed_at = "2026-10-20T13:59:00+02:00";
 offsetSnapshot.repositories[0].current.observed_at = "2026-10-20T04:59:00-07:00";
-validateSnapshot(offsetSnapshot);
+checkSnapshot(offsetSnapshot);
 assert.equal(isStale(offsetSnapshot.repositories[0].current.observed_at, now), false);
 assert.equal(relativeTime(offsetSnapshot.generated_at, now), "1m ago");
 const unobserved = structuredClone(row);
 delete unobserved.current;
 delete unobserved.last_observed_at;
 unobserved.history_coverage = "unobserved";
-validateSnapshot({ ...snapshot, repositories: [unobserved] });
+checkSnapshot({ ...snapshot, repositories: [unobserved] });
 assert.equal(phaseInfo(unobserved).label, "Not observed");
 assert.equal(phaseInfo({ current: { phase: "unexpected <script>" } }).label, "Observed");
 assert.equal(phaseInfo({ current: { phase: "unexpected <script>" } }).kind, "unknown");
@@ -93,7 +120,7 @@ for (const mutate of [
 ]) {
   const changed = structuredClone(snapshot);
   mutate(changed);
-  assert.throws(() => validateSnapshot(changed));
+  assert.throws(() => checkSnapshot(changed));
 }
 
 assert.equal(githubURL("https://github.com/CultureBotAI/ExampleMech/pull/10", row.github_url), "https://github.com/CultureBotAI/ExampleMech/pull/10");

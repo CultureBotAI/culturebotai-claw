@@ -42,8 +42,9 @@ def test_progress_presentation_contract() -> None:
     )
 
 
-def test_browser_reader_accepts_real_v2_collector_output(tmp_path: Path) -> None:
+def test_browser_reader_accepts_real_v2_collector_output(tmp_path: Path, monkeypatch) -> None:
     from test_progress_model import add_closure, collect, runtime, save_ledger
+    from test_progress_publish import builder
 
     node = shutil.which("node")
     if not node:
@@ -55,11 +56,20 @@ def test_browser_reader_accepts_real_v2_collector_output(tmp_path: Path) -> None
     for stage in range(1, 7):
         add_closure(root, ledger, stage=stage)
     save_ledger(root, ledger)
-    _, snapshot = collect(root)
-    path = tmp_path / "real-v2-snapshot.json"
-    path.write_text(json.dumps(snapshot))
+    history, snapshot = collect(root)
+    monkeypatch.setattr(builder, "read_remote", lambda: ("a" * 40, {"history": history, "snapshot": snapshot}))
+    source = tmp_path / "source"
+    source.mkdir()
+    data = tmp_path / "built" / "data"
+    builder.build(source, data.parent)
+    snapshot = json.loads((data / "progress.json").read_text())
+    publication = json.loads((data / "publication.json").read_text())
+    assert publication["public_repositories"] == [
+        {key: repo[key] for key in ("key", "name", "github_url")} for repo in snapshot["repositories"]
+    ]
     subprocess.run([node, str(ROOT / "tests/progress_site_harness.mjs"),
-                    str(SITE / "model.mjs"), str(path)], check=True, capture_output=True, text=True)
+                    str(SITE / "model.mjs"), str(data / "progress.json"), str(data / "publication.json")],
+                   check=True, capture_output=True, text=True)
 
 
 def test_progress_dynamic_content_has_no_html_interpolation() -> None:

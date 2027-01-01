@@ -184,9 +184,11 @@ async function loadSnapshot() {
   loading = true;
   $("refresh").disabled = true;
   try {
-    const response = await fetch(new URL("data/progress.json", import.meta.url), { cache: "no-store", signal: AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error(`Snapshot request returned ${response.status}.`);
-    const candidate = validateSnapshot(await response.json());
+    const options = { cache: "no-store", signal: AbortSignal.timeout(15000) };
+    const publication = await fetch(new URL("data/publication.json", import.meta.url), options);
+    const response = await fetch(new URL("data/progress.json", import.meta.url), options);
+    if (!publication.ok || !response.ok) throw new Error("Progress data unavailable.");
+    const candidate = validateSnapshot(await response.json(), (await publication.json()).public_repositories);
     snapshot = candidate;
     refreshFailed = false;
     $("dashboard").hidden = false;
