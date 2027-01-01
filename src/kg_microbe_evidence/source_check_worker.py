@@ -130,9 +130,18 @@ _NCNAME_START = (
 )
 _PREFIX = rf"[{_NCNAME_START}][{_NCNAME_START}0-9.\u00b7\u0300-\u036f\u203f-\u2040-]*"
 _ARTICLE_NAME = rf"(?:{_PREFIX}:)?(?:article|pmc-articleset)"
+_XML_MISC = r"<!--.*?-->|<\?.*?\?>"
+_XML_GAP = rf"\s*(?:(?>{_XML_MISC})\s*)*"
+# A stale doctype can name a different root. Skip one declaration lexically:
+# quoted literals may contain '>', and comments or literals may contain ']>'.
+# Never fetch a DTD or expand entities just to locate the first element.
+_DOCTYPE = (
+    r"""<!DOCTYPE\s+(?:"[^"]*"|'[^']*'|[^"'\[>])*+"""
+    rf"""(?:\[(?:{_XML_MISC}|"[^"]*"|'[^']*'|[^"'\]])*+\]\s*)?>"""
+)
 _ARTICLE_XML = re.compile(
-    r"\ufeff?\s*(?:(?><!--.*?-->|<\?.*?\?>)\s*)*"
-    rf"(?:<!DOCTYPE\s+{_ARTICLE_NAME}(?=[\s>\[])|<{_ARTICLE_NAME}(?=[\s/>]))",
+    rf"\ufeff?{_XML_GAP}"
+    rf"(?:<!DOCTYPE\s+{_ARTICLE_NAME}(?=[\s>\[])|(?:{_DOCTYPE}{_XML_GAP})?<{_ARTICLE_NAME}(?=[\s/>]))",
     re.DOTALL | re.ASCII,
 )
 

@@ -494,14 +494,18 @@ def installed():
     pytest.param(b"<!-- export -->\n<pmc-articleset>", id="comment"),
     pytest.param(b'<pmc-articleset xmlns:xlink="http://www.w3.org/1999/xlink">', id="namespace"),
     pytest.param(b"<!DOCTYPE pmc-articleset>\n<pmc-articleset>", id="doctype"),
+    pytest.param(b"<!DOCTYPE export>", id="stale-doctype"),
+    pytest.param(b"<!DOCTYPE export [<!ELEMENT export ANY><!-- ]> -->]><?note ok?><pmc-articleset>",
+                 id="stale-doctype-subset"),
     pytest.param(b"<!DOCTYPE pmc-articleset[]><pmc-articleset>", id="empty-subset"),
     pytest.param(b"<!DOCTYPE pmc-articleset[<!ELEMENT pmc-articleset ANY>]><pmc-articleset>",
                  id="populated-subset"),
 ])
 def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, installed, opening):
     data = JATS.split(b"?>", 1)[1]
-    if opening:
-        data = opening + data + b"</pmc-articleset>"
+    if b"<pmc-articleset" in opening:
+        data += b"</pmc-articleset>"
+    data = opening + data
     path = tmp_path / "article"
     path.write_bytes(data)
     quotes = ["Front matter epsilon appears here"] * 3 + ["Gamma reduces delta"]
@@ -520,6 +524,7 @@ def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, ins
     b'<pmc-articleset xmlns="urn:test">',
     b'<!DOCTYPE j:pmc-articleset SYSTEM "local.dtd">',
     b'<!DOCTYPE article[]>',
+    '<!DOCTYPE export SYSTEM "a>b" [<!ENTITY note "]>">]><!-- note --><π:article>'.encode(),
     '<π:pmc-articleset xmlns:π="urn:test">'.encode(),
     '<文:article xmlns:文="urn:test">'.encode(),
     '<!DOCTYPE e\u0301:article[]>'.encode(),
@@ -534,6 +539,7 @@ def test_article_set_root_or_doctype_with_namespace_rejects_prose(prefix, media_
 
 @pytest.mark.parametrize("opening", [
     "<pmc-articleset-notes>", "<π:article-notes>", "<article[notes]>", "<some text:article>",
+    "<!DOCTYPE export><article-notes>", "<!DOCTYPE export><notes><article>",
 ])
 def test_article_set_name_must_end_at_a_tag_boundary(opening):
     from kg_microbe_evidence import source_check_worker
