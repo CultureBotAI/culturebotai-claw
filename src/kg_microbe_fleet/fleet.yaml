@@ -1423,9 +1423,8 @@ mechs:
       writer_audit:
         status: disabled
         reason: >-
-          Has no scripts/audit_writers.py, so there is no drift to remove yet.
-          Adopting it applies here once the corpus grows; the settings are the
-          repository's to declare.
+          CellStructureMech has no scripts/audit_writers.py. Writer audit
+          adoption is pending (CellStructureMech#1642).
         reason_claims:
           absent:
             - scripts/audit_writers.py
