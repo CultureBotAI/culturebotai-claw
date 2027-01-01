@@ -641,11 +641,32 @@ def test_traitmech_needs_its_published_root_to_come_out_clean():
     assert check_site(site, allowed_hosts=hosts, published_root=root) == []
 
 
+@pytest.mark.parametrize("count", [1, 3])
+def test_structure_pages_resolve_only_published_sibling_images(tmp_path, count):
+    site = tmp_path / "pages"
+    folder = site / "structures" / "appendage"
+    folder.mkdir(parents=True)
+    images = tmp_path / "data" / "images"
+    images.mkdir(parents=True)
+    expected = []
+    for index in range(count):
+        name = f"sample-{index}"
+        link = f"../../../data/images/{name}.png"
+        (images / f"{name}.png").write_bytes(b"fixture")
+        page = folder / f"{name}.html"
+        page.write_text(PAGE.replace("</body>", f'<img src="{link}" alt="sample"></body>'))
+        expected.append((page.relative_to(site).as_posix(), "REFERENCE_OUTSIDE_SITE", repr(link)))
+
+    assert [(f.page, f.code, f.detail.split()[0]) for f in check_site(site)] == expected
+    assert check_site(site, published_root=tmp_path) == []
+    (images / "sample-0.png").rename(images / "renamed.png")
+    missing, = check_site(site, published_root=tmp_path)
+    assert (missing.page, missing.code) == (expected[0][0], "BROKEN_REFERENCE")
+    assert expected[0][2] in missing.detail
+
+
 def test_cellstructuremech_needs_its_published_root_to_come_out_clean():
-    """The same declaration, on a second corpus that needs it for a different
-    reason. Five structure pages embed micrographs from ../../../data/images/,
-    which CellStructureMech publishes (Pages serves main at /) but which sit
-    outside the pages/ directory being checked."""
+    """Check the published site regardless of how many structure pages reference images."""
     try:
         root = resolve_mech_root("cellstructuremech", claw_root=CLAW_ROOT)
     except MechRootError as exc:
@@ -653,10 +674,6 @@ def test_cellstructuremech_needs_its_published_root_to_come_out_clean():
     site = root / "pages"
     if not site.is_dir():
         pytest.skip("cellstructuremech has no pages/ here")
-
-    without = check_site(site)
-    assert {f.code for f in without} == {"REFERENCE_OUTSIDE_SITE"}
-    assert len(without) == 5
 
     assert check_site(site, published_root=root) == []
 
