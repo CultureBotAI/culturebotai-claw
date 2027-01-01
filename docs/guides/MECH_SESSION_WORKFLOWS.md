@@ -358,9 +358,11 @@ pressure scan remains a fallback; both paths share their limits and failure
 latch. A report-mode boundary reports and holds instead of sending input.
 Existing configurations keep this guard off.
 
-Blocked progress requires operator assessment. At most three closure-repair
-messages are allowed per stage, each after new native progress and the minimum
-delay. An explicit current agent `blocked`/`prerequisite_blocked`/
+Blocked progress requires operator assessment. Each cycle and stage allows
+three missing-receipt reminders separately from three verifier corrections.
+A previously unsent reason can receive one final correction after those three.
+The same receipt hash and reason never earn another correction. Each delivery
+requires new native progress and the minimum delay. An explicit current agent `blocked`/`prerequisite_blocked`/
 `requires_intervention` progress report stops these repairs.
 
 ## Exporting cycle status

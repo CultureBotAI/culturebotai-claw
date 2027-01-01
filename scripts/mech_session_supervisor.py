@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 KEY = re.compile(r"[a-z][a-z0-9_-]*\Z")
+MISSING_RECEIPT = "accepted instruction finished or stalled without a valid closure receipt"
 BLOCKING_RECEIPTS = {"reserved", "sent", "accepted", "uncertain"}
 
 
@@ -601,7 +602,7 @@ def decide(ledger: dict, observation: dict) -> dict:
                  if scoped(a, ledger) and a["kind"] in {"assess_and_finalize", "finalize", "repair_closure"}
                  and a["state"] in BLOCKING_RECEIPTS]
         if prior:
-            return repair_decision(ledger, observation, "accepted instruction finished or stalled without a valid closure receipt")
+            return repair_decision(ledger, observation, MISSING_RECEIPT)
         state = observation.get("goal_state")
         if state == "completed":
             kind = "finalize"
@@ -617,7 +618,7 @@ def decide(ledger: dict, observation: dict) -> dict:
 
 
 def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=None) -> dict:
-    """At most three repairs per stage, each tied to newly observed progress."""
+    """Rate-limit missing-receipt reminders separately from verifier feedback."""
     fallback = {"phase": "requires_intervention", "reason": reason}
     progress = observation.get("agent_progress") or {}
     if (progress.get("authority") == "informational_only" and progress.get("current") is True
@@ -642,8 +643,42 @@ def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=N
     if (not isinstance(step, int) or not isinstance(previous_step, int) or step <= previous_step
             or time.time() * 1000 - last.get("reserved_epoch_ms", 0) < 60000):
         return {"phase": "awaiting_closure_receipt", "reason": "no new completed execution after the accepted instruction"}
-    if len([action for action in actions if action["kind"] == "repair_closure"]) >= 3:
-        fallback["reason"] = "three bounded closure repairs exhausted: " + reason
+    # An archived completion.json can still be on disk during a reminder.
+    # Keep its hash for the pre-send race check, but it is not a failed receipt.
+    def correction(message, sha):
+        return bool(sha and message and message != MISSING_RECEIPT)
+
+    specific = correction(reason, receipt_hash)
+    history = []
+    for action in actions:
+        if action["kind"] != "repair_closure":
+            continue
+        if "repair_reason" in action:
+            if correction(action["repair_reason"], action.get("receipt_hash")) == specific:
+                history.append(action)
+            continue
+        # Old reservations only encoded the reason and hash in their action ID.
+        old_step = action.get("native_step_index")
+        if specific:
+            old_context = digest([reason, old_step, receipt_hash])
+            if action.get("id") == action_id(ledger, "repair_closure:" + old_context):
+                return fallback
+            reminder = digest([MISSING_RECEIPT, old_step, None])
+            if action.get("id") == action_id(ledger, "repair_closure:" + reminder):
+                continue
+        history.append(action)  # Count unclassifiable legacy reservations conservatively.
+    known = any(a.get("repair_reason") == reason for a in history)
+    if len(history) >= 3 and (not specific or known or len(history) >= 4):
+        limit = "three bounded closure repairs exhausted" if specific else "three receipt reminders exhausted"
+        fallback["reason"] = limit + ": " + reason
+        fallback["current_reason_dispatched"] = known
+        fallback["repair_history"] = [
+            {key: a.get(key) for key in ("repair_reason", "receipt_hash", "reserved_epoch_ms")}
+            for a in sorted(history, key=lambda a: a.get("reserved_epoch_ms", 0))
+        ]
+        return fallback
+    if specific and any(a.get("receipt_hash") == receipt_hash and a.get("repair_reason") == reason
+                        for a in history):
         return fallback
     context = digest([reason, step, receipt_hash])
     identifier = action_id(ledger, "repair_closure:" + context)
@@ -2643,6 +2678,8 @@ class Supervisor:
                       "goal_identity": ledger["adopted_goal"], **delivery,
                       "native_step_index": ((observation.get("native") or {}).get("last_step") or {}).get("index"),
                       "instruction_sha256": instruction_hash}
+            if decision["action"] == "repair_closure":
+                action.update(repair_reason=decision["repair_reason"], receipt_hash=decision["receipt_hash"])
             ledger["actions"][identifier] = action
             self.save(target, ledger)  # durable intent before any terminal input
             try:

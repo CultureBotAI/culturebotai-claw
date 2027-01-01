@@ -582,6 +582,83 @@ def test_stalled_instruction_repairs_are_progress_bound_deduplicated_and_capped(
     assert decision["phase"] == "requires_intervention" and "action" not in decision
 
 
+def test_three_reminders_leave_room_for_a_specific_receipt_repair(setup, monkeypatch):
+    clock = [1000]
+    monkeypatch.setattr(supervisor.time, "time", lambda: clock[0])
+    instance = make_instance(setup, monkeypatch, lambda *_: "sent")
+    ledger = setup.ledger
+    ledger["actions"]["initial"] = {"kind": "finalize", "stage": 1, "state": "accepted",
+                                    "reserved_epoch_ms": 1, "native_step_index": 1}
+    instance.save(setup.target, ledger)
+    directory = instance.directory(setup.target)
+
+    def deliver(decision):
+        assert decision["action"] == "repair_closure"
+        action = instance.dispatch(setup.target, ledger, decision)
+        assert action["state"] == "uncertain"
+        ledger["actions"][decision["action_id"]]["state"] = "accepted"  # Simulated acceptance.
+        instance.save(setup.target, ledger)
+        clock[0] += 61
+        setup.observation["native"]["last_step"]["index"] += 1
+
+    for _ in range(3):
+        deliver(supervisor.decide(ledger, setup.observation))
+    assert "action" not in supervisor.decide(ledger, setup.observation)
+    path = directory / "completion.json"
+    path.write_text('{"status":"incomplete"}')
+    receipt_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    reason = "test verifier found missing validation"
+    decision = supervisor.repair_decision(ledger, setup.observation, reason, receipt_hash)
+    deliver(decision)
+    saved = json.loads((directory / "ledger.json").read_text())
+    action = saved["actions"][decision["action_id"]]
+    assert reason in json.loads(Path(action["instruction_artifact"]["path"]).read_text())["instruction"]
+    assert "action" not in supervisor.repair_decision(saved, setup.observation, reason, receipt_hash)
+    assert supervisor.repair_decision(saved, setup.observation, "changed reason", receipt_hash)["action"]
+    assert supervisor.repair_decision(saved, setup.observation, reason, "b" * 64)["action"]
+
+
+def test_identical_receipt_error_does_not_spend_a_slot_after_new_work(setup, monkeypatch):
+    monkeypatch.setattr(supervisor.time, "time", lambda: 1000)
+    setup.ledger["actions"]["earlier"] = {
+        "kind": "repair_closure", "stage": 1, "state": "accepted", "reserved_epoch_ms": 1,
+        "native_step_index": 1, "receipt_hash": "a" * 64, "repair_reason": "invalid evidence",
+    }
+    decision = supervisor.repair_decision(setup.ledger, setup.observation, "invalid evidence", "a" * 64)
+    assert "action" not in decision
+
+
+def test_old_repair_id_still_suppresses_identical_error(setup, monkeypatch):
+    monkeypatch.setattr(supervisor.time, "time", lambda: 1000)
+    # Pre-upgrade ledgers recorded the reason and receipt only in the action ID.
+    context = supervisor.digest(["same error", 1, "a" * 64])
+    key = supervisor.action_id(setup.ledger, "repair_closure:" + context)
+    setup.ledger["actions"][key] = {
+        "id": key, "kind": "repair_closure", "stage": 1, "state": "accepted",
+        "reserved_epoch_ms": 1, "native_step_index": 1,
+    }
+    assert "action" not in supervisor.repair_decision(setup.ledger, setup.observation, "same error", "a" * 64)
+
+
+def test_receipt_budget_records_history_and_allows_only_one_unseen_error(setup, monkeypatch):
+    monkeypatch.setattr(supervisor.time, "time", lambda: 1000)
+    for n in range(4):
+        if n == 3:
+            retry = supervisor.repair_decision(setup.ledger, setup.observation, "reason 3", "f" * 64)
+            assert retry["action"] == "repair_closure"
+        setup.ledger["actions"][str(n)] = {
+            "kind": "repair_closure", "stage": 1, "state": "accepted", "reserved_epoch_ms": n,
+            "native_step_index": n, "receipt_hash": str(n) * 64, "repair_reason": f"reason {n}",
+        }
+    for reason, known in [("reason 2", True), ("another error", False)]:
+        result = supervisor.repair_decision(setup.ledger, setup.observation, reason, "e" * 64)
+        assert result["phase"] == "requires_intervention" and "action" not in result
+        assert result["current_reason_dispatched"] is known
+        assert [(a["repair_reason"], a["reserved_epoch_ms"]) for a in result["repair_history"]] == [
+            (f"reason {n}", n) for n in range(4)
+        ]
+
+
 def test_busy_or_uncertain_stall_never_triggers_repair(setup):
     setup.ledger["actions"]["initial"] = {"kind": "finalize", "stage": 1, "state": "uncertain",
         "reserved_epoch_ms": 1, "native_step_index": 80}
