@@ -258,22 +258,41 @@ def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path, waitid_supp
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("PROBE", str(tmp_path))
     monkeypatch.setattr(manual, "transfer_remaining", lambda budget: 1)
+    communicate = subprocess.Popen.communicate
     killpg = os.killpg
-    groups = []
+    started = tmp_path / "started"
+    children = []
+    helper_groups = []
+    signals = []
+
+    def after_start(child, **kwargs):
+        # Git startup is outside the short communication timeout. Even a
+        # missing or partially written marker must leave cleanup in charge.
+        children.append(child)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                helper_groups.append(os.getpgid(int(started.read_text())))
+                break
+            except (OSError, ValueError):
+                time.sleep(0.01)
+        return communicate(child, **kwargs)
 
     def checked_kill(group, sig):
-        assert group != os.getpgrp()
-        assert group == os.getpgid(int((tmp_path / "started").read_text()))
-        groups.append(group)
+        assert group == children[0].pid and group != os.getpgrp()
         killpg(group, sig)
+        signals.append((group, sig))
 
+    monkeypatch.setattr(subprocess.Popen, "communicate", after_start)
     monkeypatch.setattr(os, "killpg", checked_kill)
     with pytest.raises(subprocess.TimeoutExpired):
         component.git(tmp_path, "clone", "auditprobe::fixture", "attempt")
-    assert (tmp_path / "started").is_file()
+    child, = children
+    assert helper_groups == [child.pid]
+    assert signals == [(child.pid, signal.SIGKILL)]
+    assert child.returncode == -signal.SIGKILL
     time.sleep(1.5)
     assert not (tmp_path / "survived").exists()
-    assert len(groups) == 1
 
 
 def test_existing_clone_workspace_is_preserved(
