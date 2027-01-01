@@ -326,8 +326,9 @@ holds decides what a match or a no match means:
 | `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF | all text drawn on every page, running heads, footers and download stamps included |
 | `text/plain`, `text/markdown` | the bytes decoded as UTF-8, as `FileSource` reads a local text or Markdown file; the validator registers no text extractor | the whole file, markup included |
 
-The same statements are in the JSON summary (`text_coverage`) and the
-Markdown summary of every run.
+The JSON summary (`text_coverage`) and Markdown describe the readers the
+worker reports. If the HTML reader lacks `extract_full_text`, HTML items
+receive `no_full_text_reader` and the summaries claim no HTML coverage.
 
 An attempted item is recorded as `not_compared`, never as a match and never
 as a wrong quote, when its media type has no reader (`unsupported_format`),
@@ -337,7 +338,9 @@ when the validator's `sniff_format` recognises the bytes as some other format
 not UTF-8 (`not_utf8`), or when the reader returns fewer than 200 characters
 (`too_little_text`, the worker's `MIN_TEXT_CHARACTERS`): that is a download
 stamp, a cover page or an error page rather than an article. A media type the
-sniffer cannot recognise is taken as declared. It is also `not_compared`,
+sniffer cannot recognise is taken as declared, except that an article XML
+root or article doctype in plain text or Markdown gives `media_type_mismatch`
+even without an XML declaration. An item is also `not_compared`,
 with the validator's own reason, when the validator rejects the quote before
 comparing it with any text: nothing left once brackets are removed
 (`no_quoted_text`), or too short or too long under its settings

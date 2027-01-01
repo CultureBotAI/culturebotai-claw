@@ -360,6 +360,9 @@ def check(selection: Selection, source_map: SourceMap, matcher: Matcher) -> dict
             or len(scope) != classes["no_quote"] + quote_bearing
             or quote_bearing != report["quote_bearing_items"]):
         raise EvidenceError("item classes do not add up")
+    coverage = TEXT_COVERAGE.copy()
+    if "html" not in validator.get("calls", {}):
+        coverage["html"] = "no HTML full-text reader reported"
     entries = source_map.entries
     return {
         "validator": validator,
@@ -376,7 +379,7 @@ def check(selection: Selection, source_map: SourceMap, matcher: Matcher) -> dict
                      "kind": entries[reference].kind,
                      "items": per_source[reference], "characters": characters.get(reference)}
                     for reference in sorted(per_source)],
-        "text_coverage": TEXT_COVERAGE,
+        "text_coverage": coverage,
         "evidence_items": len(scope),
         "items": {"without_quote": classes["no_quote"], "quote_bearing": quote_bearing,
                   "without_gate_reference": classes["no_gate_reference"],

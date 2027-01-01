@@ -174,6 +174,13 @@ def read_text(data: bytes, media_type: str, api: Any) -> tuple[str | None, str, 
     fmt = "text" if base in TEXT_MEDIA_TYPES else api.resolve_format(base, None, None)
     if fmt not in CALLS:
         return None, "", "unsupported_format", 0
+    # The sniffer can miss JATS without an XML declaration. Reading the
+    # markup as prose would let the abstract count as article body text.
+    if fmt == "text" and re.match(
+        rb"(?:\xef\xbb\xbf)?\s*(?:(?><!--.*?-->|<\?.*?\?>)\s*)*"
+        rb"<(?:!DOCTYPE\s+)?(?:[\w.-]+:)?article(?=[\s/>])", data, re.DOTALL
+    ):
+        return None, "", "media_type_mismatch", 0
     sniffed = api.sniff_format(data)
     if sniffed is not None and sniffed != fmt:
         return None, "", "media_type_mismatch", 0
@@ -238,9 +245,12 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
         raise WorkerError(f"{shared.DISTRIBUTION} {installed} is installed; expected {expected_version}")
     shared.block_network()
     api = Validator()
+    calls = CALLS.copy()
+    if not callable(getattr(api.HTMLExtractor, "extract_full_text", None)):
+        del calls["html"]
     settings = {name: getattr(api.config, name, None) for name in (*shared.MATCH_SETTINGS, "pdf_backend")}
     output: list[dict[str, Any]] = [
-        public_header({"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": CALLS,
+        public_header({"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": calls,
          "min_text_characters": MIN_TEXT_CHARACTERS,
          "python": platform.python_version(), "python_implementation": platform.python_implementation(),
          "distributions": shared.installed_distributions()})]

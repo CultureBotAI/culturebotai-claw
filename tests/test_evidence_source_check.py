@@ -488,6 +488,35 @@ def installed():
     return version("linkml-reference-validator")
 
 
+def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, installed):
+    data = JATS.split(b"?>", 1)[1]
+    path = tmp_path / "article"
+    path.write_bytes(data)
+    quotes = ["Front matter epsilon appears here"] * 3 + ["Gamma reduces delta"]
+    jobs = [Job(i, "PMID:1", quotes[i], str(path), sha(data), media)
+            for i, media in enumerate(("text/plain", "text/markdown", "application/xml", "text/xml"))]
+    completed = run_worker(installed, jobs)
+    assert completed.returncode == 0, completed.stderr
+    results = source_check.parse_worker_output(completed.stdout, jobs, installed).results
+    assert results[0] == results[1] == ("not_compared", "media_type_mismatch")
+    assert results[2][0] == "no_match"
+    assert results[3] == ("match", "match")
+
+
+def test_missing_html_reader_does_not_claim_body_coverage(setup):
+    from kg_microbe_evidence import source_check_worker
+
+    api = StubAPI()
+    api.HTMLExtractor = object
+    assert source_check_worker.read_text(HTML, "text/html", api)[2] == "no_full_text_reader"
+    assert source_check_worker.read_text(BODY.encode(), "text/markdown", api)[0] == BODY
+    root, _, roots, path = setup
+    loaded = load_source_map(path, roots)
+    selection = source_check.collect(root, ["data/*.yaml"], CONFIG, loaded)
+    summary = source_check.check(selection, loaded, FakeMatcher())
+    assert "no HTML full-text reader" in summary["text_coverage"]["html"]
+
+
 def test_worker_reads_each_format_with_the_validators_own_code(tmp_path, installed):
     from linkml_reference_validator.etl.extract.html import HTMLExtractor
 
@@ -527,7 +556,7 @@ def test_worker_reads_each_format_with_the_validators_own_code(tmp_path, install
     assert run.results[8][1] in {"no_text_extracted", "extraction_failed"}
     assert run.characters[2] == len(NOTES.decode()) and run.characters[3] == 0
     assert 0 < run.characters[9] < run.validator["min_text_characters"] <= run.characters[7]
-    assert run.validator["calls"]["html"] == "HTMLExtractor.extract_full_text"
+    assert ("html" in run.validator["calls"]) == hasattr(HTMLExtractor, "extract_full_text")
     assert run.validator["distributions"]["linkml-reference-validator"] == installed
     for word in ("Gamma", "Zeta", "epsilon", "Synthetic", "synthetic"):
         assert word not in completed.stdout
@@ -624,6 +653,7 @@ def test_validator_0_10_0_reads_each_format_as_the_summary_says(tmp_path, offlin
     ]
     run = offline_matcher(jobs)
     assert run.validator["version"] == "0.10.0"
+    assert run.validator["calls"]["html"] == "HTMLExtractor.extract_full_text"
     assert run.results == {
         0: ("match", "match"),
         1: ("no_match", "part_not_found"),
