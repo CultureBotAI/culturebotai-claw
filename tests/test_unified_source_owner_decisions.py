@@ -123,6 +123,63 @@ def test_reviewed_owner_respects_normalized_name_rejection(tmp_path, label, as_s
     assert rows[0]["mim_id"] == rows[0]["mim_record_id"] == ""
 
 
+@pytest.mark.parametrize("catalog,source_label,rejected", [
+    ("Maß", "MASS", "MASS"),
+    ("Straße", "STRASSE", "STRASSE"),
+    ("MASS", "Maß", "Maß"),
+    ("Maß x 4 H2O", "MASS x 4 H2O", "MASS·4H2O"),
+])
+@pytest.mark.parametrize("as_synonym", [False, True], ids=["preferred", "raw-text"])
+def test_folded_claim_cannot_override_rejected_source_label(
+    tmp_path, monkeypatch, catalog, source_label, rejected, as_synonym,
+):
+    decision, source = inputs(tmp_path, label=source_label)
+    medium = yaml.safe_load(source.read_text())
+    component = medium["ingredients"][0]
+    medium["solutions"] = [{"composition": [component.copy()]}]
+    source.write_text(yaml.safe_dump(medium))
+    decision["source_rows"] = 2
+    decision["cohort_sha256"] = scope.cohort_digest([
+        scope.source_digest("a.yaml", "CM:one", field, 0, component)
+        for field in ("ingredients", "solutions/0/composition")
+    ])
+
+    owner = tmp_path / decision["owner_record"]
+    data = yaml.safe_load(owner.read_text())
+    data["preferred_term"] = "Different name" if as_synonym else catalog
+    if as_synonym:
+        data["synonyms"].append({"synonym_text": catalog, "synonym_type": "RAW_TEXT"})
+
+    def save_owner():
+        owner.write_text(yaml.safe_dump(data))
+        decision["owner_sha256"] = hashlib.sha256(owner.read_bytes()).hexdigest()
+
+    # A unique folded spelling is sufficient until this owner rejects the source.
+    save_owner()
+    rows, _ = build(tmp_path, decision)
+    assert rows[0]["mim_record_id"] == "MIM:0000001"
+    assert rows[0]["occurrence_count"] == 2
+    data["synonyms"].append({"synonym_text": rejected, "synonym_type": "REJECTED_LABEL"})
+    save_owner()
+    (tmp_path / scope.PATH).write_text(json.dumps({"version": 1, "decisions": [decision]}))
+    output = tmp_path / "comparison.tsv"
+    monkeypatch.setenv("CULTUREMECH_ROOT", str(tmp_path))
+    monkeypatch.setenv("MEDIAINGREDIENTMECH_ROOT", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", [
+        "builder", "--mim", str(tmp_path), "--culturemech", str(tmp_path),
+        "--mim-stable-id-contract-sha256", PIN, "--output", str(output), "--format", "both",
+    ])
+    with pytest.raises(ValueError, match="one active catalog owner"):
+        builder.main()
+    assert not output.exists()
+    assert not output.with_suffix(".yaml").exists()
+
+    decision["decision"] = "ABSTAIN"
+    rows, _ = build(tmp_path, decision)
+    assert rows[0]["mapping_status"] == "SOURCE_ABSTAIN"
+    assert rows[0]["mim_id"] == rows[0]["mim_record_id"] == ""
+
+
 def test_unresolved_raw_claimant_permits_only_abstention(tmp_path):
     decision, _ = inputs(tmp_path, other={
         "mim_id": "MIM:0000002", "identifier": "UNMAPPED_123", "mapping_status": "UNMAPPED",

@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import unicodedata
 from pathlib import Path
 
 import yaml
@@ -67,21 +66,23 @@ def load_decisions(root, index):
         # The complete native corpus must give the permanent and retired IDs to
         # one and the same active record. A stale scientific ID cannot stand in
         # for this ownership check, including on the abstention branch.
-        owners = [data for data, _ in index.source_records
+        owners = [(data, record) for data, record in index.source_records
                   if data.get("mapping_status") != "REJECTED"
                   and (row["legacy_owner_id"] in (data.get("legacy_identifiers") or [])
                        or data.get("mim_id") == row["permanent_owner"])]
-        if (len(owners) != 1 or owners[0].get("mim_id") != row["permanent_owner"]
-                or owners[0].get("identifier") != row["scientific_id"]
-                or row["legacy_owner_id"] not in (owners[0].get("legacy_identifiers") or [])):
+        if len(owners) != 1:
+            raise ValueError(f"{name}: historical owner continuity is missing or ambiguous")
+        owner, record = owners[0]
+        if (owner.get("mim_id") != row["permanent_owner"]
+                or owner.get("identifier") != row["scientific_id"]
+                or row["legacy_owner_id"] not in (owner.get("legacy_identifiers") or [])):
             raise ValueError(f"{name}: historical owner continuity is missing or ambiguous")
         # The digested owner file must be the same record the native index found.
-        if yaml.safe_load(owner_bytes) != owners[0]:
+        if yaml.safe_load(owner_bytes) != owner:
             raise ValueError(f"{name}: reviewed file does not contain the indexed owner")
-        label_key = unicodedata.normalize("NFC", name).strip().casefold()
         if row["decision"] == "PERMANENT_OWNER" and (
-            owners[0].get("mapping_status") != "MAPPED"
-            or index.literal_claimants.get(label_key) != {row["permanent_owner"]}
+            owner.get("mapping_status") != "MAPPED"
+            or not index.allows_literal_claim(name, row["permanent_owner"], record)
         ):
             raise ValueError(f"{name}: positive source label lacks one active catalog owner")
         result[name] = row

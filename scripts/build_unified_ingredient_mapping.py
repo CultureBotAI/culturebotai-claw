@@ -222,6 +222,14 @@ class MIMNameIndex(dict):
         self.unreadable_records: list[Path] = []
         self.literal_claimants: dict[str, set[str]] = {}
 
+    def allows_literal_claim(self, name: str, owner_id: str, record: dict) -> bool:
+        # A case-folded claimant (Maß) can differ from a source spelling (MASS)
+        # under the normalization used for this owner's rejected labels.
+        return (
+            _normalize(name) not in record.get('_rejected_names', ())
+            and self.literal_claimants.get(_label_key(name)) == {owner_id}
+        )
+
     def check_owner_inputs(self):
         if self.owner_inputs is not None:
             self.owner_inputs.check(_mim_record_files(self.owner_inputs.root / 'data/ingredients'))
