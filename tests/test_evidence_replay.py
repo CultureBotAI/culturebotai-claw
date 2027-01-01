@@ -9,6 +9,7 @@ import errno
 import json
 import os
 import platform
+import shutil
 import signal
 import subprocess
 import sys
@@ -570,6 +571,74 @@ def test_replay_reports_working_tree_state(tmp_path, change):
         assert summary["revision"] == git(root, "rev-parse", "HEAD")
         assert summary["working_tree_dirty"] is dirty
         assert ("Working tree is modified." if dirty else "Working tree is clean.") in files["md"]
+
+
+EXPLAIN = Path(__file__).parents[1] / "scripts/adhoc/explain_replay_ok_no_match_20261209.py"
+
+
+@pytest.fixture
+def explanation_command(tmp_path):
+    root = habitat_checkout(tmp_path)
+    run_cli(tmp_path, root)
+    tsv = tmp_path / "out/evidence_replay_habitatmech.tsv"
+    return [sys.executable, str(EXPLAIN), "pairs", "--root", str(root), "--mech", "habitatmech",
+            "--tsv", str(tsv)]
+
+
+@pytest.mark.parametrize("field", ["quote_sha256", "cache_sha256"])
+def test_explanation_checks_both_hashes_before_printing(explanation_command, field):
+    tsv = Path(explanation_command[-1])
+    header, *lines = tsv.read_text().splitlines()
+    fields = header.split("\t")
+    rows = [line.split("\t") for line in lines]
+    selected = next(row for row in rows if row[fields.index("gate_verdict")] == "OK"
+                    and row[fields.index("replay")] == "no_match")
+    selected[fields.index(field)] = "0" * 64
+    tsv.write_text(header + "\n" + "".join("\t".join(row) + "\n" for row in rows))
+    result = subprocess.run(explanation_command, capture_output=True, text=True)
+    assert result.returncode and not result.stdout and "hash" in result.stderr
+
+
+def test_explanation_pairs_refuse_terminal_and_regular_file(explanation_command, tmp_path):
+    master, terminal = os.openpty()
+    try:
+        result = subprocess.run(explanation_command, stdout=terminal, stderr=subprocess.PIPE)
+        assert result.returncode and b"pipe" in result.stderr
+    finally:
+        os.close(terminal)
+        os.close(master)
+    with (tmp_path / "output").open("wb") as output:
+        result = subprocess.run(explanation_command, stdout=output, stderr=subprocess.PIPE)
+        assert result.returncode and b"pipe" in result.stderr and output.tell() == 0
+
+
+def test_explanation_refuses_wrong_version_before_reading(monkeypatch):
+    from scripts.adhoc import explain_replay_ok_no_match_20261209 as helper
+
+    monkeypatch.setattr("importlib.metadata.version", lambda name: "0.2.1")
+    with pytest.raises(SystemExit, match="0.10.0"):
+        helper.explain(None)
+
+
+@pytest.fixture(scope="module")
+def cached_validator():
+    if not shutil.which("uv"):
+        pytest.skip("uv is unavailable")
+    command = [*replay.worker_command("0.10.0")[:-4], "python", "-I"]
+    probe = subprocess.run([*command, "-c", "import linkml_reference_validator"],
+                           env={**os.environ, "UV_OFFLINE": "1"}, capture_output=True, timeout=120)
+    if probe.returncode:
+        pytest.skip("validator 0.10.0 is unavailable in the offline uv cache")
+    return command
+
+
+def test_explanation_piped_pair(explanation_command, cached_validator):
+    pairs = subprocess.run(explanation_command, capture_output=True, check=True)
+    result = subprocess.run([*cached_validator, str(EXPLAIN), "explain"], input=pairs.stdout,
+                            env={**os.environ, "UV_OFFLINE": "1"}, capture_output=True, check=True)
+    assert json.loads(result.stdout)["failing_parts"] == [
+        {"normalized_part": "activation of gamma", "plain_substring": True}]
+    assert ABSTRACT.encode() not in result.stdout
 
 
 def test_cli_writes_tables_for_a_manifest_mech(tmp_path, capsys):

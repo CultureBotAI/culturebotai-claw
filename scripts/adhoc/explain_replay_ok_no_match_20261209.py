@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Explain gate-OK quotes that linkml-reference-validator 0.10.0 does not match, 2026-12-09.
 
-Written for the evidence replay (`python -m kg_microbe_evidence.replay`). For
+Written for the evidence replay in PR #1402, hardened for #1410. For
 each item the replay TSV marks gate `OK` -> `no_match`, it reports the quote's
 bracketed spans, the quote parts 0.10.0 fails on (normalized, truncated), and
 whether each failing part is still a plain substring of the normalized abstract,
 which means only the whole-word rule rejected it.
 
-Two stages joined by a pipe, so no quote or abstract text is written to disk;
-the explain stage prints no abstract text:
+Pipe pairs directly to explain. The first stage emits raw quotes and abstracts
+only to a pipe. The explanation contains quote fragments, including bracketed
+spans, and must stay private. The example uses linkml-reference-validator 0.10.0.
 
     uv run python scripts/adhoc/explain_replay_ok_no_match_20261209.py pairs \\
         --mech habitatmech --root MECH_CHECKOUT --tsv OUT/evidence_replay_habitatmech.tsv \\
@@ -24,13 +25,18 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 
 
 def pairs(args: argparse.Namespace) -> None:
     """Claw environment: the gate-OK pairs the replay found no match for."""
+    if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
+        raise SystemExit("pairs requires a pipe to the explain stage")
+
     from kg_microbe_evidence import CAPABILITY, EvidenceConfig
     from kg_microbe_evidence.replay import collect
     from kg_microbe_fleet import load_fleet_manifest
@@ -43,18 +49,35 @@ def pairs(args: argparse.Namespace) -> None:
     target = RepositoryTarget(mech.key, Path(args.root).expanduser().resolve(), mech.github)
     target.open()
     with open(args.tsv, newline="", encoding="utf-8") as stream:
-        wanted = {(row["record"], row["location"]) for row in csv.DictReader(stream, delimiter="\t")
-                  if row["gate_verdict"] == "OK" and row["replay"] == "no_match"}
+        wanted = {}
+        for row in csv.DictReader(stream, delimiter="\t"):
+            if row["gate_verdict"] == "OK" and row["replay"] == "no_match":
+                key = row["record"], row["location"]
+                if key in wanted:
+                    raise SystemExit("duplicate replay item")
+                wanted[key] = row["quote_sha256"], row["cache_sha256"]
     report, found, _ = collect(target.path, mech.record_globs, config)
+    selected = []
     for pair in found:
         row = report["results"][pair.id]
-        if (row["record"], row["location"]) in wanted:
-            print(json.dumps({"record": row["record"], "location": row["location"],
-                              "quote": pair.quote, "source": pair.source}))
+        key = row["record"], row["location"]
+        if key in wanted:
+            if row["verdict"] != "OK" or wanted.pop(key) != (row["quote_sha256"], row["cache_sha256"]):
+                raise SystemExit("replay verdict or hashes changed")
+            selected.append((key, pair))
+    if wanted:
+        raise SystemExit("replay item no longer available")
+    for (record, location), pair in selected:
+        print(json.dumps({"record": record, "location": location, "quote": pair.quote, "source": pair.source}))
 
 
 def explain(_args: argparse.Namespace) -> None:
     """Validator environment: why 0.10.0 rejects each pair."""
+    from importlib.metadata import version
+
+    if version("linkml-reference-validator") != "0.10.0":
+        raise SystemExit("explain requires linkml-reference-validator 0.10.0")
+
     from linkml_reference_validator.matching import split_supporting_text
     from linkml_reference_validator.validation.supporting_text_validator import (
         SupportingTextValidator,
