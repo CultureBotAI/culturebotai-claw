@@ -368,10 +368,8 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -520,22 +518,18 @@ mechs:
       kgx_export:
         status: disabled
         reason: >-
-          Builds a KGX ingredient graph with
-          src/mediaingredientmech/export/kgx.py. Its one KGX release,
-          mim-supported-2026-09-21, is a snapshot its own notes mark superseded,
-          with a new KGX publication pending, and it declares no nodes and
-          edges for this contract to judge. KGX export applies here, as to
-          every Mech (#503); adoption is pending (MediaIngredientMech#778).
+          MediaIngredientMech builds KGX with src/mediaingredientmech/export/kgx.py
+          and published nodes and edges for a reviewed subset in
+          mim-supported-2026-09-21. The shared check still needs the supported
+          output paths and a check of that bundle (MediaIngredientMech#778).
         reason_claims:
           present:
             - src/mediaingredientmech/export/kgx.py
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -706,10 +700,8 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -866,10 +858,8 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -1054,10 +1044,8 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -1666,12 +1654,9 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv; its sources are declared in
-          conf/sources.yaml and the raw payloads in data/raw/MANIFEST.yaml.
-          AntibioticMech wrote the pattern and CellStructureMech adapted it;
-          adopting it here means ranking candidate habitat sources and
-          verifying their licences, which is curation work rather than a
-          file copy.
+          HabitatMech lists sources in conf/sources.yaml and raw payloads in
+          data/raw/MANIFEST.yaml. It has no curation/source_queue.tsv ranking
+          candidate habitat sources and recording licence checks.
         reason_claims:
           present:
             - conf/sources.yaml

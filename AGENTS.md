@@ -441,7 +441,7 @@ directory (`find_claw_root`), and its catalogue still derives `.claude/skills`
 from `parents[2]` (#489).
 
 `kg-microbe-source-queue check` judges a Mech's `curation/source_queue.tsv`:
-the eleven columns both existing queues share, one spelling per licence class,
+the shared columns, repository-specific extensions, one spelling per licence class,
 and the adoption gate -- an `ADOPTED` source must have terms someone checked and
 the date they checked them. A candidate that intends to seed before its licence
 is read is not a finding; that is what verification is for.
