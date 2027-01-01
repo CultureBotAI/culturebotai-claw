@@ -514,6 +514,31 @@ def test_the_render_command_refuses_without_both_arguments(capsys):
     assert "needs --skill and --mech" in capsys.readouterr().err
 
 
+def test_installed_check_validates_discovered_skills(tmp_path, monkeypatch, capsys):
+    from kg_microbe_skills import __main__ as cli
+    from kg_microbe_skills import catalogue
+
+    checkout = tmp_path / "checkout"
+    skills = checkout / ".claude" / "skills"
+    declared = skills / "declared"
+    declared.mkdir(parents=True)
+    (declared / "SKILL.md").write_text("---\nname: declared\n---\nA skill.\n")
+    wheel = tmp_path / "wheel/site-packages/kg_microbe_skills"
+    wheel.mkdir(parents=True)
+    monkeypatch.setattr(catalogue, "__file__", str(wheel / "catalogue.py"))
+    path = _write_catalogue(wheel, {"skills": {"declared": {"scope": "claw", "reason": "local"}}})
+    monkeypatch.setattr(catalogue, "CATALOGUE_PATH", path)
+    monkeypatch.setattr(cli, "_downstream", lambda root: ({}, [], set(), set()))
+    monkeypatch.chdir(declared)
+    assert cli.main(["check"]) == 0
+    capsys.readouterr()
+    extra = skills / "undeclared"
+    extra.mkdir()
+    (extra / "SKILL.md").write_text("---\nname: undeclared\n---\nAnother skill.\n")
+    assert cli.main(["check"]) == 1
+    assert "no catalogue entry: undeclared" in capsys.readouterr().err
+
+
 def test_catalogue_and_render_work_without_a_checkout(tmp_path, monkeypatch):
     """They read packaged data. Requiring `.claude/skills` to be somewhere above
     the working directory would make them unusable from an installed wheel,
@@ -522,6 +547,9 @@ def test_catalogue_and_render_work_without_a_checkout(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
 
+    with pytest.raises(SystemExit) as help_exit:
+        main(["--help"])
+    assert help_exit.value.code == 0
     assert main(["catalogue"]) == 0
     assert main(["render", "--skill", "review-open-issues", "--mech", "traitmech"]) == 0
 

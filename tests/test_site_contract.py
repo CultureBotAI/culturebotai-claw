@@ -641,11 +641,34 @@ def test_traitmech_needs_its_published_root_to_come_out_clean():
     assert check_site(site, allowed_hosts=hosts, published_root=root) == []
 
 
+@pytest.mark.parametrize("count", [1, 3])
+def test_structure_pages_resolve_only_published_sibling_images(tmp_path, count):
+    site = tmp_path / "pages"
+    folder = site / "structures" / "appendage"
+    folder.mkdir(parents=True)
+    images = tmp_path / "data" / "images"
+    images.mkdir(parents=True)
+    image = images / "shared.png"
+    image.write_bytes(b"fixture")
+    link = f"../../../data/images/{image.name}"
+    expected = []
+    for index in range(count):
+        name = f"sample-{index}"
+        page = folder / f"{name}.html"
+        page.write_text(PAGE.replace("</body>", f'<img src="{link}" alt="sample"></body>'))
+        expected.append((page.relative_to(site).as_posix(), "REFERENCE_OUTSIDE_SITE", repr(link)))
+
+    assert [(f.page, f.code, f.detail.split()[0]) for f in check_site(site)] == expected
+    assert check_site(site, published_root=tmp_path) == []
+    image.unlink()
+    missing = check_site(site, published_root=tmp_path)
+    assert [(f.page, f.code, f.detail.split()[0]) for f in missing] == [
+        (page, "BROKEN_REFERENCE", reference) for page, _, reference in expected
+    ]
+
+
 def test_cellstructuremech_needs_its_published_root_to_come_out_clean():
-    """The same declaration, on a second corpus that needs it for a different
-    reason. Five structure pages embed micrographs from ../../../data/images/,
-    which CellStructureMech publishes (Pages serves main at /) but which sit
-    outside the pages/ directory being checked."""
+    """Check the published site regardless of how many structure pages reference images."""
     try:
         root = resolve_mech_root("cellstructuremech", claw_root=CLAW_ROOT)
     except MechRootError as exc:
@@ -653,10 +676,6 @@ def test_cellstructuremech_needs_its_published_root_to_come_out_clean():
     site = root / "pages"
     if not site.is_dir():
         pytest.skip("cellstructuremech has no pages/ here")
-
-    without = check_site(site)
-    assert {f.code for f in without} == {"REFERENCE_OUTSIDE_SITE"}
-    assert len(without) == 5
 
     assert check_site(site, published_root=root) == []
 
@@ -692,6 +711,32 @@ def test_an_undeclared_cdn_would_be_caught_on_a_real_corpus():
 def test_the_cli_reports_a_disabled_mech_and_succeeds(capsys):
     assert main(["check", "--mech", "culturemech"]) == 0
     assert "declares no site contract" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("override", [[], ["--site", "preview"]])
+def test_cli_site_root_overrides_configured_checkout(tmp_path, monkeypatch, capsys, override):
+    configured, chosen = tmp_path / "configured", tmp_path / "chosen"
+    pages = chosen / (override[-1] if override else "pages")
+    pages.mkdir(parents=True)
+    (chosen / "published.txt").write_text("published")
+    (tmp_path / "escape.txt").write_text("outside")
+    (configured / "pages").mkdir(parents=True)
+    (configured / "pages/index.html").write_text(PAGE)
+    monkeypatch.setenv("TRAITMECH_ROOT", str(configured))
+    monkeypatch.chdir(tmp_path)
+    args = ["check", "--mech", "traitmech"]
+    assert main(args) == 0
+    assert str(configured / "pages") in capsys.readouterr().out
+    assert main(args + ["--root", str(tmp_path / "absent"), "--site", str(pages)]) == 2
+    assert "not a directory" in capsys.readouterr().err
+    args += ["--root", str(chosen), *override]
+    page = pages / "index.html"
+    page.write_text(PAGE.replace("</body>", '<a href="../published.txt">link</a></body>'))
+    assert main(args) == 0
+    assert str(pages) in capsys.readouterr().out
+    page.write_text(PAGE.replace("</body>", '<a href="../../escape.txt">link</a></body>'))
+    assert main(args) == 1
+    assert "REFERENCE_OUTSIDE_SITE" in capsys.readouterr().err
 
 
 def test_the_cli_fails_when_the_site_is_not_there(capsys, tmp_path):
