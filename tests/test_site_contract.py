@@ -694,6 +694,32 @@ def test_the_cli_reports_a_disabled_mech_and_succeeds(capsys):
     assert "declares no site contract" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("override", [[], ["--site", "preview"]])
+def test_cli_site_root_overrides_configured_checkout(tmp_path, monkeypatch, capsys, override):
+    configured, chosen = tmp_path / "configured", tmp_path / "chosen"
+    pages = chosen / (override[-1] if override else "pages")
+    pages.mkdir(parents=True)
+    (chosen / "published.txt").write_text("published")
+    (tmp_path / "escape.txt").write_text("outside")
+    (configured / "pages").mkdir(parents=True)
+    (configured / "pages/index.html").write_text(PAGE)
+    monkeypatch.setenv("TRAITMECH_ROOT", str(configured))
+    monkeypatch.chdir(tmp_path)
+    args = ["check", "--mech", "traitmech"]
+    assert main(args) == 0
+    assert str(configured / "pages") in capsys.readouterr().out
+    assert main(args + ["--root", str(tmp_path / "absent"), "--site", str(pages)]) == 2
+    assert "not a directory" in capsys.readouterr().err
+    args += ["--root", str(chosen), *override]
+    page = pages / "index.html"
+    page.write_text(PAGE.replace("</body>", '<a href="../published.txt">link</a></body>'))
+    assert main(args) == 0
+    assert str(pages) in capsys.readouterr().out
+    page.write_text(PAGE.replace("</body>", '<a href="../../escape.txt">link</a></body>'))
+    assert main(args) == 1
+    assert "REFERENCE_OUTSIDE_SITE" in capsys.readouterr().err
+
+
 def test_the_cli_fails_when_the_site_is_not_there(capsys, tmp_path):
     assert main(["check", "--mech", "traitmech", "--site", str(tmp_path / "no")]) == 2
     assert "no site at" in capsys.readouterr().err
