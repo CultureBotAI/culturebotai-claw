@@ -178,7 +178,7 @@ def read_text(data: bytes, media_type: str, api: Any) -> tuple[str | None, str, 
     # markup as prose would let the abstract count as article body text.
     if fmt == "text" and re.match(
         rb"(?:\xef\xbb\xbf)?\s*(?:(?><!--.*?-->|<\?.*?\?>)\s*)*"
-        rb"<(?:!DOCTYPE\s+)?(?:[\w.-]+:)?article(?=[\s/>])", data, re.DOTALL
+        rb"<(?:!DOCTYPE\s+)?(?:[\w.-]+:)?(?:article|pmc-articleset)(?=[\s/>])", data, re.DOTALL
     ):
         return None, "", "media_type_mismatch", 0
     sniffed = api.sniff_format(data)

@@ -488,8 +488,17 @@ def installed():
     return version("linkml-reference-validator")
 
 
-def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, installed):
+@pytest.mark.parametrize("opening", [
+    pytest.param(b"", id="article"),
+    pytest.param(b"<pmc-articleset>", id="wrapped"),
+    pytest.param(b"<!-- export -->\n<pmc-articleset>", id="comment"),
+    pytest.param(b'<pmc-articleset xmlns:xlink="http://www.w3.org/1999/xlink">', id="namespace"),
+    pytest.param(b"<!DOCTYPE pmc-articleset>\n<pmc-articleset>", id="doctype"),
+])
+def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, installed, opening):
     data = JATS.split(b"?>", 1)[1]
+    if opening:
+        data = opening + data + b"</pmc-articleset>"
     path = tmp_path / "article"
     path.write_bytes(data)
     quotes = ["Front matter epsilon appears here"] * 3 + ["Gamma reduces delta"]
@@ -501,6 +510,25 @@ def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, ins
     assert results[0] == results[1] == ("not_compared", "media_type_mismatch")
     assert results[2][0] == "no_match"
     assert results[3] == ("match", "match")
+
+
+@pytest.mark.parametrize("prefix", [
+    b'<!-- export --><?source pmc?><j:pmc-articleset xmlns:j="urn:test">',
+    b'<pmc-articleset xmlns="urn:test">',
+    b'<!DOCTYPE j:pmc-articleset SYSTEM "local.dtd">',
+])
+def test_article_set_root_or_doctype_with_namespace_rejects_prose(prefix):
+    from kg_microbe_evidence import source_check_worker
+
+    result = source_check_worker.read_text(prefix + BODY.encode(), "text/markdown", StubAPI())
+    assert result == (None, "", "media_type_mismatch", 0)
+
+
+def test_article_set_name_must_end_at_a_tag_boundary():
+    from kg_microbe_evidence import source_check_worker
+
+    prose = "<pmc-articleset-notes> " + BODY
+    assert source_check_worker.read_text(prose.encode(), "text/markdown", StubAPI())[0] == prose
 
 
 def test_missing_html_reader_does_not_claim_body_coverage(setup):
