@@ -559,8 +559,8 @@ def action_id(ledger: dict, kind: str) -> str:
                    ledger["adopted_goal"], kind])[:24]
 
 
-def decide(ledger: dict, observation: dict) -> dict:
-    """Pure next-action reducer. A send is never evidence of completion."""
+def decide(ledger: dict, observation: dict, *, session: Path | None = None) -> dict:
+    """Next-action reducer. A send is never evidence of completion."""
     if observation.get("error"):
         return {"phase": "unavailable", "reason": observation["error"]}
     if ledger.get("schema_version") == 1 and ledger["stage"] > 4:
@@ -608,7 +608,7 @@ def decide(ledger: dict, observation: dict) -> dict:
                  if scoped(a, ledger) and a["kind"] in {"assess_and_finalize", "finalize", "repair_closure"}
                  and a["state"] in BLOCKING_RECEIPTS]
         if prior:
-            return repair_decision(ledger, observation, MISSING_RECEIPT)
+            return repair_decision(ledger, observation, MISSING_RECEIPT, session=session)
         state = observation.get("goal_state")
         if state == "completed":
             kind = "finalize"
@@ -623,7 +623,43 @@ def decide(ledger: dict, observation: dict) -> dict:
     return {"phase": "ready_to_dispatch", "action": kind, "action_id": identifier}
 
 
-def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=None) -> dict:
+def legacy_repair(action: dict, ledger: dict, reason: str, receipt_hash: str | None,
+                  session: Path | None) -> dict:
+    """Recover pre-upgrade feedback for accounting only. Leave unknown actions intact."""
+    from kg_microbe_workflows.instructions import verify_instruction
+
+    for message, sha in ((MISSING_RECEIPT, None), (reason, receipt_hash)):
+        context = digest([message, action.get("native_step_index"), sha])
+        if action.get("id") == action_id(ledger, "repair_closure:" + context):
+            return dict(action, repair_reason=message, receipt_hash=sha)
+
+    # A reminder could hash the previous stage's file. Its bytes may be gone.
+    text = action.get("message")
+    if "instruction_artifact" in action:
+        artifact = action["instruction_artifact"]
+        if session is None or not isinstance(artifact, dict):
+            return action
+        try:
+            payload = json.loads(verify_instruction(session, artifact))
+        except (OSError, ValueError):
+            return action
+        if (not isinstance(payload, dict) or payload.get("kind") != "repair_closure"
+                or payload.get("action_id") != action.get("id")):
+            return action
+        text = payload.get("instruction")
+    elif isinstance(text, str) and "message_sha256" in action:
+        if hashlib.sha256(text.encode()).hexdigest() != action["message_sha256"]:
+            return action
+    if isinstance(text, str):
+        _, _, report = text.partition("The independent verifier reports: ")
+        message, end, _ = report.partition(". Re-read current status and existing PR/review/issues before acting;")
+        if message and end:
+            return dict(action, repair_reason=message)
+    return action
+
+
+def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=None,
+                    *, session: Path | None = None) -> dict:
     """Rate-limit missing-receipt reminders separately from verifier feedback."""
     fallback = {"phase": "requires_intervention", "reason": reason}
     progress = observation.get("agent_progress") or {}
@@ -663,16 +699,9 @@ def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=N
             if correction(action["repair_reason"], action.get("receipt_hash")) == specific:
                 history.append(action)
             continue
-        # Old reservations only encoded the reason and hash in their action ID.
-        old_step = action.get("native_step_index")
-        if specific:
-            old_context = digest([reason, old_step, receipt_hash])
-            if action.get("id") == action_id(ledger, "repair_closure:" + old_context):
-                return fallback
-            reminder = digest([MISSING_RECEIPT, old_step, None])
-            if action.get("id") == action_id(ledger, "repair_closure:" + reminder):
-                continue
-        history.append(action)  # Count unclassifiable legacy reservations conservatively.
+        old = legacy_repair(action, ledger, reason, receipt_hash, session)
+        if "repair_reason" not in old or (old["repair_reason"] != MISSING_RECEIPT) == specific:
+            history.append(old)
     known = any(a.get("repair_reason") == reason for a in history)
     if len(history) >= 3 and (not specific or known or len(history) >= 4):
         limit = "three bounded closure repairs exhausted" if specific else "three receipt reminders exhausted"
@@ -680,6 +709,7 @@ def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=N
         fallback["current_reason_dispatched"] = known
         fallback["repair_history"] = [
             {key: a.get(key) for key in ("repair_reason", "receipt_hash", "reserved_epoch_ms")}
+            | ({"classification": "unknown_legacy_counted"} if "repair_reason" not in a else {})
             for a in sorted(history, key=lambda a: a.get("reserved_epoch_ms", 0))
         ]
         return fallback
@@ -2684,7 +2714,7 @@ class Supervisor:
         fresh = self.observe(target, fresh=True, allow_redraw=False)
         fresh["agent_progress"] = self.progress(target, ledger)
         reason = None
-        if decide(ledger, fresh).get("action_id") != decision.get("action_id"):
+        if decide(ledger, fresh, session=self.directory(target)).get("action_id") != decision.get("action_id"):
             reason = "goal prerequisite changed before boundary maintenance"
         else:
             errors = self.skill_errors(target, ledger["stage"], ledger)
@@ -2744,9 +2774,10 @@ class Supervisor:
                 current_hash = hashlib.sha256(receipt_path.read_bytes()).hexdigest() if receipt_path.is_file() else None
                 if current_hash != decision.get("receipt_hash"):
                     return {"state": "not-sent", "reason": "receipt changed before repair instruction"}
-                current = repair_decision(ledger, observation, decision["repair_reason"], current_hash)
+                current = repair_decision(ledger, observation, decision["repair_reason"], current_hash,
+                                          session=receipt_path.parent)
             else:
-                current = decide(ledger, observation)
+                current = decide(ledger, observation, session=self.directory(target))
             if current.get("action_id") != decision.get("action_id"):
                 return {"state": "not-sent", "reason": "prerequisite changed before send"}
             errors = self.skill_errors(target, ledger["stage"], ledger)
@@ -3054,14 +3085,16 @@ class Supervisor:
                     freshness_error = str(error)
                 except Exception as error:
                     receipt_errors.append(str(error)[:700])
-            decision = decide(ledger, observation)
+            decision = decide(ledger, observation, session=directory)
             if freshness_error:
                 decision = {"phase": "blocked", "blocker": "repository_freshness", "reason": freshness_error}
             elif receipt_errors:
                 receipt_hash = hashlib.sha256(receipt_path.read_bytes()).hexdigest() if receipt_path.is_file() and not receipt_path.is_symlink() and receipt_path.resolve().parent == directory.resolve() else None
-                decision = repair_decision(ledger, observation, "; ".join(receipt_errors), receipt_hash)
+                decision = repair_decision(ledger, observation, "; ".join(receipt_errors), receipt_hash,
+                                           session=directory)
             elif decision.get("action") == "repair_closure" and receipt_path.is_file():
-                decision = repair_decision(ledger, observation, decision["repair_reason"], hashlib.sha256(receipt_path.read_bytes()).hexdigest())
+                decision = repair_decision(ledger, observation, decision["repair_reason"],
+                                           hashlib.sha256(receipt_path.read_bytes()).hexdigest(), session=directory)
             if decision.get("action"):
                 errors = self.skill_errors(target, ledger["stage"], ledger)
                 if workflow_stage_key(ledger) == "resolve_review_findings" and not previous_evidence(ledger, ledger["stage"]):

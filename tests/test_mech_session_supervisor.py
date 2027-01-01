@@ -735,6 +735,69 @@ def test_identical_receipt_error_does_not_spend_a_slot_after_new_work(setup, mon
     assert "action" not in decision
 
 
+@pytest.mark.parametrize("delivery", ["artifact", "inline", "changed"])
+def test_upgrade_keeps_old_reminders_out_of_correction_budget(setup, monkeypatch, delivery):
+    from kg_microbe_workflows.instructions import prepare_instruction
+
+    clock = [1000]
+    monkeypatch.setattr(supervisor.time, "time", lambda: clock[0])
+    instance = make_instance(setup, monkeypatch, lambda *_: "sent")
+    directory = instance.directory(setup.target)
+    path = directory / "completion.json"
+    supervisor.atomic_json(path, setup.receipt)
+    ledger = setup.ledger
+    ledger.update(stage=2, completed_stages=[{"stage": 1, "receipt_sha256": supervisor.digest(setup.receipt)}])
+    # The old supervisor hashed the previous stage's file even for reminders.
+    archived_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    for step in range(1, 4):
+        context = supervisor.digest([supervisor.MISSING_RECEIPT, step, archived_hash])
+        key = supervisor.action_id(ledger, "repair_closure:" + context)
+        message = (f"[MECH-WORKFLOW-{key}] The independent verifier reports: "
+                   "accepted instruction finished or stalled without a valid closure receipt. "
+                   "Re-read current status and existing PR/review/issues before acting; reuse proven completed steps.")
+        if delivery == "inline":
+            recorded = {"message": message, "message_sha256": hashlib.sha256(message.encode()).hexdigest()}
+        else:
+            recorded = prepare_instruction(directory, {"action_id": key, "kind": "repair_closure"}, message)
+            if delivery == "changed":
+                with Path(recorded["instruction_artifact"]["path"]).open("ab") as stream:
+                    stream.write(b" ")  # Still valid JSON, but no longer verified.
+        ledger["actions"][key] = {
+            "id": key, "kind": "repair_closure", "stage": 2, "state": "accepted",
+            "reserved_epoch_ms": step, "native_step_index": step, **recorded,
+        }
+    instance.save(setup.target, ledger)
+
+    def next_decision():
+        instance.sweep(apply=False)
+        return supervisor.read_json(directory / "status.json")["decision"]
+
+    exhausted = next_decision()
+    assert exhausted["phase"] == "requires_intervention"
+    for field, value in [("status", "pending"), ("remaining_findings", 1), ("head_sha", FIX)]:
+        receipt = copy.deepcopy(setup.receipt)
+        receipt["stage"] = 2
+        receipt["review"][field] = value
+        supervisor.atomic_json(path, receipt)
+        decision = next_decision()
+        if delivery == "changed" and field == "remaining_findings":
+            assert decision["phase"] == "requires_intervention"
+            assert [row["classification"] for row in decision["repair_history"][:3]] == ["unknown_legacy_counted"] * 3
+            return
+        assert decision.get("action") == "repair_closure", (field, decision)
+        assert f"review.{field}" in decision["repair_reason"]
+        assert instance.dispatch(setup.target, ledger, decision)["state"] == "uncertain"
+        ledger["actions"][decision["action_id"]]["state"] = "accepted"
+        instance.save(setup.target, ledger)
+        clock[0] += 61
+        setup.observation["native"]["last_step"]["index"] += 1
+    assert [row["repair_reason"] for row in exhausted["repair_history"]] == [supervisor.MISSING_RECEIPT] * 3
+    # The extra slot for a previously unseen error is still available.
+    receipt["review"]["head_sha"] = MERGE
+    supervisor.atomic_json(path, receipt)
+    assert next_decision()["action"] == "repair_closure"
+
+
 def test_old_repair_id_still_suppresses_identical_error(setup, monkeypatch):
     monkeypatch.setattr(supervisor.time, "time", lambda: 1000)
     # Pre-upgrade ledgers recorded the reason and receipt only in the action ID.
