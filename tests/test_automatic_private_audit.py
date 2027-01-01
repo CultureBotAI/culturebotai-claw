@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import copy
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 import test_private_scaleup_audit as fixtures
+import yaml
 from test_private_scaleup_audit import APP_ID, NOW, PrivateAPI, PublicAPI
 
 from kg_microbe_governance import automatic_private_audit as auto
@@ -114,7 +116,8 @@ class MetadataAPI(PublicAPI):
                 "object": {"type": "commit", "sha": self.parent["head_sha"]},
             }
         if "/compare/" in path:
-            return {"merge_base_commit": {"sha": self.current_main}, "status": "ahead"}
+            status = "identical" if path.endswith(f"/compare/{MAIN}...{MAIN}") else "ahead"
+            return {"merge_base_commit": {"sha": self.current_main}, "status": status}
         return super().get(path)
 
 
@@ -165,6 +168,36 @@ def verify(public, source):
         now=NOW + timedelta(seconds=2),
         clock=lambda: NOW + timedelta(seconds=2),
     )
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_older_pr_snapshot_needs_current_merge_and_proven_ancestry(source, recorded):
+    public = MetadataAPI(source)
+    old = "b" * 40
+    public.pr["base"]["sha"] = public.parent["pull_requests"][0]["base"]["sha"] = old
+    if not recorded:
+        public.parent["pull_requests"] = []  # The run in #1225 used commit associations.
+    compare = f"/repos/{manual.CONTROL}/compare/{old}...{MAIN}?per_page=1"
+    proof = {"status": "ahead", "merge_base_commit": {"sha": old}}
+    get = public.get
+    public.get = lambda path: proof if path == compare else get(path)
+
+    bound = binding(public)
+    assert bound["base_sha"] == old  # Keep the snapshot as data in the receipt.
+    assert bound["protected_main_sha"] == MAIN
+    assert bound["checkout_sha"] == MERGE and bound["source_head"] == HEAD
+    assert auto.parent_binding(public, PARENT, ATTEMPT) == bound  # Protected preflight.
+
+    public.merge["parents"][0]["sha"] = old
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+    public.merge["parents"][0]["sha"] = MAIN
+    proof["merge_base_commit"]["sha"] = HEAD
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+    proof.update(merge_base_commit={"sha": old}, status="diverged")
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
 
 
 def test_fork_pr_empty_run_association_uses_exact_commit_association_not_branch_guess(
@@ -230,6 +263,103 @@ def test_parent_binding_rejects_wrong_or_stale_authority(source, change):
         )
     with pytest.raises(manual.AuditError):
         binding(public)
+
+
+@pytest.mark.parametrize("subject", ["current_pr", "older_pr", "merge_group"])
+@pytest.mark.parametrize("moving", ["main", "subject"])
+def test_final_binding_rejects_changes_during_last_proof(source, subject, moving):
+    public = MetadataAPI(source)
+    if subject == "merge_group":
+        public.parent.update(
+            event="merge_group", head_sha=MERGE, pull_requests=[],
+            head_branch="gh-readonly-queue/main/pr-17-fixture",
+        )
+    elif subject == "older_pr":
+        public.parent["pull_requests"] = []
+        public.pr["base"]["sha"] = "b" * 40
+
+    get = public.get
+    final = False
+    queue_sha = MERGE
+
+    def read(path):
+        nonlocal queue_sha
+        if subject == "older_pr" and "/compare/" in path:
+            proof = {"status": "ahead", "merge_base_commit": {"sha": "b" * 40}}
+        else:
+            proof = get(path)
+        if "/git/ref/heads/gh-readonly-queue/" in path:
+            proof["object"]["sha"] = queue_sha
+        # Complete the immutable proof for the original SHAs while one live ref moves.
+        last = "/git/commits/" if subject == "current_pr" else "/compare/"
+        if final and last in path:
+            if moving == "main":
+                public.current_main = "d" * 40
+            elif subject == "merge_group":
+                queue_sha = "f" * 40
+            else:
+                public.pr["merge_commit_sha"] = "f" * 40
+        return proof
+
+    public.get = read
+    assert binding(public)["checkout_sha"] == MERGE
+    final = True
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+
+
+def test_speculative_queue_entry_is_only_the_candidate(source):
+    public = MetadataAPI(source)
+    previous = "b" * 40
+    branch = f"gh-readonly-queue/main/pr-17-{previous}"
+    public.parent.update(event="merge_group", head_sha=MERGE, head_branch=branch, pull_requests=[])
+    ref = f"/repos/{manual.CONTROL}/git/ref/heads/{branch}"
+    compare = f"/repos/{manual.CONTROL}/compare/{MAIN}...{MERGE}"
+
+    bound = binding(public)
+    assert bound["protected_main_sha"] == bound["base_sha"] == MAIN
+    assert bound["checkout_sha"] == bound["source_head"] == MERGE
+    assert ref in public.calls and compare in public.calls
+    # The metadata alone cannot tell us which code the two jobs actually install.
+    path = Path(__file__).resolve().parents[1] / auto.PARENT_WORKFLOW
+    workflow = yaml.safe_load(path.read_text())
+    for job in ("fleet-audit", "verified-fleet"):
+        trusted, = (
+            step["with"] for step in workflow["jobs"][job]["steps"]
+            if step.get("with", {}).get("path") == "fleet/trusted-claw"
+        )
+        assert trusted["ref"] == (
+            "${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}"
+        )
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        auto.parent_binding(public, PARENT, ATTEMPT, checkout_sha=previous)
+
+    get = public.get
+    moved = get(ref)
+    moved["object"]["sha"] = previous
+    public.get = lambda path: moved if path == ref else get(path)
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+    unrelated = {"status": "ahead", "merge_base_commit": {"sha": previous}}
+    public.get = lambda path: unrelated if path == compare else get(path)
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        binding(public)
+
+
+@pytest.mark.parametrize("sha,status", [(MERGE, "identical"), (MAIN, "ahead")])
+def test_queue_rejects_status_inconsistent_with_compared_shas(source, sha, status):
+    public = MetadataAPI(source)
+    public.parent.update(
+        event="merge_group", head_sha=sha, pull_requests=[],
+        head_branch="gh-readonly-queue/main/pr-17-fixture",
+    )
+    compare = f"/repos/{manual.CONTROL}/compare/{MAIN}...{sha}"
+    proof = {"status": status, "merge_base_commit": {"sha": MAIN}}
+    get = public.get
+    public.get = lambda path: proof if path == compare else get(path)
+
+    with pytest.raises(manual.AuditError, match="producer_untrusted"):
+        auto.parent_binding(public, PARENT, ATTEMPT, checkout_sha=sha)
 
 
 @pytest.mark.parametrize(

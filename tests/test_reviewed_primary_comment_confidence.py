@@ -8,7 +8,13 @@ import pytest
 from test_mim_owned_name_export import cli as cli  # noqa: F401
 from test_mim_owned_name_export import read_rows
 from test_mim_stable_identity import stable_cli as stable_cli  # noqa: F401
-from test_reviewed_primary_methods import API, SCOPED_FIXTURE, commit_controls, scoped_controls, setup
+from test_reviewed_primary_methods import (
+    API,
+    SCOPED_FIXTURE,
+    commit_controls,
+    scoped_controls,
+    setup,
+)
 
 
 def stage(stable_cli, *, change=None):

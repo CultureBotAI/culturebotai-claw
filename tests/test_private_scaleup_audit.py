@@ -269,6 +269,7 @@ def test_receipt_schema_is_closed_complete_bound_and_fresh(source, change):
 class PublicAPI:
     def __init__(self, value):
         self.calls = []
+        self.current_main = PRODUCER
         self.run = {"id": 101, "run_attempt": 2, "event": "workflow_dispatch", "head_branch": "main",
                     "head_sha": PRODUCER, "path": audit.WORKFLOW, "repository": {"id": audit.CONTROL_ID},
                     "status": "completed", "conclusion": "success", "run_started_at": NOW.isoformat(),
@@ -290,6 +291,8 @@ class PublicAPI:
 
     def get(self, path):
         self.calls.append(path)
+        if path == f"/repos/{audit.CONTROL}/git/ref/heads/main":
+            return {"ref": "refs/heads/main", "object": {"type": "commit", "sha": self.current_main}}
         if path.endswith("/attempts/2"):
             return copy.deepcopy(self.run)
         if path.endswith("/artifacts?per_page=100"):
@@ -424,6 +427,47 @@ def test_producer_version_requires_exact_authoritative_main_including_other_exec
     put(root, "sitecustomize.py", "dirty startup context\n")
     with pytest.raises(audit.AuditError, match="producer_untrusted"):
         audit.trusted_producer_shas(root, public)
+
+
+@pytest.mark.parametrize("advance", [False, True])
+def test_manual_verify_rechecks_main_after_receipt_download(source, tmp_path, monkeypatch, capsys, advance):
+    root = tmp_path / "trusted"
+    init(root, audit.CONTROL)
+    put(root, audit.WORKFLOW, "protected workflow\n")
+    head = commit(root)
+    value, _ = receipt(source)
+    value["producer"]["sha"] = head
+    public = PublicAPI(value)
+    public.current_main = public.run["head_sha"] = head
+    download = public.request
+
+    def request(path, *, archive=False):
+        raw = download(path, archive=archive)
+        if advance:
+            public.current_main = "d" * 40
+        return raw
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(public, "request", request)
+    monkeypatch.setattr(audit, "GitHubRead", lambda token: public)
+    monkeypatch.setattr(audit, "load_policy", lambda: source[0])
+    monkeypatch.setattr(audit, "datetime", Clock)
+    monkeypatch.setenv("SCALEUP_AUDIT_APP_ID", str(APP_ID))
+    result = audit.main(["verify", "--trusted-root", str(root), "--subject-head", SUBJECT,
+                         "--run-id", "101", "--attempt", "2"])
+    output = capsys.readouterr()
+    if advance:
+        assert result == 2 and output.err.strip() == "producer_untrusted"
+        assert not output.out
+    else:
+        assert result == 0 and output.out.strip() == "verified_scaleup_governance_receipt_installed"
+    main_ref = f"/repos/{audit.CONTROL}/git/ref/heads/main"
+    assert public.calls[0] == main_ref
+    assert public.calls[-2:] == [f"/repos/{audit.CONTROL}/actions/artifacts/51/zip", main_ref]
 
 
 def test_cli_masks_unexpected_private_errors_and_refuses_missing_configuration(monkeypatch, capsys, tmp_path):

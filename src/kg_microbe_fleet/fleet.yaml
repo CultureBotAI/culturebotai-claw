@@ -3108,3 +3108,308 @@ mechs:
       site_contract:
         status: disabled
         reason: No built site has been verified against the shared HTML contract.
+
+  # Admission commits RNATraitsMech to the governed files only. Every other
+  # capability stays off until its native check has been verified.
+  rnatraitsmech:
+    display_name: RNATraitsMech
+    github: CultureBotAI/RNATraitsMech
+    environment_variable: RNATRAITSMECH_ROOT
+    package_path: src/rnatraitsmech
+    schema_paths:
+    - src/rnatraitsmech/schema/rnatraitsmech.yaml
+    record_globs:
+    - data/traits/**/*.yaml
+    vendored_role: consumer
+    serialization:
+      verified: false
+      reason: The native writers keep their own YAML layout. Measure record round trips before enabling shared serialization.
+    capabilities:
+      id_label_validation:
+        status: disabled
+        reason: Local term checks validate SO and GO labels. A fleet adapter must distinguish ontology labels from preferred RNA trait names.
+      curation_history:
+        status: disabled
+        reason: Curators append record events and write separate session files. Verify both with the fleet history checks before enabling them.
+      record_review:
+        status: disabled
+        reason: The repository has a native review profile and the shared review tools. Run one bounded fleet review first, and confirm that a person still decides REVIEWED status.
+      strict_validation:
+        status: disabled
+        reason: The native validator adds axis, evidence and review rules to a closed record schema. Test the fleet command against both before enabling it.
+      schema_sync:
+        status: disabled
+        reason: Local tests pin the two shared schemas. Changes to these copies still require coordinated review of the source revision.
+      release_management:
+        status: disabled
+        reason: Settle source rights and release metadata (RNATraitsMech issue 4) before distribution.
+      build_coordination:
+        status: disabled
+        reason: The project builds with uv and just. Fleet coordination needs a verified build in an isolated checkout.
+      documentation:
+        status: disabled
+        reason: The repository builds and publishes its own guides and browser. Verify one coordinated documentation change before enabling this.
+      testing:
+        status: disabled
+        reason: GitHub runs just qc and validates changed records. Fleet test reporting needs to distinguish offline checks from live reference checks.
+      refactoring:
+        status: disabled
+        reason: Review the boundary between native RNA code, Copier outputs and the two governed schemas before coordinated edits.
+      coordination_hooks:
+        status: disabled
+        reason: The native worktree and PR process needs review before the coordinator can manage checkout activity.
+      deep_research:
+        status: disabled
+        reason: Curators inspect sources from the ranked queue. Automatic research needs a reviewed provider and evidence policy.
+      edison_key_discovery:
+        status: not_applicable
+        reason: The documented curation process retrieves references by identifier and requires no Edison provider key.
+      environment_coverage:
+        status: not_applicable
+        reason: RNA trait classes fall outside the environmental inventory of culture media, ingredients and microbial communities.
+      knowledge_gap_scan:
+        status: disabled
+        reason: The fleet scan labels every proposal KNOWLEDGE_GAP. Curators should first decide whether OPEN_QUESTION fits better, then add a scan configuration.
+      vendored_sync:
+        status: enabled
+      unmapped_inventory_input:
+        status: not_applicable
+        reason: The inventory collects unmapped culture medium ingredients. These records define properties of RNA.
+      source_catalogue:
+        status: disabled
+        reason: The native queue ranks leads. A catalogue also needs redistribution rights and asset checks (RNATraitsMech issue 4).
+      evidence_reference_validation:
+        status: disabled
+        reason: Native validation checks quotes against a reference cache that Git ignores. A fleet profile needs a cache the fleet reader accepts, and must cover definitions, records, descriptors, mappings, mechanism nodes and causal edges.
+      taxon_links:
+        status: disabled
+        reason: Trait definitions are reusable across organisms. Reassess taxon fields when the occurrence model (RNATraitsMech issue 2) is defined.
+      corpus_statistics:
+        status: disabled
+        reason: Use just report locally until fleet counts agree on the trait class as the unit and on the treatment of retired IDs.
+      causal_graph_coverage:
+        status: disabled
+        reason: Records may include mechanisms with nested downstream edges. Define which class descriptions need a graph before measuring coverage.
+      page_budgets:
+        status: disabled
+        reason: Measure the published browser and schema pages before setting size limits for the site.
+      kgx_export:
+        status: disabled
+        reason: The native KGX writer exports descriptor links. Verify status and publication fields with a fleet reader before enabling export.
+      source_queue:
+        status: disabled
+        reason: At admission the native queue lacked nine of the fleet contract's eleven core columns, including source_id. Migrate it, and record verified terms and dates for adopted sources, before enabling the reader.
+      metpo_proposal:
+        status: not_applicable
+        reason: The records describe molecular properties of RNA. A microbial phenotype associated with an RNA trait would need separate organism-level evidence. Revisit METPO proposals if the corpus begins curating those phenotypes.
+      sssom_export:
+        status: disabled
+        reason: Validate one evidenced mapping through the native SSSOM writer and the fleet reader before activation.
+      writer_audit:
+        status: disabled
+        reason: Check how the fleet audit recognizes the native record, evidence and history writers and their dry runs.
+      site_contract:
+        status: disabled
+        reason: The repository checks its site with its own settings. Review the built browser and guides against the fleet site contract before enabling this.
+
+  gapmech:
+    display_name: GapMech
+    github: CultureBotAI/GapMech
+    environment_variable: GAPMECH_ROOT
+    package_path: src/gapmech
+    schema_paths:
+    - src/gapmech/schema/gapmech.yaml
+    record_globs:
+    - data/knowledge_gaps/**/*.yaml
+    vendored_role: consumer
+    serialization:
+      verified: false
+      reason: Check native question round trips before enabling shared serialization.
+    capabilities:
+      id_label_validation:
+        status: disabled
+        reason: Verify ontology label checks against a native question with term bindings.
+      curation_history:
+        status: disabled
+        reason: Confirm the native event format with the fleet history reader on the first curated question.
+      record_review:
+        status: disabled
+        reason: Establish a review profile for questions and test it on a proposed question before enabling reviews.
+      strict_validation:
+        status: disabled
+        reason: Native QC runs closed schema validation. Verify the coordinated command with populated examples.
+      schema_sync:
+        status: disabled
+        reason: Confirm the shared schema pins and exercise an isolated synchronization before enabling writes.
+      release_management:
+        status: disabled
+        reason: A public documentation site exists. Distribution of data needs a reviewed release plan.
+      build_coordination:
+        status: disabled
+        reason: The native build uses uv and just. Exercise the fleet build adapter in isolation.
+      documentation:
+        status: disabled
+        reason: Verify a coordinated documentation build before enabling this shared capability.
+      testing:
+        status: disabled
+        reason: Native QC runs the tests. Verify the fleet test adapter separately.
+      refactoring:
+        status: disabled
+        reason: Review the native package layout and command scope before coordinated refactoring.
+      coordination_hooks:
+        status: disabled
+        reason: Review hook installation and ownership in a separate change.
+      deep_research:
+        status: disabled
+        reason: Define a provider profile and evidence policy for open questions before enabling research.
+      edison_key_discovery:
+        status: disabled
+        reason: No native provider workflow requires credential discovery.
+      environment_coverage:
+        status: not_applicable
+        reason: The dashboard measures environment annotations in media, ingredient and community records. GapMech curates research questions.
+      knowledge_gap_scan:
+        status: disabled
+        reason: The registry curates questions. Decide how to prevent duplicate ingestion of gaps from other projects.
+      vendored_sync:
+        status: enabled
+      unmapped_inventory_input:
+        status: not_applicable
+        reason: The inventory collects unmapped culture-medium ingredient names. GapMech curates research questions.
+      source_catalogue:
+        status: disabled
+        reason: Define a source acquisition and reuse policy for question evidence.
+      evidence_reference_validation:
+        status: disabled
+        reason: The repository checks citations natively. A shared validation profile needs cache and field coverage tests.
+      taxon_links:
+        status: disabled
+        reason: Assess organism context after the first question with a taxon binding.
+      corpus_statistics:
+        status: disabled
+        reason: The site reports an empty registry. Verify shared statistics with a populated record.
+      causal_graph_coverage:
+        status: disabled
+        reason: Define when an open question needs a mechanism and what evidence would support its edges.
+      page_budgets:
+        status: disabled
+        reason: Establish a size baseline after populated records and search assets are published.
+      kgx_export:
+        status: disabled
+        reason: Compare the native graph output against the shared export contract on a populated registry.
+      source_queue:
+        status: disabled
+        reason: A source intake queue needs an agreed question triage process.
+      metpo_proposal:
+        status: disabled
+        reason: A question does not establish a microbial phenotype. Review any phenotype proposal workflow separately.
+      sssom_export:
+        status: disabled
+        reason: Verify native mapping predicates and metadata with the fleet export checker.
+      writer_audit:
+        status: disabled
+        reason: Qualify native question writers and their round trips with the shared audit.
+      site_contract:
+        status: disabled
+        reason: The native registry and status tree are live. Verify the shared HTML contract after population.
+
+  scaleupmech:
+    display_name: ScaleupMech
+    github: CultureBotAI/ScaleupMech
+    environment_variable: SCALEUPMECH_ROOT
+    package_path: src/scaleupmech
+    schema_paths:
+    - src/scaleupmech/schema/scaleupmech.yaml
+    record_globs:
+    - data/scale_transfers/*.yaml
+    vendored_role: consumer
+    serialization:
+      verified: false
+      reason: The inspected scaffold has no tracked scale-transfer YAML records. Measure native round trips after separately reviewed seed adoption.
+    capabilities:
+      id_label_validation:
+        status: disabled
+        reason: Native validator files are present; a scale-transfer ontology adapter remains unverified.
+      curation_history:
+        status: disabled
+        reason: Native history schema is present; the append-only scale-transfer write workflow remains unverified.
+      record_review:
+        status: disabled
+        reason: Native review profile and helpers are present; generic record-review capability promotion needs separate review.
+      strict_validation:
+        status: disabled
+        reason: Native scale-transfer validation is present; shared general-agent recipe compatibility remains unverified.
+      schema_sync:
+        status: disabled
+        reason: The native scale-transfer schema is present; shared generation adapter compatibility remains unverified.
+      release_management:
+        status: disabled
+        reason: Native infrastructure is present; shared release recipe compatibility remains unverified.
+      build_coordination:
+        status: disabled
+        reason: Native infrastructure is present; shared build recipe compatibility remains unverified.
+      documentation:
+        status: disabled
+        reason: Native documentation is present; shared documentation recipe compatibility remains unverified.
+      testing:
+        status: disabled
+        reason: Native tests are present; shared general-agent test recipe compatibility remains unverified.
+      refactoring:
+        status: disabled
+        reason: Native development infrastructure is present; shared refactoring adapter compatibility remains unverified.
+      coordination_hooks:
+        status: disabled
+        reason: Local coordination hooks have not been adopted or verified.
+      deep_research:
+        status: disabled
+        reason: No shared research-provider adapter has been adopted.
+      edison_key_discovery:
+        status: not_applicable
+        reason: The reviewed scale-transfer admission does not adopt an Edison provider integration.
+      environment_coverage:
+        status: not_applicable
+        reason: Scale-transfer evidence is not a microbial environment inventory.
+      knowledge_gap_scan:
+        status: disabled
+        reason: No shared knowledge-gap scanner adapter has been adopted.
+      vendored_sync:
+        status: enabled
+      unmapped_inventory_input:
+        status: not_applicable
+        reason: Scale-transfer records are not a culture-medium ingredient inventory.
+      source_catalogue:
+        status: disabled
+        reason: Scale-transfer source-catalogue capability promotion awaits a reviewed native adapter.
+      evidence_reference_validation:
+        status: disabled
+        reason: Domain source and quote-validation adapters require separate validation after seed curation.
+      corpus_statistics:
+        status: disabled
+        reason: The inspected scaffold has no tracked scale-transfer YAML records; populated census fields remain unmeasured.
+      causal_graph_coverage:
+        status: disabled
+        reason: Observed changes across scales do not themselves establish causal mechanisms.
+      page_budgets:
+        status: disabled
+        reason: A public site and an empty record tree are deployed. Measure a populated build before setting budgets.
+      kgx_export:
+        status: disabled
+        reason: No reviewed KGX export adapter has been adopted.
+      source_queue:
+        status: disabled
+        reason: The shared source-queue contract has not been adopted.
+      metpo_proposal:
+        status: not_applicable
+        reason: Scale-transfer evidence curation does not itself propose microbial phenotype ontology terms.
+      sssom_export:
+        status: disabled
+        reason: No reviewed SSSOM export adapter has been adopted.
+      writer_audit:
+        status: disabled
+        reason: Scale-transfer writer behavior and shared writer-audit compatibility remain unverified.
+      taxon_links:
+        status: disabled
+        reason: The native scale-transfer schema is present; exact organism-link slots and TaxonMech coverage remain unverified.
+      site_contract:
+        status: disabled
+        reason: No built site has been verified against the shared HTML contract.

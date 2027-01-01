@@ -9,8 +9,8 @@ Scaleup policy remains separate; it cannot be copied to invent a new identity.
 
 The registry is a closed, packaged declaration: exact key, GitHub identity and
 repository ID, root environment variable, package/schema/record paths, inspected
-initial main SHA, and a disabled or inapplicable decision for every current fleet
-capability. Repository ID and initial SHA retain admission evidence; Git remote
+main SHA, and a disabled or inapplicable decision for every current fleet
+capability. Repository ID and inspected SHA retain admission evidence; Git remote
 validation still authenticates the owner/repository identity, not a live GitHub
 ID lookup. Recheck live metadata before publication and before a later admission.
 Paths describe the proposed native layout, while capability reasons describe
@@ -40,10 +40,10 @@ to live controller configuration to make ordinary fleet commands find it.
    apply the authorized candidate scope:
 
    ```bash
-   uv run kg-microbe-governance sync --candidate --repository stressresponsemech \
-     --target-root "$STRESSRESPONSEMECH_ROOT" --ref FULL_PUBLISHED_CLAW_SHA
-   uv run kg-microbe-governance sync --candidate --repository stressresponsemech \
-     --target-root "$STRESSRESPONSEMECH_ROOT" --ref FULL_PUBLISHED_CLAW_SHA --apply
+   uv run kg-microbe-governance sync --candidate --repository responsemech \
+     --target-root "$RESPONSEMECH_ROOT" --ref FULL_PUBLISHED_CLAW_SHA
+   uv run kg-microbe-governance sync --candidate --repository responsemech \
+     --target-root "$RESPONSEMECH_ROOT" --ref FULL_PUBLISHED_CLAW_SHA --apply
    ```
 
    This uses the existing atomic, clean-worktree synchronizer. Candidate mode
@@ -86,8 +86,21 @@ in that same admission; duplicate identities fail. Update candidate-mode checks
 to ordinary fleet mode and review the new pin. Candidate data is never loaded as
 protected deployed-audit authority, and protected audit code is not bypassed.
 
-StressResponseMech starts privately at README-only main
+ResponseMech starts privately at README-only main
 `d40c12971e9649a85c4989eb868b1d89828edffd`, repository ID `1458170146`.
 The native proposal uses response systems in `data/response_systems/*.yaml` and
-`src/stressresponsemech/schema/stressresponsemech.yaml`. The ammonia-producing
+`src/responsemech/schema/responsemech.yaml`. The ammonia-producing
 acidothermophile is an unverified research lead, not evidence for this admission.
+
+A repository rename does not extend to reviews saved under the earlier name. The
+shared checker accepts only the current origin. If such pairs exist only on an
+unmerged branch, move them unchanged to `reviews/before-rename/` with a note that
+gives both names, the repository ID and each file's SHA-256, then save the next
+review under the current name. If any pair is already on the main branch, stop:
+the ledger there is append-only and needs its own reviewed transition (#1558).
+
+GapMech moves from preparation to a governed-files declaration. Its
+[admission guide](GAPMECH_ADMISSION.md) records the identity, source and release checks.
+
+RNATraitsMech was prepared here and has moved to the fleet. Its
+[admission guide](RNATRAITSMECH_ADMISSION.md) keeps the record.

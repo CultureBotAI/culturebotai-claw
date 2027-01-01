@@ -54,6 +54,9 @@ manifest when no source checkout is present:
 - EdgeMech (`EDGEMECH_ROOT`)
 - CofactorMech (`COFACTORMECH_ROOT`) — admission pending; see the admission guide
 - AssayMech (`ASSAYMECH_ROOT`) — admission pending; see the admission guide
+- RNATraitsMech (`RNATRAITSMECH_ROOT`) — governed files only; see the admission guide
+- GapMech (`GAPMECH_ROOT`) — governed files only
+- ScaleupMech (`SCALEUPMECH_ROOT`) — governed files only, subject to the protected source and native installation checks
 
 You do not need every Mech cloned. `openclaw-cli config validate` reports an
 unset root as "not configured locally" rather than a failure; pass

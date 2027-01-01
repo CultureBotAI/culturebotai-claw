@@ -32,6 +32,8 @@ CANONICAL_REPOSITORY = "CultureBotAI/culturebotai-claw"
 CANONICAL_MANIFEST_PATH = "src/kg_microbe_governance/vendored_artifacts.json"
 DEFAULT_PIN_PATH = "scripts/.vendored_canon_ref"
 DEFAULT_TIMEOUT_SECONDS = 5.0
+RETRY_HTTP_STATUSES = frozenset({500, 502, 503, 504})
+RETRY_DELAYS_SECONDS = (2, 5)
 MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
@@ -395,6 +397,40 @@ def raw_url(ref: str, relative_path: str) -> str:
 
 
 def fetch_url(url: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> bytes:
+    """Fetch a canonical artifact, retrying only temporary server errors.
+
+    ``timeout`` bounds each attempt, not the attempts and waits together.
+    """
+
+    for delay in RETRY_DELAYS_SECONDS:
+        try:
+            return _fetch_once(url, timeout)
+        except CanonicalFetchError as exc:
+            status = _temporary_status(exc.__cause__)
+            if status is None:
+                raise
+            print(
+                f"RETRY: HTTP {status} for {url}; trying again in {delay} seconds",
+                file=sys.stderr,
+            )
+        time.sleep(delay)
+    return _fetch_once(url, timeout)
+
+
+def _temporary_status(error: BaseException | None) -> int | None:
+    """Return the status if GitHub itself reported a temporary server error."""
+
+    if (
+        isinstance(error, urllib.error.HTTPError)
+        and error.code in RETRY_HTTP_STATUSES
+        and urllib.parse.urlsplit(error.filename).hostname
+        == "raw.githubusercontent.com"
+    ):
+        return error.code
+    return None
+
+
+def _fetch_once(url: str, timeout: float) -> bytes:
     """Fetch a size- and wall-time-bounded canonical artifact."""
 
     if timeout <= 0:
