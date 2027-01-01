@@ -109,6 +109,26 @@ def test_matcher_gets_the_raw_quote_and_only_the_abstract_body(fixture):
     assert {pair.reference for pair in pairs} == {"PMID:1"}
 
 
+def test_replay_guide_doi_example_uses_one_raw_quote_and_only_the_abstract(tmp_path):
+    reference = "DOI:10.1000/abc.def"
+    root = mech(tmp_path, [
+        {"reference": reference, "snippet": "Area in m²", "excerpt": "Area in m2"},
+        {"reference": reference, "snippet": "Synthetic title"},
+    ])
+    cache = root / "references_cache/DOI_10.1000%2Fabc.def.md"
+    cache.write_text(f"# {reference}\n\n**Title:** Synthetic title\n\n## Abstract\n\nArea in m2.\n")
+
+    report, pairs, _ = replay.collect(root, ["data/*.yaml"], EvidenceConfig("references_cache"))
+    assert [row["verdict"] for row in report["results"]] == ["OK", "SNIPPET_NOT_IN_SOURCE"]
+    assert pairs == [Pair(0, reference, "Area in m²", "Area in m2."),
+                     Pair(1, reference, "Synthetic title", "Area in m2.")]
+
+    guide = (Path(__file__).parents[1] / "docs/guides/EVIDENCE_REFERENCE_VALIDATION.md").read_text()
+    section = guide.split("### Replaying the comparison", 1)[1].split("\n### ", 1)[0]
+    assert cache.name in section
+    assert "DOI_10.1000_abc.def.md" in section
+
+
 @pytest.mark.parametrize(("row", "field", "value", "message"), [
     (1, "quote_sha256", "0" * 64, "quote does not hash"),
     (1, "cache_sha256", "0" * 64, "cache does not hash"),
