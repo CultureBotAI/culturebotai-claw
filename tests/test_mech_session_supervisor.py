@@ -301,6 +301,52 @@ def test_legacy_four_stage_pipeline_requires_migration_instead_of_completion(set
     assert supervisor.decide(setup.ledger, setup.observation)["phase"] == "requires_migration"
 
 
+def test_receipt_from_status_template_and_contract_validates(setup, monkeypatch):
+    instance = make_instance(setup, monkeypatch, lambda *_: pytest.fail("no delivery"))
+    instance.save(setup.target, setup.ledger)
+    instance.sweep(apply=False)
+    directory = instance.directory(setup.target)
+    status = json.loads((directory / "status.json").read_text())
+    contract, receipt = status["receipt_contract"], status["receipt_template"]
+    assert not receipt["goal_complete"] and not receipt["issues"]
+    assert "repository" in contract["artifact_paths"] and "absolute" in contract["artifact_paths"]
+    receipt.update(goal_complete=True, coverage=setup.receipt["coverage"], cleanup=setup.receipt["cleanup"],
+                   pr=setup.receipt["pr"], deliverable_commits=[HEAD, FIX])
+    receipt["review"].update(receipt["coverage"], status=contract["review.status"], head_sha=HEAD,
+                             remaining_findings=contract["review.remaining_findings"])
+    receipt["validation"][0].update(receipt["coverage"], command="check", head_sha=HEAD,
+                                    status=contract["validation[].status"])
+    receipt["issues"] = [dict(contract["issue_example"], number=23, fix_commit_sha=FIX)]
+    assert contract["issue_example"]["disposition"] == contract["issues[].disposition"]
+    assert not supervisor.validate_receipt(receipt, setup.ledger, setup.target, directory)
+    prompt = supervisor.message_for(setup.target, setup.ledger, status["decision"], directory)
+    assert "receipt_contract" in prompt and "MECH_SESSION_WORKFLOWS.md#closure-receipts-and-verification" in prompt
+
+
+def test_receipt_reports_independent_fields_and_values(setup):
+    setup.receipt["review"].update(status="approved", remaining_findings=2, head_sha=FIX)
+    setup.receipt["validation"][0].update(status="failed", head_sha=FIX, command="")
+    setup.receipt["issues"] = ["https://example.invalid/issues/1", {"number": 0, "disposition": "open"}]
+    errors = supervisor.validate_receipt(setup.receipt, setup.ledger, setup.target, setup.runtime)
+    assert 'review.status must be "complete" (found "approved")' in errors
+    assert 'validation[0].status must be "passed" (found "failed")' in errors
+    for field in ("review.remaining_findings", "review.head_sha", "validation[0].command",
+                  "validation[0].head_sha", "issues[1].number", "issues[1].disposition", "issues[1].fix_commit_sha"):
+        assert any(error.startswith(field) and "found" in error for error in errors), (field, errors)
+    assert any(error.startswith("issues[0]") and "object" in error and "string" in error for error in errors)
+
+
+def test_receipt_artifact_suggests_absolute_runtime_path_without_accepting_it(setup):
+    runtime_file = setup.runtime / "only-here.txt"
+    runtime_file.write_text("fixture")
+    setup.receipt["review"].update(artifact=runtime_file.name, sha256=hashlib.sha256(runtime_file.read_bytes()).hexdigest())
+    errors = supervisor.validate_receipt(setup.receipt, setup.ledger, setup.target, setup.runtime)
+    assert len(errors) == 1
+    assert all(word in errors[0] for word in ("review.artifact", "repository", "runtime", "absolute"))
+    setup.receipt["review"]["artifact"] = str(runtime_file)
+    assert not supervisor.validate_receipt(setup.receipt, setup.ledger, setup.target, setup.runtime)
+
+
 def test_matching_receipt_and_independent_remote_proof_pass(setup):
     assert not supervisor.validate_receipt(setup.receipt, setup.ledger, setup.target, setup.runtime)
     proof = supervisor.verify_remote_receipt(setup.receipt, setup.ledger, setup.target, GitHubFixture())
@@ -474,7 +520,7 @@ def test_waiting_blocker_guide_matches_busy_sweep_with_invalid_review(setup, mon
     ordinary = waiting_code(busy)
     setup.receipt["review"]["remaining_findings"] = 1
     supervisor.atomic_json(directory / "completion.json", setup.receipt)
-    review_error = "review incomplete, has findings, or does not cover final head"
+    review_error = "review.remaining_findings must be 0 (found 1)"
     repaired = waiting_code(review_error)
     assert (ordinary, repaired) == ("agent_busy", "none")
 

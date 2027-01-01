@@ -720,7 +720,8 @@ def message_for(target: dict, ledger: dict, decision: dict, repository_runtime: 
                "Push each committed batch the same day even without a PR, within existing publication authorization. "
                "Report all owned clone/state paths for the supervisor inventory and record every deliverable commit in the receipt. "
                f"This is run {ledger['run_id']}, cycle {ledger.get('cycle', 1)}, stage {ledger['stage']}. "
-               f"Fill status.json receipt_template with verified facts and write it to {repository_runtime / 'completion.json'}. "
+               f"See {ROOT / 'docs/guides/MECH_SESSION_WORKFLOWS.md'}#closure-receipts-and-verification. "
+               f"Use receipt_contract to fill status.json receipt_template with verified facts and write it to {repository_runtime / 'completion.json'}. "
                "Follow the pinned workflow stage, evidence requirements, infrastructure-note policy, and closure policy. "
                f"After prior closure is verified, update the tracked review latest index from {repository_runtime / 'verified-evidence-index.json'} in this goal. "
                "Record-review goal findings are separate from the PR adversarial review; resolve_review_findings resolves the former. "
@@ -754,6 +755,18 @@ def message_for(target: dict, ledger: dict, decision: dict, repository_runtime: 
     return (context + "First assess the last running goal recorded in status.json. If incomplete, continue "
             "that same objective using its applicable skill; do not replace or reset it. Once complete, "
             "finish the configured closure sequence.")
+
+
+RECEIPT_CONTRACT = {
+    "review.status": "complete",
+    "review.remaining_findings": 0,
+    "validation[].status": "passed",
+    "issues[].disposition": "addressed",
+    "issue_example": {"number": 1, "disposition": "addressed", "fix_commit_sha": "<40 lowercase hex>"},
+    "issues[].number": "unique positive integer",
+    "artifact_paths": ("For coverage, review and validation use a file relative to the repository root "
+                       "or an absolute path inside the repository or this repository's runtime directory."),
+}
 
 
 def receipt_template(ledger: dict, target: dict) -> dict:
@@ -800,8 +813,17 @@ def artifact_errors(item: dict, allowed_roots: list[Path], label: str) -> list[s
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 return [f"{label}: artifact must be a regular file"]
             actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    except FileNotFoundError as error:
+        relative = Path(item["artifact"])
+        if not relative.is_absolute() and len(allowed_roots) == 2:
+            runtime = allowed_roots[1].resolve()
+            candidate = (runtime / relative).resolve()
+            if candidate.is_relative_to(runtime) and candidate.is_file():
+                return [f"{label}.artifact missing under repository root but present in runtime. "
+                        "Use its absolute runtime path."]
+        return [f"{label}.artifact unreadable ({error})"]
     except (OSError, ValueError) as error:
-        return [f"{label}: artifact unreadable ({error})"]
+        return [f"{label}.artifact unreadable ({error})"]
     return [] if actual == expected else [f"{label}: artifact hash mismatch"]
 
 
@@ -1291,39 +1313,62 @@ def validate_receipt(receipt: dict, ledger: dict, target: dict, runtime: Path,
                 errors.append("no-change closure cannot contain deliverable commits")
         except PublicationError as error:
             errors.append(str(error))
-    review = receipt.get("review") or {}
-    if review.get("status") != "complete" or review.get("remaining_findings") != 0 or review.get("head_sha") != head:
-        errors.append("review incomplete, has findings, or does not cover final head")
-    errors += artifact_errors(review, roots, "review")
+    def mismatch(field, expected, found):
+        # Diagnostics can become instructions. Bound and quote scalar values.
+        value = type(found).__name__ if isinstance(found, (dict, list)) else json.dumps(found)[:100]
+        errors.append(f"{field} must be {expected} (found {value})")
+
+    def check_value(item, key, expected, prefix):
+        actual = item.get(key)
+        if type(actual) is not type(expected) or actual != expected:
+            mismatch(f"{prefix}.{key}", json.dumps(expected), actual)
+
+    review = receipt.get("review")
+    if not isinstance(review, dict):
+        mismatch("review", "an object", review)
+    else:
+        check_value(review, "status", RECEIPT_CONTRACT["review.status"], "review")
+        check_value(review, "remaining_findings", RECEIPT_CONTRACT["review.remaining_findings"], "review")
+        check_value(review, "head_sha", head, "review")
+        errors += artifact_errors(review, roots, "review")
     validations = receipt.get("validation")
     if not isinstance(validations, list) or not validations:
         errors.append("validation evidence required")
     else:
         for index, validation in enumerate(validations):
-            if (not isinstance(validation, dict) or not validation.get("command")
-                    or validation.get("status") != "passed" or validation.get("head_sha") != head):
-                errors.append(f"validation {index}: must pass at final head")
-            errors += artifact_errors(validation, roots, f"validation {index}")
+            label = f"validation[{index}]"
+            if not isinstance(validation, dict):
+                mismatch(label, "an object", validation)
+                continue
+            if not validation.get("command"):
+                mismatch(f"{label}.command", "nonempty", validation.get("command"))
+            check_value(validation, "status", RECEIPT_CONTRACT["validation[].status"], label)
+            check_value(validation, "head_sha", head, label)
+            errors += artifact_errors(validation, roots, label)
     issues = receipt.get("issues")
     if not isinstance(issues, list):
         errors.append("issues must be an explicit list")
     else:
         numbers = set()
-        for issue in issues:
+        for index, issue in enumerate(issues):
+            label = f"issues[{index}]"
             if not isinstance(issue, dict):
-                errors.append("invalid issue disposition")
+                kind = "string" if isinstance(issue, str) else type(issue).__name__
+                errors.append(f"{label}: expected object with number, disposition and fix_commit_sha (found {kind})")
                 continue
             number = issue.get("number")
-            if (type(number) is not int or number <= 0 or number in numbers
-                    or issue.get("disposition") != "addressed"
-                    or not SHA.fullmatch(str(issue.get("fix_commit_sha", "")))):
-                errors.append("each issue needs unique number and addressed fix commit")
+            if type(number) is not int or number <= 0 or number in numbers:
+                mismatch(f"{label}.number", "a unique positive integer", number)
+            check_value(issue, "disposition", RECEIPT_CONTRACT["issues[].disposition"], label)
+            fix = issue.get("fix_commit_sha")
+            if not isinstance(fix, str) or not SHA.fullmatch(fix):
+                mismatch(f"{label}.fix_commit_sha", "a full lowercase commit SHA", fix)
             if "historical_resolution" in issue:
                 try:
                     historical_resolution_record(issue, receipt, ledger, target)
                 except SupervisorError as error:
                     errors.append(str(error))
-            if isinstance(number, int):
+            if type(number) is int:
                 numbers.add(number)
     if status == "no_changes":
         if (receipt.get("pr") is not None or issues != [] or not no_changes.get("explanation")
@@ -2973,6 +3018,7 @@ class Supervisor:
                       "verified_evidence_index_path": str(directory / "verified-evidence-index.json"),
                       "completion_receipt_path": str(receipt_path), "verification": verification,
                       "receipt_template": receipt_template(ledger, target),
+                      "receipt_contract": RECEIPT_CONTRACT,
                       "effective_workflow_path": str(directory / "effective-workflow.json"),
                       "goal_evidence_schema_path": next((source["path"] for source in ledger.get("workflow", {}).get("effective", {}).get("sources", []) if source["kind"] == "schema"), None),
                       "agent_progress": self.progress(target, ledger),

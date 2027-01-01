@@ -439,7 +439,7 @@ only the code. A code of `none` does not establish readiness.
 |---|---|---|
 | `decide()` | `native execution is busy` | `agent_busy` |
 | `decide()` | `busy, background, or queued terminal state` | `agent_busy` |
-| `repair_decision()` | `review incomplete, has findings, or does not cover final head` | `none` |
+| `repair_decision()` | `review.remaining_findings must be 0 (found 1)` | `none` |
 
 `latest_tick` is the supervisor's `status.json` tick. Each sweep saves the ledger
 with a new `last_observed_at`, scans session durability and only then rewrites
@@ -553,7 +553,10 @@ at the verified final head and bound in `goal_outputs`.
 `status.json` includes a scope-bound `receipt_template` and the paths to the
 effective workflow and evidence schema. Start from that template rather than
 copying cycle or workflow hashes from an older receipt. Its placeholders are
-not completion claims.
+not completion claims. The adjacent `receipt_contract` lists accepted literals and
+an issue example. Replace its number and fix SHA with verified values. Relative
+artifact paths resolve from the repository root. Use absolute paths for files
+in this repository's runtime directory.
 
 ```json
 {
