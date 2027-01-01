@@ -94,7 +94,7 @@ def _git_exited(pid: int) -> bool:
     waitid = getattr(os, "waitid", None)
     if waitid is not None:
         return waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
-    if hasattr(os, "pidfd_open"):
+    if sys.platform == "linux":
         fd = os.pidfd_open(pid)
         try:
             return bool(select.select([fd], [], [], 0)[0])
@@ -180,7 +180,9 @@ def _run_git(
             except subprocess.TimeoutExpired as error:
                 # A helper can hold a pipe open after Git fails.
                 expired = error
-                exited = hasattr(os, "waitid") and _git_exited(process.pid)
+                # Observe before signaling on every platform. If we cannot
+                # establish liveness, the probe error must prevent a retry.
+                exited = _git_exited(process.pid)
             finally:
                 code = _stop_git(process)
             if expired is not None:

@@ -443,14 +443,18 @@ def test_real_clone_failure_returns_no_materialized_checkout(
     assert not (workspace / "publicmech/scripts/payload.py").exists()
 
 
+@pytest.mark.parametrize("exit_code", [128, -signal.SIGKILL])
 @pytest.mark.parametrize("refused", [False, True])
 def test_failed_clone_with_inherited_stderr_is_not_retried(
-    tmp_path, monkeypatch, local_public_remote, capsys, refused, waitid_support,
+    tmp_path, monkeypatch, local_public_remote, capsys, refused, waitid_support, exit_code,
 ):
     run = component._run_git
 
     def hold_stderr(command, **kwargs):
-        # The shell becomes Git, but its short-lived child keeps stderr open.
+        # A helper keeps stderr open after either an ordinary Git failure or
+        # an earlier SIGKILL. Neither exit was caused by timeout cleanup.
+        if exit_code == -signal.SIGKILL:
+            return run(["sh", "-c", "sleep 2 >/dev/null & kill -KILL $$"], **kwargs)
         return run(["sh", "-c", 'sleep 2 >/dev/null & exec "$@"', "probe", *command], **kwargs)
 
     monkeypatch.setattr(component, "_run_git", hold_stderr)
@@ -482,7 +486,7 @@ def test_failed_clone_with_inherited_stderr_is_not_retried(
     monkeypatch.setattr(os, "killpg", cleanup)
     with pytest.raises(subprocess.CalledProcessError) as failure:
         component.clone_public(None, tmp_path / "failed", local_public_remote[-1])
-    assert failure.value.returncode == 128
+    assert failure.value.returncode == exit_code
     assert len(commands) == len(groups) == 1
     assert "public_clone_timeout" not in capsys.readouterr().err
 
