@@ -20,47 +20,51 @@ permissions:
   contents: read
 
 jobs:
-  fleet-audit:
-    name: public-fleet
+  # A quota handoff succeeds only as a request for another runner. The
+  # required public-fleet job below still has to certify a complete audit.
+  public-first:
     needs: candidate-contracts
     permissions:
       contents: read
       actions: read
     outputs:
-      automatic_available: ${{ steps.automatic.outputs.available }}
+      disposition: ${{ steps.classify.outputs.disposition }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Check out candidate workflow revision
+      - &checkout-event
+        name: Check out candidate workflow revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: control
           persist-credentials: false
 
-      # Pull requests use their exact protected-base commit as the trusted audit
-      # runner, merge groups use their exact base SHA, main pushes use their
-      # triggering commit, and schedules/manual
-      # runs use main even if workflow_dispatch selected another candidate ref.
-      # A downstream pin never selects executable audit or install code.
-      - name: Check out trusted claw revision
+      # The PR base can be stale and a queue base can include unmerged code.
+      # Both public attempts install from protected main. Only pushes to main
+      # use the triggering commit. Verify the candidate separately.
+      - &checkout-protected
+        name: Check out trusted claw revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || 'main' }}
+          ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}
           path: fleet/trusted-claw
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install uv
+      - &install-uv
+        name: Install uv
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
           python-version: "3.13"
           enable-cache: false
           working-directory: fleet/trusted-claw
 
-      - name: Install trusted governance package
+      - &sync-protected
+        name: Install trusted governance package
         run: uv sync --project fleet/trusted-claw --locked
 
-      - name: Select installed protected automatic adapter
+      - &select-mode
+        name: Select installed protected automatic adapter
         id: automatic
         shell: bash
         run: |
@@ -119,18 +123,34 @@ jobs:
           PYCODE
 
       - name: Audit protected public fleet and candidate completeness
+        id: audit
         if: steps.automatic.outputs.available == 'true'
-        env:
+        shell: bash
+        env: &audit-env
           GH_PUBLIC_READ_TOKEN: ${{ github.token }}
           CANDIDATE_SHA: ${{ github.sha }}
-        run: >-
-          uv run --project fleet/trusted-claw --locked --no-dev python -m kg_microbe_governance.automatic_fleet_component
-          --trusted-root "$GITHUB_WORKSPACE/fleet/trusted-claw"
-          --workspace "$GITHUB_WORKSPACE/fleet/automatic-public"
-          --checkout-sha "$CANDIDATE_SHA" --output "$GITHUB_WORKSPACE/fleet/report/receipt.json"
+        run: &audit-command |
+          set -euo pipefail
+          receipt="$GITHUB_WORKSPACE/fleet/report/receipt.json"
+          status=0
+          uv run --project fleet/trusted-claw --locked --no-dev python -m kg_microbe_governance.automatic_fleet_component \
+            --trusted-root "$GITHUB_WORKSPACE/fleet/trusted-claw" \
+            --workspace "$GITHUB_WORKSPACE/fleet/automatic-public" \
+            --checkout-sha "$CANDIDATE_SHA" --output "$receipt" || status=$?
+          if [[ "$status" == 0 ]]; then
+            test -s "$receipt"
+            test ! -s "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_JOB" == public-first && "$status" == 2 && ! -e "$receipt" ]] &&
+               cmp -s "$GITHUB_OUTPUT" <(printf 'reason=anonymous_quota_exhausted\n'); then
+            echo "Anonymous quota exhausted. Requesting one fresh runner."
+          else
+            exit "$status"
+          fi
 
-      - name: Publish bounded public component report
-        if: steps.automatic.outputs.available == 'true'
+      - &publish-report
+        name: Publish bounded public component report
+        id: publish
+        if: steps.audit.outcome == 'success' && steps.audit.outputs.reason == ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: public-fleet-${{ github.run_id }}-${{ github.run_attempt }}
@@ -138,6 +158,70 @@ jobs:
           if-no-files-found: error
           overwrite: false
           retention-days: 1
+
+      - name: Record the first public audit outcome
+        id: classify
+        shell: bash
+        env:
+          MODE: ${{ steps.automatic.outputs.available }}
+          AUDIT: ${{ steps.audit.outcome }}
+          REASON: ${{ steps.audit.outputs.reason }}
+          PUBLISH: ${{ steps.publish.outcome }}
+        run: |
+          set -euo pipefail
+          case "$MODE:$AUDIT:$REASON:$PUBLISH" in
+            true:success::success) result=complete ;;
+            true:success:anonymous_quota_exhausted:skipped) result=anonymous_quota_exhausted ;;
+            false:skipped::skipped) result=legacy ;;
+            *) exit 2 ;;
+          esac
+          printf 'disposition=%s\n' "$result" >> "$GITHUB_OUTPUT"
+
+  # Keep the queue and protected verifier's unconditional public-fleet job.
+  # Only a typed quota refusal repeats the audit. The legacy path runs once.
+  fleet-audit:
+    name: public-fleet
+    needs: [candidate-contracts, public-first]
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      automatic_available: ${{ steps.automatic.outputs.available }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout-event
+      - *checkout-protected
+      - *install-uv
+      - *sync-protected
+      - *select-mode
+      - name: Audit protected public fleet and candidate completeness
+        id: audit
+        if: steps.automatic.outputs.available == 'true' && needs.public-first.outputs.disposition == 'anonymous_quota_exhausted'
+        shell: bash
+        env: *audit-env
+        run: *audit-command
+      - *publish-report
+
+      - name: Require one complete public audit or the protected legacy route
+        id: require-complete
+        shell: bash
+        env:
+          FIRST_RESULT: ${{ needs.public-first.result }}
+          FIRST: ${{ needs.public-first.outputs.disposition }}
+          MODE: ${{ steps.automatic.outputs.available }}
+          AUDIT: ${{ steps.audit.outcome }}
+          REASON: ${{ steps.audit.outputs.reason }}
+          PUBLISH: ${{ steps.publish.outcome }}
+        run: |
+          set -euo pipefail
+          test "$FIRST_RESULT" = success
+          case "$MODE:$FIRST:$AUDIT:$REASON:$PUBLISH" in
+            true:complete:skipped::skipped) ;;
+            true:anonymous_quota_exhausted:success::success) ;;
+            false:legacy:skipped::skipped) ;;
+            *) exit 2 ;;
+          esac
 
       - name: Prepare protected infrastructure data snapshot
         if: steps.automatic.outputs.available != 'true'
@@ -460,7 +544,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.sha || 'main' }}
+          ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}
           path: fleet/trusted-claw
           fetch-depth: 0
           persist-credentials: false

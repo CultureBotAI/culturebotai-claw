@@ -1,7 +1,7 @@
 """Compress verified private M1 replay evidence in place, #1389, 2026-12-09.
 
 Inputs are the pinned original generation manifest and its private reconstructed
-MIM tree. Only explicitly enrolled, single-link evidence blobs can be replaced.
+MIM tree, supplied with --generation-manifest and --mim-root. Only explicitly enrolled, single-link evidence blobs can be replaced.
 JSON output records storage and logical-input verification, without data.
 Use plan, canary, batch, then verify. A separate verified decompression copy
 can be made using ditto --nohfsCompression --nopreserveHFSCompression.
@@ -25,14 +25,7 @@ from pathlib import Path
 from check_mim_sssom_staging_1389 import read_manifest, require
 from compare_historical_mim_generation_1389 import ORIGINAL, Inventory
 
-
-AREA = Path.home() / "Documents/VIMSS/ontology/Mechs/XMechBay/.local"
-MIM = AREA / "worktrees/claw-reviewed-primary-methods-2144/.temp/primary-methods/historical-mim"
 RELATIVE = Path(".temp/current-source-diagnostics-7bcc5a5b-20261126-v1")
-SCRATCH = MIM / RELATIVE
-MANIFEST = (
-    AREA / "records/m5-kgm-all-source-vocabulary-20261207/native-three-original/generation.json"
-)
 CANARY = "evidence-b02e38e64d78d2f4f8cd801eda074e86999f5e1d11796fa19728d49d61ce5ff4.bin"
 COMPRESSED = 0x20
 MIB = 1024 * 1024
@@ -51,11 +44,12 @@ def original_key(s):
     return s.st_dev, s.st_ino, getattr(s, "st_flags", 0), metadata(s)
 
 
-def inventory():
+def inventory(mim_root, manifest_path):
+    scratch = mim_root / RELATIVE
     require(
-        sys.platform == "darwin" and SCRATCH.resolve(strict=True) == SCRATCH, "Wrong private tree"
+        sys.platform == "darwin" and scratch.resolve(strict=True) == scratch, "Wrong private tree"
     )
-    manifest = read_manifest(MANIFEST, ORIGINAL)
+    manifest = read_manifest(manifest_path, ORIGINAL)
     roots = Inventory(manifest)
     pins = {}
     for row in manifest["source_inputs"]:
@@ -67,11 +61,12 @@ def inventory():
     return pins
 
 
-def eligible(pins):
+def eligible(mim_root, pins):
+    scratch = mim_root / RELATIVE
     entries = []
     for rel, pin in pins.items():
-        path = MIM / rel
-        if path.parent != SCRATCH or not re.fullmatch(r"evidence-[0-9a-f]{64}\.bin", path.name):
+        path = mim_root / rel
+        if path.parent != scratch or not re.fullmatch(r"evidence-[0-9a-f]{64}\.bin", path.name):
             continue
         s = path.lstat()
         if (
@@ -84,10 +79,10 @@ def eligible(pins):
     return sorted(entries, reverse=True)
 
 
-def verify_all(pins):
+def verify_all(mim_root, pins):
     total = 0
     for rel, pin in pins.items():
-        path = MIM / rel
+        path = mim_root / rel
         require(digest(path) == pin, "Historical input mismatch: " + rel)
         total += path.stat().st_size
     return {"original_mim_inputs_verified": len(pins), "logical_bytes": total}
@@ -123,10 +118,10 @@ def install(path, stage, backup, old, candidate, pin):
     backup.unlink()
 
 
-def compact(path, pin):
+def compact(scratch, path, pin):
     old = path.lstat()
     require(
-        path.parent == SCRATCH
+        path.parent == scratch
         and stat.S_ISREG(old.st_mode)
         and old.st_nlink == 1
         and old.st_flags == 0
@@ -134,15 +129,15 @@ def compact(path, pin):
         "Unexpected source state",
     )
     require(
-        shutil.disk_usage(SCRATCH).free > old.st_size + 64 * MIB, "Insufficient staging reserve"
+        shutil.disk_usage(scratch).free > old.st_size + 64 * MIB, "Insufficient staging reserve"
     )
     # Limit the operation to ordinary data forks. ditto natively carries ACLs;
     # pre-existing extended metadata needs a separate comparison.
     if subprocess.check_output(["/usr/bin/xattr", str(path)]).strip():
         return 0
     tag = uuid.uuid4().hex
-    stage = SCRATCH / (".replay-compressed-" + tag)
-    backup = SCRATCH / (".replay-rollback-" + tag)
+    stage = scratch / (".replay-compressed-" + tag)
+    backup = scratch / (".replay-rollback-" + tag)
     require(not os.path.lexists(stage) and not os.path.lexists(backup), "Staging name occupied")
     try:
         subprocess.run(["/usr/bin/ditto", "--hfsCompression", path, stage], check=True)
@@ -180,16 +175,22 @@ def main():
     parser.add_argument(
         "--free-mib", type=int, default=2048, choices=range(512, 4097), metavar="512..4096"
     )
+    parser.add_argument("--mim-root", type=Path, required=True, help="reconstructed MIM tree")
+    parser.add_argument(
+        "--generation-manifest", type=Path, required=True, help="pinned original generation manifest"
+    )
     args = parser.parse_args()
-    pins = inventory()
+    mim_root = args.mim_root.absolute()
+    scratch = mim_root / RELATIVE
+    pins = inventory(mim_root, args.generation_manifest)
     if args.action == "verify":
-        print(json.dumps(verify_all(pins), sort_keys=True))
+        print(json.dumps(verify_all(mim_root, pins), sort_keys=True))
         return
-    directory = os.open(SCRATCH, os.O_RDONLY | os.O_DIRECTORY)
+    directory = os.open(scratch, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        rows = eligible(pins)
-        before = shutil.disk_usage(SCRATCH).free
+        rows = eligible(mim_root, pins)
+        before = shutil.disk_usage(scratch).free
         report = {"eligible": len(rows), "free_before": before, "action": args.action}
         if args.action in {"canary", "batch"}:
             processor = subprocess.check_output(
@@ -199,12 +200,12 @@ def main():
         if args.action == "plan":
             report["allocated_eligible_bytes"] = sum(p.lstat().st_blocks * 512 for _, p, _ in rows)
         elif args.action == "canary":
-            path = SCRATCH / CANARY
+            path = scratch / CANARY
             pin = pins[str(RELATIVE / CANARY)]
-            report.update(savings_bytes=compact(path, pin), canary_sha256=pin)
+            report.update(savings_bytes=compact(scratch, path, pin), canary_sha256=pin)
             require(report["savings_bytes"] > 0 and digest(path) == pin, "Canary failed")
         else:
-            path = SCRATCH / CANARY
+            path = scratch / CANARY
             require(
                 path.lstat().st_flags == COMPRESSED
                 and path.lstat().st_nlink == 1
@@ -213,16 +214,16 @@ def main():
             )
             count = savings = 0
             for size, path, pin in rows:
-                free = shutil.disk_usage(SCRATCH).free
+                free = shutil.disk_usage(scratch).free
                 if free >= args.free_mib * MIB:
                     break
                 if size + 64 * MIB >= free:
                     continue
-                gained = compact(path, pin)
+                gained = compact(scratch, path, pin)
                 count += int(gained > 0)
                 savings += gained
             report.update(compacted=count, savings_bytes=savings)
-        report["free_after"] = shutil.disk_usage(SCRATCH).free
+        report["free_after"] = shutil.disk_usage(scratch).free
         print(json.dumps(report, sort_keys=True))
     finally:
         os.close(directory)
