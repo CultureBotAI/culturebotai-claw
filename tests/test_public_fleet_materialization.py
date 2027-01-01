@@ -3,6 +3,7 @@
 import hashlib
 import os
 import select
+import selectors
 import signal
 import socket
 import subprocess
@@ -198,6 +199,58 @@ def test_unverified_public_metadata_never_starts_git(
     assert commands == []
 
 
+@pytest.mark.parametrize("launch", [0, 2, 2.5])
+def test_retry_charges_launch_to_the_same_deadline(
+    tmp_path, monkeypatch, local_public_remote, launch,
+):
+    remote, head, _, values = local_public_remote
+    install_local_transport(monkeypatch, remote)
+    monkeypatch.setenv("CLAW_AUDIT_START", "0")
+    now = 717.6
+    monkeypatch.setattr(component.time, "monotonic", lambda: now)
+    run = component._run_git
+    popen = subprocess.Popen
+    select_events = selectors.DefaultSelector.select
+    attempts, waits = [], []
+
+    def start(*args, **kwargs):
+        nonlocal now
+        child = popen(*args, **kwargs)
+        now += launch
+        return child
+
+    def transfer(selector, timeout=None):
+        nonlocal now
+        if not waits:
+            now += 0.85
+        waits.append(timeout)
+        return select_events(selector, timeout)
+
+    def retry(command, **kwargs):
+        nonlocal now
+        if "clone" not in command:
+            return run(command, **kwargs)
+        attempts.append(command[-1])
+        if len(attempts) == 1:
+            now += 180  # 2.4 seconds of the whole job's transfer allowance remain.
+            raise subprocess.TimeoutExpired(command, 180)
+        with monkeypatch.context() as patch:
+            patch.setattr(subprocess, "Popen", start)
+            patch.setattr(selectors.DefaultSelector, "select", transfer)
+            return run(command, **kwargs)
+
+    monkeypatch.setattr(component, "_run_git", retry)
+    if launch:
+        with pytest.raises(subprocess.TimeoutExpired) as error:
+            component.clone_public(None, tmp_path / "retry", values)
+        assert component.failure_stage(error.value, "") == "public_clone"
+        assert bool(waits) == (launch < 2.4)
+    else:
+        roots = component.clone_public(None, tmp_path / "retry", values)
+        assert component.git(roots["publicmech"], "rev-parse", "HEAD") == head
+    assert len(attempts) == len(set(attempts)) == 2
+
+
 def test_final_clone_cannot_retry_past_job_budget(monkeypatch, tmp_path, local_public_remote):
     remote, _, _, values = local_public_remote
     install_local_transport(monkeypatch, remote)
@@ -334,8 +387,8 @@ def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path, waitid_supp
     signals = []
 
     def after_start(child, *args, **kwargs):
-        # Git startup is outside the short communication timeout. Even a
-        # missing or partially written marker must leave cleanup in charge.
+        # Observe group membership even on slow starts. Pass the original
+        # deadline through so an already expired clone is stopped immediately.
         children.append(child)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:

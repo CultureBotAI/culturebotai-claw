@@ -77,6 +77,7 @@ def diagnostic_stage(stage: str) -> Iterator[None]:
 
 
 def git(root: Path, *arguments: str) -> str:
+    started = time.monotonic()
     timeout = 180.0
     if arguments[0] in {"clone", "sparse-checkout", "checkout"}:
         timeout = min(timeout, manual.transfer_remaining(CLONE_BUDGET))
@@ -84,7 +85,7 @@ def git(root: Path, *arguments: str) -> str:
             raise subprocess.TimeoutExpired(["git"], 0)
     return _run_git(
         ["git", "-c", "core.hooksPath=/dev/null", *arguments],
-        cwd=root, env=_git_environment(), timeout=timeout,
+        cwd=root, env=_git_environment(), timeout=timeout, deadline=started + timeout,
     )
 
 
@@ -112,10 +113,9 @@ def _git_exited(pid: int) -> bool:
 
 
 def _read_git(
-    process: subprocess.Popen[bytes], timeout: float, cancelled: Callable[[], bool],
+    process: subprocess.Popen[bytes], deadline: float, timeout: float, cancelled: Callable[[], bool],
 ) -> tuple[bytes, bytes]:
     """Drain both pipes without communicate(), which would also reap Git."""
-    deadline = time.monotonic() + timeout
     stdout, stderr = bytearray(), bytearray()
     with selectors.DefaultSelector() as pipes:
         assert process.stdout is not None and process.stderr is not None
@@ -150,8 +150,15 @@ def _stop_git(process: subprocess.Popen[bytes]) -> int:
     return process.wait()
 
 
-def _run_git(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> str:
+def _run_git(
+    command: list[str], *, cwd: Path, env: dict[str, str], timeout: float,
+    deadline: float | None = None,
+) -> str:
     """The single-threaded audit owns Git's entire session until cleanup."""
+    if deadline is None:
+        deadline = time.monotonic() + timeout
+    if time.monotonic() >= deadline:
+        raise subprocess.TimeoutExpired(command, timeout)
     cancelled = False
 
     def cancel(*_: object) -> None:
@@ -166,7 +173,10 @@ def _run_git(command: list[str], *, cwd: Path, env: dict[str, str], timeout: flo
         ) as process:
             expired = None
             try:
-                stdout, stderr = _read_git(process, timeout, lambda: cancelled)
+                # Process creation can itself spend the entire remaining allowance.
+                stdout, stderr = _read_git(process, deadline, timeout, lambda: cancelled)
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(command, timeout, stdout, stderr)
             except subprocess.TimeoutExpired as error:
                 # A helper can hold a pipe open after Git fails.
                 expired = error
