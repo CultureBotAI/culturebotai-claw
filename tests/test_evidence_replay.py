@@ -339,6 +339,60 @@ def fake_worker(monkeypatch, code: str) -> None:
                         lambda version, python=None: [sys.executable, "-I", "-c", code])
 
 
+def test_uv_matcher_dispatch_preserves_pair_ids(monkeypatch):
+    fake_worker(monkeypatch, (
+        "import json, sys\n"
+        "pairs = [json.loads(line) for line in sys.stdin]\n"
+        "assert [(p['id'], p['quote']) for p in pairs] == [(9, 'first'), (2, 'second')]\n"
+        + f"print({GOOD_HEADER.strip()!r})\n"
+        "for p in reversed(pairs):\n"
+        "    found = p['quote'] == 'first'\n"
+        "    print(json.dumps(dict(id=p['id'], found=found, reason='match' if found else 'part_not_found')))\n"))
+    run = replay.uv_matcher()([Pair(9, "PMID:1", "first", ABSTRACT), Pair(2, "PMID:2", "second", ABSTRACT)])
+    assert run.results == {9: (True, "match"), 2: (False, "part_not_found")}
+
+
+def test_run_blocks_network_before_validator_import():
+    # Observe the first import in a fresh interpreter without making a network request.
+    code = """
+import builtins, runpy, socket, sys
+worker = runpy.run_path(sys.argv[1])
+original = builtins.__import__
+def inspect_import(name, *args, **kwargs):
+    if name.startswith("linkml_reference_validator"):
+        assert socket.socket.__init__ is worker["_refuse"]
+        print("blocked")
+        raise SystemExit(0)
+    return original(name, *args, **kwargs)
+builtins.__import__ = inspect_import
+worker["run"](worker["version"](worker["DISTRIBUTION"]), [])
+"""
+    result = subprocess.run([sys.executable, "-I", "-c", code, str(replay.WORKER)],
+                            text=True, capture_output=True, check=True)
+    assert result.stdout.strip() == "blocked"
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("Text part not found as substring: synthetic", "part_not_found"),
+    ("Text part occurs only inside longer words: synthetic", "inside_longer_word"),
+    ("Supporting text is empty", "no_quoted_text"),
+])
+def test_worker_reason_codes_without_a_validator_cache(message, expected):
+    from kg_microbe_evidence.replay_worker import reason
+
+    assert reason(False, message) == expected
+
+
+def test_validator_0_10_0_exact_reasons(cached_validator, monkeypatch):
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    pairs = [Pair(1, "PMID:1", "Delta was absent", ABSTRACT),
+             Pair(4, "PMID:1", "activation of gamma", ABSTRACT),
+             Pair(7, "PMID:1", "[editorial note]", ABSTRACT)]
+    run = replay.uv_matcher("0.10.0")(pairs)
+    assert run.results == {1: (False, "part_not_found"), 4: (False, "inside_longer_word"),
+                           7: (False, "no_quoted_text")}
+
+
 def test_a_failed_worker_reports_the_first_line_of_its_error(monkeypatch):
     fake_worker(monkeypatch, f"import sys; sys.stderr.write({UV_UNSATISFIABLE!r}); sys.exit(1)")
     with pytest.raises(EvidenceError) as raised:
