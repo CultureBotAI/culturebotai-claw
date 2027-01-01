@@ -56,7 +56,8 @@ def read_selection(path: str) -> dict[tuple[str, str], tuple[str, str]]:
     try:
         with open(path, newline="", encoding="utf-8", errors="surrogateescape") as stream:
             rows = csv.DictReader(lines(stream), delimiter="\t", strict=True)
-            if not required.issubset(rows.fieldnames or ()):
+            fields = rows.fieldnames or ()
+            if len(fields) != len(set(fields)) or not required.issubset(fields):
                 raise ValueError
             for row in rows:
                 if None in row or any(row[field] is None for field in required):
@@ -94,7 +95,10 @@ def pairs(args: argparse.Namespace) -> None:
             raise SystemExit("pairs: evidence validation is not enabled")
         config = EvidenceConfig.from_settings(capability.settings)
         target = RepositoryTarget(mech.key, Path(args.root).expanduser().resolve(), mech.github)
-        target.open()
+        try:
+            target.open()
+        except IndexError:  # GitPython reads line zero of an empty .git/commondir.
+            raise SystemExit("pairs: cannot read checkout") from None
         wanted = read_selection(args.tsv)
         report, found, _ = collect(target.path, mech.record_globs, config)
     except (OSError, ValueError, RuntimeError, YAMLError):
@@ -195,6 +199,8 @@ if __name__ == "__main__":
     if arguments.stage == "pairs" and not (arguments.mech and arguments.root and arguments.tsv):
         parser.exit(2, "pairs requires --mech, --root and --tsv\n")
     try:
+        # Both stages exchange UTF-8 JSON lines regardless of the terminal encoding.
+        sys.stdout.reconfigure(encoding="utf-8")
         (pairs if arguments.stage == "pairs" else explain)(arguments)
     except (OSError, ImportError):
         raise SystemExit(f"{arguments.stage}: cannot access input or dependencies") from None

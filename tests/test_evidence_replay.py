@@ -642,8 +642,28 @@ def test_explanation_checks_both_hashes_before_printing(explanation_command, fie
     assert result.returncode and not result.stdout and "hash" in result.stderr
 
 
+@pytest.mark.parametrize("column,first,last", [
+    ("replay", "match", "no_match"),
+    ("replay", "no_match", "match"),
+    ("reason", "match", "inside_longer_word"),
+])
+def test_explanation_refuses_duplicate_columns_before_selection(explanation_command, column, first, last):
+    tsv = Path(explanation_command[-1])
+    header, *lines = tsv.read_text().splitlines()
+    fields = header.split("\t")
+    rows = (line.split("\t") for line in lines)
+    row = next(values for values in rows if values[fields.index("gate_verdict")] == "OK")
+    row[fields.index(column)] = first
+    tsv.write_text(f"{header}\t{column}\n" + "\t".join([*row, last]) + "\n")
+
+    result = subprocess.run(explanation_command, capture_output=True)
+    assert result.returncode and not result.stdout
+    assert result.stderr == b"pairs: invalid TSV at line 1\n"
+
+
 @pytest.mark.parametrize("problem,diagnostic", [
     ("missing", "pairs: cannot read replay TSV"),
+    ("commondir", "pairs: cannot read checkout"),
     ("root", "pairs: cannot read checkout"),
     ("columns", "pairs: invalid TSV at line 1"),
     ("encoding", "pairs: invalid TSV at line 2"),
@@ -655,6 +675,9 @@ def test_explanation_pairs_hide_input_paths(explanation_command, tmp_path, probl
         explanation_command[-1] = str(private)
     elif problem == "root":
         explanation_command[explanation_command.index("--root") + 1] = str(private)
+    elif problem == "commondir":
+        root = Path(explanation_command[explanation_command.index("--root") + 1])
+        (root / ".git/commondir").write_bytes(b"")
     elif problem == "columns":
         tsv.write_text("private-path-marker\nbad\n")
     else:
@@ -718,6 +741,21 @@ def test_explanation_json_error_has_only_stage_and_line(cached_validator, bad):
         assert marker not in result.stdout + result.stderr
     assert json.loads(result.stdout)["record"] == "r"
     assert result.stderr.strip() == b"explain: invalid JSON pair at line 2"
+
+
+@pytest.mark.parametrize("options", [[], ["--show-private-text"]])
+def test_explanation_emits_utf8_with_ascii_stdout(cached_validator, options):
+    item = {"record": "café.yaml", "location": "$.note", "quote": "Alpha [été] binds beta", "source": ABSTRACT}
+    # The isolated interpreter ignores PYTHONIOENCODING. Set the stream directly.
+    launcher = ("import runpy, sys; sys.argv.pop(0); sys.stdout.reconfigure(encoding='ascii'); "
+                "runpy.run_path(sys.argv[0], run_name='__main__')")
+    result = subprocess.run([*cached_validator, "-c", launcher, str(EXPLAIN), "explain", *options],
+                            input=json.dumps(item).encode() + b"\n", capture_output=True)
+    assert result.returncode == 0 and not result.stderr
+    assert "café.yaml".encode() in result.stdout
+    row = json.loads(result.stdout.decode("utf-8"))
+    assert row["record"] == item["record"]
+    assert row.get("bracket_spans") == (["[été]"] if options else None)
 
 
 def test_explanation_piped_pair(explanation_command, cached_validator):
