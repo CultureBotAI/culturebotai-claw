@@ -565,6 +565,67 @@ def test_new_goal_marker_adoption_preserves_pre_goal_clean_baseline(setup, monke
     assert setup.ledger["baseline_head"] == HEAD and setup.ledger["baseline_status"] == ""
 
 
+def test_claw_session_status_distinguishes_local_supervisors(setup, monkeypatch):
+    at = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(supervisor, "now", lambda: at.isoformat())
+    paths = []
+    for role, keys in [("review", ["amber", "violet"]), ("queue", ["green"])]:
+        state = copy.deepcopy(setup)
+        runtime = setup.runtime.parent / role
+        runtime.mkdir()
+        state.config.update(runtime_dir=str(runtime), run_id=f"run-{role}",
+                            claw_session={"role": role, "host_label": "example-host", "task": f"Check {role}"},
+                            targets=[dict(setup.target, repository_key=key) for key in keys])
+        instance = make_instance(state, monkeypatch, lambda *_: pytest.fail("no delivery"))
+        monkeypatch.setattr(instance, "durability", lambda *_: {
+            "schema_version": "1.0.0", "observed_at": at.isoformat(), "status": "healthy",
+            "alert": False, "complete": True, "repository_count": 1, "unpushed_commits": 0,
+            "at_risk_files": 0, "overdue_files": 0,
+        })
+        monkeypatch.setattr(instance, "baseline", lambda *_: None)
+        state.observation["ready"] = False
+        instance.sweep(apply=False)
+        paths.append(runtime / "claw-session.json")
+        assert paths[-1].is_file()
+
+    for path, role, keys in zip(paths, ["review", "queue"], [["amber", "violet"], ["green"]]):
+        status = supervisor.read_claw_session(path.parent, at=at)
+        assert status == json.loads(path.read_text()) == {
+            "run_id": f"run-{role}", "role": role, "host_label": "example-host",
+            "task": f"Check {role}", "supervised_mechs": keys, "mode": "observe",
+            "last_report_path": "dashboard.json", "updated_at": at.isoformat(),
+        }
+        assert (path.parent / status["last_report_path"]).is_file()
+        assert supervisor.read_claw_session(path.parent, at=at.replace(minute=6)) is None
+        assert supervisor.read_claw_session(path.parent, at=at.replace(hour=11)) is None
+        supervisor.atomic_json(path.parent / "heartbeat.json", {"running": False, "updated_at": at.isoformat()})
+        assert supervisor.read_claw_session(path.parent, at=at) is None
+    assert supervisor.read_claw_session(setup.runtime, at=at) is None
+
+
+def test_claw_session_reader_refuses_missing_or_malformed_status(setup):
+    at = datetime.now(timezone.utc)
+    supervisor.atomic_json(setup.runtime / "heartbeat.json", {"running": True, "updated_at": at.isoformat()})
+    path = setup.runtime / "claw-session.json"
+    assert supervisor.read_claw_session(setup.runtime, at=at) is None
+    path.write_text("bad json")
+    assert supervisor.read_claw_session(setup.runtime, at=at) is None
+
+
+def test_claw_session_defaults_are_local_and_never_infer_a_host(setup, monkeypatch):
+    instance = make_instance(setup, monkeypatch, lambda *_: pytest.fail("no delivery"))
+    instance.save(setup.target, setup.ledger)
+    instance.sweep(apply=False)
+    status = supervisor.read_claw_session(setup.runtime)
+    assert status["host_label"] == "unknown" and status["role"] == "supervisor"
+    assert status["supervised_mechs"] == [setup.target["repository_key"]]
+    assert setup.target["native_session_id"] not in json.dumps(status)
+    path = setup.runtime / "claw-session.json"
+    original = path.rename(setup.runtime / "original.json")
+    path.symlink_to(original)
+    assert supervisor.read_claw_session(setup.runtime) is None
+
+
 def test_config_refuses_duplicate_targets_and_unverified_skill_locations(setup, monkeypatch):
     monkeypatch.setattr(supervisor, "ROOT", setup.runtime.parents[1])
     assert supervisor.validate_config(setup.config, resolve_repositories=False)

@@ -392,6 +392,12 @@ def migrate_ledger(ledger: dict, target: dict, effective: dict) -> dict:
 def validate_config(config: dict, *, resolve_repositories: bool = True) -> dict:
     from kg_microbe_workflows.port_pressure import normalize_config
 
+    session = config.get("claw_session", {})
+    if not isinstance(session, dict) or any(
+        key not in {"role", "host_label", "task"} or not isinstance(value, str) or not value.strip()
+        for key, value in session.items()
+    ):
+        raise SupervisorError("claw_session accepts nonempty role, host_label and task strings")
     pressure = config.get("port_pressure", {"mode": "off"})
     if not isinstance(pressure, dict):
         raise SupervisorError("port_pressure must be an object")
@@ -2117,6 +2123,35 @@ def heartbeat(config: dict, *, apply: bool, running: bool, **progress) -> dict:
     return value
 
 
+def read_claw_session(runtime: Path, *, at: datetime | None = None, max_age_seconds: int = 300) -> dict | None:
+    """Return fresh local role metadata, or None when a supervisor cannot be identified."""
+    current = at or datetime.now(timezone.utc)
+    try:
+        if (runtime / "STOP").exists():
+            return None
+        session = read_json(runtime / "claw-session.json")
+        pulse = read_json(runtime / "heartbeat.json")
+        if not isinstance(session, dict) or not isinstance(pulse, dict) or pulse.get("running") is not True:
+            return None
+        for record in (session, pulse):
+            stamp = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
+            if not 0 <= (current - stamp).total_seconds() <= max_age_seconds:
+                return None
+        if (any(not isinstance(session.get(k), str) or not session[k].strip()
+                for k in ("role", "host_label", "task", "run_id"))
+                or session["mode"] not in ("observe", "apply") or session["mode"] != pulse["mode"]
+                or pulse.get("run_id", session["run_id"]) != session["run_id"]
+                or session["last_report_path"] != "dashboard.json"):
+            return None
+        keys = session["supervised_mechs"]
+        if (not isinstance(keys, list) or not keys or not all(isinstance(k, str) and KEY.fullmatch(k) for k in keys)
+                or len(keys) != len(set(keys))):
+            return None
+        return session
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, SupervisorError):
+        return None
+
+
 class Supervisor:
     def __init__(self, config: dict, *, native=None, notifier=None, runner=command, stop_requested=None,
                  freshness_runner=None):
@@ -2167,6 +2202,18 @@ class Supervisor:
         if self.runtime.resolve() != self.runtime or directory.resolve().parent != self.runtime:
             raise SupervisorError("runtime path or repository directory is a symlink/escape")
         return directory
+
+    def save_dashboard(self, dashboard: dict) -> None:
+        """Write a separate local summary per run, with no terminal or native goal text."""
+        self.write(self.runtime / "dashboard.json", dashboard)
+        labels = self.config.get("claw_session", {})
+        self.write(self.runtime / "claw-session.json", {
+            "run_id": dashboard["run_id"], "mode": dashboard["mode"],
+            "role": labels.get("role", "supervisor"), "host_label": labels.get("host_label", "unknown"),
+            "task": labels.get("task", "Supervise configured goals"),
+            "supervised_mechs": [target["repository_key"] for target in self.config["targets"]],
+            "last_report_path": "dashboard.json", "updated_at": dashboard["updated_at"],
+        })
 
     def save(self, target: dict, ledger: dict) -> None:
         self.write(self.directory(target) / "ledger.json", ledger)
@@ -2935,7 +2982,7 @@ class Supervisor:
             result = {"run_id": self.config["run_id"], "updated_at": now(),
                       "mode": "apply" if apply else "observe", "sessions": [],
                       "port_pressure": pressure}
-            self.write(self.runtime / "dashboard.json", result)
+            self.save_dashboard(result)
             return result
         rows = []
         deliveries = []
@@ -3124,7 +3171,7 @@ class Supervisor:
                         "recycle_performed_this_tick": self._port_pressure_recycled}
         dashboard = {"run_id": self.config["run_id"], "updated_at": now(), "mode": "apply" if apply else "observe", "sessions": rows,
                      "port_pressure": pressure}
-        self.write(self.runtime / "dashboard.json", dashboard)
+        self.save_dashboard(dashboard)
         lines = ["# Mech session workflow", "", f"Updated: {dashboard['updated_at']}", "",
                  "| Repository | Stage | Phase | Native goal | Detail |", "|---|---:|---|---|---|"]
         for row in rows:

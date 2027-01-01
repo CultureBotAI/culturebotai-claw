@@ -261,6 +261,16 @@ verification can lengthen a sweep. `heartbeat.json` includes sweep progress;
 `dashboard.md` summarizes all targets. Per-repository directories contain
 `status.json`, `ledger.json`, receipts, and optional agent progress.
 
+Every supervisor writes `claw-session.json` beside its own `dashboard.json`.
+Set `claw_session` in that run's config to supply a role, host label and task,
+for example `{"role": "review", "host_label": "example-host", "task": "Review queue"}`.
+Defaults are `supervisor`, `unknown` and `Supervise configured goals`. The
+repository keys come from the configured targets. The report path is relative
+to the runtime. Local readers can call `read_claw_session(runtime)`. Missing,
+invalid, stopped, future or stale observations return `None` (unknown). The
+default freshness window is 300 seconds for both file and heartbeat. This
+local summary grants no permission to send input or take over a session.
+
 Stop with SIGTERM or create `STOP` inside `runtime_dir`. Remove `STOP` only when
 intentionally resuming. Restart the same run with the same config and ledger:
 durable reserved/sent/uncertain actions suppress duplicate sends. Do not delete
