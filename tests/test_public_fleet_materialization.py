@@ -243,7 +243,13 @@ def test_transfer_alarm_stops_at_first_address(tmp_path, monkeypatch, local_publ
     assert caught.value.code == "source_unverified"
 
 
-def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path):
+@pytest.fixture(params=["native", "no_waitid"] if hasattr(os, "waitid") else ["no_waitid"])
+def waitid_support(request, monkeypatch):
+    if request.param == "no_waitid":
+        monkeypatch.delattr(os, "waitid", raising=False)
+
+
+def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path, waitid_support):
     helper = tmp_path / "git-remote-auditprobe"
     helper.write_text(
         '#!/bin/sh\necho $$ > "$PROBE/started"\nsleep 2\ntouch "$PROBE/survived"\n'
@@ -299,7 +305,7 @@ def test_real_clone_failure_returns_no_materialized_checkout(
 
 @pytest.mark.parametrize("refused", [False, True])
 def test_failed_clone_with_inherited_stderr_is_not_retried(
-    tmp_path, monkeypatch, local_public_remote, capsys, refused,
+    tmp_path, monkeypatch, local_public_remote, capsys, refused, waitid_support,
 ):
     run = component._run_git
 
@@ -314,8 +320,20 @@ def test_failed_clone_with_inherited_stderr_is_not_retried(
     killpg = os.killpg
     groups = []
 
+    popen = subprocess.Popen
+    children = []
+
+    def record_child(*args, **kwargs):
+        child = popen(*args, **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(subprocess, "Popen", record_child)
+
     def cleanup(group, sig):
         assert group != os.getpgrp()
+        # Polling or waiting for failed Git first would release the group leader's PID.
+        assert children[-1].pid == group and children[-1].returncode is None
         groups.append(group)
         if refused:
             raise PermissionError("group signal refused")
@@ -329,7 +347,7 @@ def test_failed_clone_with_inherited_stderr_is_not_retried(
     assert "public_clone_timeout" not in capsys.readouterr().err
 
 
-def test_refused_group_signal_preserves_live_process_timeout(tmp_path, monkeypatch):
+def test_refused_group_signal_preserves_live_process_timeout(tmp_path, monkeypatch, waitid_support):
     def refuse(group, sig):
         raise PermissionError("group signal refused")
 

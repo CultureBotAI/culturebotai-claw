@@ -95,18 +95,21 @@ def _run_git(command: list[str], *, cwd: Path, env: dict[str, str], timeout: flo
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as error:
-            # A helper can hold a pipe open after Git fails. Check Git first,
-            # reserving its PID until we have signalled the group.
-            exited = os.waitid(  # type: ignore[attr-defined]  # Missing in the macOS stub.
-                os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
-            )
+            # A helper can hold a pipe open after Git fails. Without waitid,
+            # defer reaping Git until after killpg so its PID stays reserved.
+            waitid = getattr(os, "waitid", None)
+            exited = None
+            if waitid is not None:
+                exited = waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 # macOS can refuse a signal to an empty group.
                 if exited is None:
                     process.kill()
-            if exited is not None and (code := process.wait()):
+            code = process.wait()
+            # Without a prior exit observation, attribute SIGKILL to cleanup.
+            if code and (exited is not None or code != -signal.SIGKILL):
                 raise subprocess.CalledProcessError(
                     code, command, error.output, error.stderr
                 ) from None
