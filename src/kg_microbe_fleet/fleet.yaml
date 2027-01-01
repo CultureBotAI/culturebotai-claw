@@ -2447,9 +2447,11 @@ mechs:
       causal_graph_coverage:
         status: disabled
         reason: >-
-          The schema supports scientific assertions, but the seeded corpus has
-          no curated mechanistic assertions or adopted causal-graph projection
-          in a supported shared coverage shape.
+          DUFMech checks its full family inventory with just causal-graphs --check.
+          The shared graph_list reader matches its family, graph and edge totals.
+          Review scope handling and disconnected graphs before enabling coverage.
+          These totals measure structure, separate from scientific review and
+          the diagrams selected for display.
 
   cmmmech:
     # Inspected main c32d78e26a15bb67a737700668badaed7da10597 on admission.
