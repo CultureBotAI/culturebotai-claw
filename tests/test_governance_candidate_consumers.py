@@ -51,24 +51,30 @@ def _source(path: Path) -> None:
     )
 
 
-@pytest.fixture
-def admission(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    fleet = tmp_path / "fleet"
-    fleet.mkdir()
-    sources = tmp_path / "sources"
-    sources.mkdir()
+@pytest.fixture(scope="module")
+def repositories(tmp_path_factory):
+    sources = tmp_path_factory.mktemp("sources")
     urls = {}
     for key in ("existing", "newcomer"):
         source = sources / key
         _source(source)
         urls[f"https://github.com/Example/{key}.git"] = str(source)
 
-    existing = fleet / "existing"
+    existing = sources / "trusted"
     _git("clone", str(sources / "existing"), str(existing))
     _git(
         "-C", str(existing), "remote", "set-url", "origin",
         "https://github.com/Example/existing.git",
     )
+    return existing, urls
+
+
+@pytest.fixture
+def admission(tmp_path: Path, repositories) -> tuple[Path, dict[str, str]]:
+    existing, urls = repositories
+    fleet = tmp_path / "fleet"
+    fleet.mkdir()
+    shutil.copytree(existing, fleet / "existing")
     (fleet / "governance-consumers.tsv").write_text(
         "existing\tExample/existing\tsrc/existing\tscripts/.vendored_canon_ref\n"
         "retired\tExample/retired\tsrc/retired\tscripts/.vendored_canon_ref\n"

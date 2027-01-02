@@ -17,6 +17,7 @@ from test_governance_cycle_release_audit import (
     evolve_payload,
     git,
     init,
+    isolated_history,
     put,
 )
 
@@ -90,6 +91,16 @@ def admitted(tmp_path, *, installed=False, squash=False, source_kind=None):
     return claw, roots, policy, baseline, candidate, anchor
 
 
+@pytest.fixture(scope="module")
+def infrastructure_history(tmp_path_factory):
+    return admitted(tmp_path_factory.mktemp("infrastructure-history"))
+
+
+@pytest.fixture
+def infrastructure_case(infrastructure_history, tmp_path):
+    return isolated_history(infrastructure_history, tmp_path)
+
+
 @pytest.mark.parametrize("source_kind", ["absent", "wrong_content"])
 def test_initial_admission_source_ref_must_authenticate_actual_objects(tmp_path, source_kind):
     claw, roots, policy, *_ = admitted(tmp_path, installed=True, source_kind=source_kind)
@@ -134,8 +145,8 @@ def test_separate_infrastructure_state_preserves_every_historical_pin(tmp_path, 
 
 
 @pytest.mark.parametrize("damage", ["new_tip", "partial_files", "wrong_origin", "dirty_file", "wrong_pin", "ignored_files"])
-def test_bootstrap_is_not_an_unconditional_infrastructure_skip(tmp_path, damage):
-    claw, roots, policy, *_ = admitted(tmp_path)
+def test_bootstrap_is_not_an_unconditional_infrastructure_skip(infrastructure_case, damage):
+    claw, roots, policy, *_ = infrastructure_case
     edge = roots[ADMITTED.key]
     if damage == "wrong_origin":
         git(edge, "remote", "set-url", "origin", "https://github.com/Other/Wrong")
@@ -169,8 +180,8 @@ def test_infrastructure_pin_never_becomes_a_historical_consumer_permission(tmp_p
 
 
 @pytest.mark.parametrize("damage", ["extra_member", "capability", "payload", "scope", "historical_identity"])
-def test_even_rehashed_candidate_cannot_expand_declared_transition(tmp_path, damage):
-    claw, _, policy, *_ = admitted(tmp_path)
+def test_even_rehashed_candidate_cannot_expand_declared_transition(infrastructure_case, damage):
+    claw, _, policy, *_ = infrastructure_case
     manifest = json.loads((claw / MANIFEST).read_bytes())
     fleet = yaml.safe_load((claw / FLEET_PATH).read_bytes())
     if damage == "extra_member":
@@ -198,8 +209,8 @@ def test_even_rehashed_candidate_cannot_expand_declared_transition(tmp_path, dam
 
 @pytest.mark.parametrize("field", ["historical_declaration_sha256", "historical_manifest_sha256",
                                    "source_manifest_sha256", "fleet_entry_sha256"])
-def test_substituted_admission_hashes_fail_closed(tmp_path, field):
-    claw, _, policy, *_ = admitted(tmp_path)
+def test_substituted_admission_hashes_fail_closed(infrastructure_case, field):
+    claw, _, policy, *_ = infrastructure_case
     policy[field] = "a" * 64
     with pytest.raises(GovernanceError, match="hash differs"):
         validate_transition(policy, (claw / RELEASE_PATH).read_bytes(),
@@ -208,8 +219,8 @@ def test_substituted_admission_hashes_fail_closed(tmp_path, field):
 
 
 @pytest.mark.parametrize("damage", ["declaration", "source_ref", "deleted_reintroduced", "historical_policy"])
-def test_protected_admission_cannot_be_rewritten_or_resurrected(tmp_path, damage):
-    claw, roots, policy, *_ = admitted(tmp_path)
+def test_protected_admission_cannot_be_rewritten_or_resurrected(infrastructure_case, damage):
+    claw, roots, policy, *_ = infrastructure_case
     path = claw / (RELEASE_PATH if damage == "historical_policy" else ADMISSION_PATH)
     if damage == "deleted_reintroduced":
         content = path.read_bytes()
@@ -226,16 +237,16 @@ def test_protected_admission_cannot_be_rewritten_or_resurrected(tmp_path, damage
         audit_release(claw, roots)
 
 
-def test_candidate_admission_does_not_activate_itself_before_protected_merge(tmp_path):
-    claw, roots, _, _, candidate, _ = admitted(tmp_path)
+def test_candidate_admission_does_not_activate_itself_before_protected_merge(infrastructure_case):
+    claw, roots, _, _, candidate, _ = infrastructure_case
     git(claw, "update-ref", "refs/remotes/origin/main", candidate)
     assert validate_packaged_transition(claw)
     with pytest.raises(GovernanceError, match="not protected"):
         audit_release(claw, roots)
 
 
-def test_duplicate_unknown_fields_and_historical_pin_substitution_fail(tmp_path):
-    claw, _, policy, baseline, *_ = admitted(tmp_path)
+def test_duplicate_unknown_fields_and_historical_pin_substitution_fail(infrastructure_case):
+    claw, _, policy, baseline, *_ = infrastructure_case
     for changed in ({**policy, "allow_any_new_member": True}, {**policy, "version": True},
                     {**policy, "excluded_native_tests": []}):
         with pytest.raises(GovernanceError):
@@ -250,10 +261,10 @@ def test_duplicate_unknown_fields_and_historical_pin_substitution_fail(tmp_path)
                             (claw / MANIFEST).read_bytes(), (claw / FLEET_PATH).read_bytes())
 
 
-def test_candidate_completeness_distinguishes_exact_bootstrap_from_changed_main(tmp_path, monkeypatch):
+def test_candidate_completeness_distinguishes_exact_bootstrap_from_changed_main(infrastructure_case, monkeypatch):
     import test_vendored_consumer_completeness as completeness
 
-    claw, roots, _, *_ = admitted(tmp_path)
+    claw, roots, _, *_ = infrastructure_case
     monkeypatch.setattr(completeness, "ROOT", claw)
     monkeypatch.setattr(completeness, "MANIFEST", json.loads((claw / MANIFEST).read_bytes()))
     monkeypatch.setattr(completeness, "resolve_mech_root", lambda *args, **kwargs: roots[ADMITTED.key])
@@ -307,8 +318,8 @@ def test_new_current_payload_never_substitutes_for_any_admitted_or_historical_pi
 
 
 @pytest.mark.parametrize("field", ["target", "mode", "consumers", "consumer_identity", "extra_member", "pin_path"])
-def test_future_current_manifest_cannot_change_admitted_authority_or_layout(tmp_path, field):
-    claw, roots, *_ = admitted(tmp_path)
+def test_future_current_manifest_cannot_change_admitted_authority_or_layout(infrastructure_case, field):
+    claw, roots, *_ = infrastructure_case
     manifest = json.loads((claw / MANIFEST).read_bytes())
     if field in {"target", "mode", "consumers"}:
         artifact = manifest["artifacts"][0]
@@ -331,8 +342,8 @@ def test_future_current_manifest_cannot_change_admitted_authority_or_layout(tmp_
         audit_release(claw, roots)
 
 
-def test_packaged_admitted_snapshot_remains_bound_to_original_declaration(tmp_path):
-    claw, roots, *_ = admitted(tmp_path)
+def test_packaged_admitted_snapshot_remains_bound_to_original_declaration(infrastructure_case):
+    claw, roots, *_ = infrastructure_case
     evolve_payload(claw)
     put(claw, ADMITTED_MANIFEST_PATH, (claw / MANIFEST).read_text())
     commit(claw)

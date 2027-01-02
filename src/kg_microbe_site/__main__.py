@@ -1,4 +1,4 @@
-"""`kg-microbe-site check` -- judge one Mech's built site against the contract."""
+"""Check a built site or report the links it sends to sibling Mechs."""
 
 from __future__ import annotations
 
@@ -27,7 +27,14 @@ def main(argv: list[str] | None = None) -> int:
             "sources it reports pages the build has not created yet."
         ),
     )
-    parser.add_argument("command", choices=["check"])
+    parser.add_argument(
+        "command", choices=["check", "siblings"],
+        help="check the local site or report sibling links",
+    )
+    parser.add_argument(
+        "--live", action="store_true",
+        help="with siblings, make one public GET per link pattern (default: offline)",
+    )
     parser.add_argument("--mech", required=True, choices=sorted(manifest.mechs))
     parser.add_argument(
         "--root", type=Path,
@@ -42,6 +49,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     mech = manifest.mechs[args.mech]
+    if args.command == "siblings":
+        from kg_microbe_site.siblings import report
+
+        if args.site is None:
+            parser.error("siblings requires --site pointing to a built site folder")
+        site = args.root / args.site if args.root else args.site
+        return report(site, mech.github.split("/")[1], args.live)
+    if args.live:
+        parser.error("--live is only available with siblings")
+
     capability = mech.capabilities.get("site_contract")
     if capability is None or not capability.is_enabled:
         reason = getattr(capability, "reason", "") or "not declared in the manifest"
@@ -108,15 +125,15 @@ def main(argv: list[str] | None = None) -> int:
     for finding in findings:
         print(finding, file=sys.stderr)
     for entry in contrast:
-        print(entry, file=sys.stderr)
+        print(f"NOTE {entry}" if entry.is_note else entry, file=sys.stderr)
     counts = Counter(finding.code for finding in findings)
-    counts.update(entry.code for entry in contrast)
+    counts.update(entry.code for entry in contrast if not entry.is_note)
     summary = ", ".join(f"{code} {n}" for code, n in sorted(counts.items())) or "clean"
     print(
         f"{args.mech}: {len(pages)} pages and "
         f"{len(stylesheets)} stylesheet(s) under {site}: {summary}"
     )
-    return 1 if findings or contrast else 0
+    return 1 if counts else 0
 
 
 if __name__ == "__main__":  # pragma: no cover - console entry point

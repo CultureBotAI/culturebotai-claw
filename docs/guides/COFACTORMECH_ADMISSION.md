@@ -1,19 +1,46 @@
 # CofactorMech admission and release hold
 
-## Current assessment · 2027-01-01
+## Current assessment · 2027-01-02
 
-[CofactorMech main](https://github.com/CultureBotAI/CofactorMech/tree/931f8bbbc2e400734c55428cc2aa050ca9e336a8)
-contains cofactor records, a LinkML schema with `causal_graphs`, record history
-and structured reviews. Its strict workflow runs `just check` for lint,
-validation, seed checks and tests, and checks vendored files separately.
-The Pages workflow builds and checks the site. Deployment requires an
-explicit repository setting.
-The native workflow still blocks its graph stage pending an adapter.
+[CofactorMech#87](https://github.com/CultureBotAI/CofactorMech/issues/87) compares
+[CofactorMech main](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/justfile#L6-L48)
+with [claw main](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_fleet/fleet.yaml#L2895-L3003).
+The empty checkout describes admission only. Suggested current wording for the
+next declaration follows.
 
-The sealed fleet reasons describe the initial checkout. The verifier protects
-them by digest. Review the native validation, record review, history, graph
-and site checks against their shared contracts before proposing a successor
-declaration (#1504). Only vendored synchronization is enabled.
+> CofactorMech validates populated cofactor records, graphs and history, checks
+> seed evidence, tests structured reviews and builds a checked catalogue in
+> `build/site`. Shared adapters need separate verification. Only vendored
+> synchronization is enabled.
+
+The [admission verifier](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_governance/consumer_admission.py#L180-L209)
+binds the original entry by digest. Preserve that entry and its evidence.
+A successor needs a reviewed transition. No capability change is proposed here.
+
+### What runs today
+
+The [strict job](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/.github/workflows/validate-strict.yaml#L1-L37)
+runs on pull requests, pushes and merge groups. It checks the review event
+base, runs [`just check`](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/justfile#L6-L40)
+(lint, validate, audit-seed and test), then checks vendored files. The test
+recipe prepares review sources before running `uv run --locked pytest -q`.
+
+The [Pages workflow](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/.github/workflows/pages.yaml#L38-L74)
+builds the catalogue, runs `cofactormech.site --check` and tests the site.
+Both the review artifact and the conditional Pages upload use **`build/site`**.
+Deployment requires `PAGES_DEPLOYMENT_ENABLED=true` on main and a push or a
+manual dispatch requesting deployment. A build alone proves no deployment.
+
+### Native evidence and remaining work
+
+| Contract | Native evidence at the linked revision | Shared check and next step |
+| --- | --- | --- |
+| Strict validation | The [LinkML root](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/src/cofactormech/schema/cofactormech.yaml#L73-L119) and [validator](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/src/cofactormech/validate.py#L164-L278) accepted 125 records. [Negative tests](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/tests/test_native.py#L131-L244) reject dangling graph edges, extra fields and wrong history targets. [Seed tests](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/tests/test_seed_evidence.py#L24-L63) reject a wrong target and missing locator. | [Validation agent](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_agents/definitions/dev_workflow/validation_agent.yaml#L15-L44) names `validate-schema`, `validate-data` and `validate-all`. The last two alias `validate`. Verify the shared runner fails on bad input and retains the separate seed audit. |
+| Schema sync and tests | Native validation generates closed validators. The test recipe needs review sources. | [Schema sync](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_agents/definitions/dev_workflow/schema_sync_agent.yaml#L94-L114) expects a generation path such as `gen-python`. Define that step and its reproducibility check. Verify the [test adapter](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_agents/definitions/code_development/test_agent.yaml#L13-L46) prepares sources and preserves the event base. |
+| History and review | [Append-only tests](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/tests/test_native.py#L261-L303) protect earlier entries. The [review contract](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/tests/test_record_review_contract.py#L22-L101) checks saved bundles and the [event test](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/tests/test_review_event_base.py#L71-L92) rejects deletion. | Exercise the [shared skill routes](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_skills/skills.yaml#L319-L466) with the native writer and rubric. Verify saved reviews against their source revisions. Keep shared serialization off pending a byte round trip. |
+| Census and graph coverage | All 125 records have IDs, names, history and evidence. 119 carry 120 graphs. The [authoring stage](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/workflow/mech-workflow.yaml#L35-L44) remains blocked. | Declare census fields and test the [coverage mapping](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_graph/coverage.py#L256-L335) for `causal_graphs`, node IDs and kinds, and edge subjects, relations and objects. Agree on applicability before interpreting missing graphs. |
+| HTML and budgets | The [native checker](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/tests/test_site.py#L214-L225) and [shared check](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_site/contract.py#L437-L474) passed 127 pages. Both rejected an added link to `records/missing/index.html` in a disposable build. | Test `site_path` and `published_root` as `build/site` with prefix `/CofactorMech/` in clean CI. The build measured 268 files and 3,224,860 bytes. Supply a reviewed [budget file](https://github.com/CultureBotAI/culturebotai-claw/blob/55d38e4983f0cc209882bd3c5ff095d32916f1de/src/kg_microbe_pages/budgets.py#L166-L207) and test an overrun. |
+| Vendored sync | All 22 governed payloads match the [native pin](https://github.com/CultureBotAI/CofactorMech/blob/2df3394f492433d62cd2f2e2bb89b2706dd61759/scripts/.vendored_canon_ref). | Continue checking the pinned release. Differences from a later claw tree do not imply drift from that pin. |
 
 ## Historical admission record
 

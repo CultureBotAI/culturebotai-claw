@@ -1,9 +1,9 @@
 {
   "baseline_version": "1.1.0",
   "schema_version": 1,
-  "source_ref": "49d2bb84750299079b680dfa050b1e7399b2c552",
+  "source_ref": "7731c7bb76eb1e7915a3af3b61a518834c76787d",
   "sources": {
-    "src/kg_microbe_fleet/fleet.yaml": "5f7c93ca513ef8b1694e39e7e918c8d905ccf54f8866b8a7a5a9d4793ab59db2",
+    "src/kg_microbe_fleet/fleet.yaml": "2de1d9547f44c32479a1f36e180759c2e2a87b7f25e8475f570993b1efe98068",
     "src/kg_microbe_governance/artifacts/__init__.py": "4e47389554e9e8d6e05a90ecf7dc6ad5708f08e56d012d9129970d58b9c6d069",
     "src/kg_microbe_governance/artifacts/docs/record-reviews.md": "eaedec5783b40925a3f0e159dfd1202c315a12e98c8859526378ceea5c547822",
     "src/kg_microbe_governance/artifacts/embedding-runtime/README.md": "545b9368beb9cb2bf65fce5ffdd61f95aaf01dc3ec7281fefde159b4b06f9d49",
@@ -20,7 +20,7 @@
     "src/kg_microbe_governance/artifacts/scripts/check_vendored_sync.sh": "3d7a1bf99d21a3315df1abf50908c36f456e67d589228c9bf74d3f70f52d4b74",
     "src/kg_microbe_governance/artifacts/scripts/chem_formula.py": "34b61195206591ec4f96a3bbd80f2b12e5b66b72ca64b8ed65f0a61d7d75df12",
     "src/kg_microbe_governance/artifacts/scripts/deep_research_contract.py": "256e5058613d41b34d573041e8b386b593b21f625cfc18603230568294a500d8",
-    "src/kg_microbe_governance/artifacts/scripts/embedding_pipeline.py": "917f424f33b3c704355a10b6a74274e56adbc1bab5ac044538938202cc7696af",
+    "src/kg_microbe_governance/artifacts/scripts/embedding_pipeline.py": "d7a83abe99c331fd69be4052e4067e0e2edd01bf781a17e00fd3fef8a48058f4",
     "src/kg_microbe_governance/artifacts/scripts/graph_embedding_receipts.py": "a05bd278bc09c3a9b4948da4cb27dd42105f8bca543d8b920d391142b5da8b37",
     "src/kg_microbe_governance/artifacts/scripts/record_review.py": "95a4ec41e38ec47ba3578e76838c46a0adbf47e49ad3636524735d08cfcb1c4d",
     "src/kg_microbe_governance/artifacts/scripts/run_shared_evidence_validator.py": "a2b2674a6dbea52a6ae256c9e445ff06118bc7565d9054a1587cbf2ddb3cba38",

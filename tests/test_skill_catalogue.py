@@ -214,7 +214,9 @@ def test_review_eligibility_is_independent_of_scientific_curation():
         assert key not in eligible
         for name in ("review-yaml-record", "review-yaml-category", "curate-yaml-record"):
             assert key not in applicable_mechs(canonical[name])
-    for key in ("aimech", "cmmmech", "pathwaymech", "naturalproductmech"):
+    assert "pathwaymech" in applicable_mechs(canonical["curate-yaml-record"])
+    assert "pathwaymech" in applicable_mechs(canonical["review-yaml-record"])
+    for key in ("aimech", "cmmmech", "naturalproductmech"):
         assert not manifest.mechs[key].supports("curation_history")
         assert key in applicable_mechs(canonical["review-yaml-record"])
 
@@ -236,6 +238,13 @@ def _rendered() -> list[tuple[str, str, str]]:
 # The adapter is the third element and is a whole document; letting pytest
 # derive an id from it puts the entire skill into every failure line.
 _CASES = [pytest.param(*case, id=f"{case[0]}-{case[1]}") for case in _rendered()]
+
+
+@pytest.mark.parametrize("skill", ["review-open-issues", "evolve-mech-workflow"])
+def test_aimech_adapters_describe_both_record_families(skill):
+    adapter = render_adapter(canonical_text(skill), "aimech")
+    assert "`data/aio/*.yaml`, `data/curated/*.yaml`" in adapter
+    assert "`src/aimech/schema/aimech.yaml`, `src/aimech/schema/curated_concept.yaml`" in adapter
 
 
 def test_there_is_something_to_render():

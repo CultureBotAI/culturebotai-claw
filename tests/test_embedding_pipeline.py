@@ -515,6 +515,11 @@ def test_html_escapes_title_and_record_payload_without_changing_labels(tmp_path,
     assert "\\u003c/script>" in html
 
 
+def test_long_identifiers_wrap_in_both_viewer_links():
+    html = pipeline.render_html("Map", [dict(document(1), x=0, y=0)], 1)
+    assert "#matches a, #detail a{overflow-wrap:anywhere}" in html
+
+
 def test_standalone_hover_uses_the_displayed_points_without_selecting():
     node = shutil.which("node")
     if not node:
@@ -908,7 +913,7 @@ def test_preflight_unchanged_generation_can_be_staged(deployable_bundle, tmp_pat
     [
         (
             "artifacts/scripts/embedding_pipeline.py",
-            "917f424f33b3c704355a10b6a74274e56adbc1bab5ac044538938202cc7696af",
+            "d7a83abe99c331fd69be4052e4067e0e2edd01bf781a17e00fd3fef8a48058f4",
         ),
         (
             "artifacts/scripts/graph_embedding_receipts.py",

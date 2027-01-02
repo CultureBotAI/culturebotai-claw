@@ -36,8 +36,13 @@ Object.assign(canvas, {
   getContext: () => ({clearRect() {}, beginPath() {}, arc() {}, fill() {}}),
   after(node) { preview = node; },
 });
+document.body = new Element();
+document.activeElement = document.body;
+search.focus = () => { document.activeElement = search; };
 const window = new Element();
-runInNewContext(script, {devicePixelRatio: 2, document, window, innerWidth: 360, innerHeight: 220});
+let frame;
+runInNewContext(script, {devicePixelRatio: 2, document, window, innerWidth: 360, innerHeight: 220,
+                        requestAnimationFrame: callback => { frame = callback; }});
 assert.equal(preview?.role, 'tooltip');
 assert.ok(preview.hidden);
 // The canvas has a one-pixel border and a 20-device-pixel inset at each edge.
@@ -62,6 +67,7 @@ document.emit('keydown', {key: 'Escape'});
 assert.ok(preview.hidden);
 canvas.emit('pointermove', sediment);
 assert.equal(preview.hidden, false);
+assert.equal(detail.children[0], link, 'hover must leave the chosen record alone');
 search.value = 'lake';
 search.emit('input');
 assert.ok(preview.hidden);
@@ -79,4 +85,10 @@ canvas.emit('pointermove', {...lake, pointerType: 'touch'});
 assert.ok(preview.hidden);
 canvas.emit('pointermove', {...lake, buttons: 1});
 assert.ok(preview.hidden);
-assert.equal(detail.children[0], link);
+assert.equal(detail.children.length, 0, 'a previous choice must not take the first Tab after a search');
+// Browsers can restore the search field after pageshow, without an input event.
+window.emit('pageshow');
+search.value = 'sediment';
+frame?.();
+assert.deepEqual(ids.get('matches').children.map(li => li.children[0].href), ['../records/2.html']);
+assert.equal(document.activeElement, search, 'Tab should continue from the restored search');

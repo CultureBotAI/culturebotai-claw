@@ -1154,6 +1154,47 @@ def _path_rule_matches(mech: str, root: Path, config: CoverageConfig) -> dict[st
     return globbed
 
 
+def _natural_product_graphs(root: Path, record: dict[str, Any]) -> dict[str, Any]:
+    """Append the owner's CausalGraphDocument graphs in causal_graph_refs order."""
+    refs = _list(record.get("causal_graph_refs"), "causal_graph_refs")
+    if not refs:
+        return record
+    owner = _identifier(record.get("identifier"), "graph owner")
+    key = resolve_value(record, "chemical_structure.standard_inchi_key")
+    if not isinstance(key, str) or not re.fullmatch(r"[A-Z]{14}-[A-Z]{10}-[A-Z]", key):
+        raise _Malformed("invalid standard_inchi_key for causal_graph_refs")
+
+    graphs = list(_list(record.get("causal_graphs"), "causal_graphs"))
+    inline = {
+        g["graph_id"] for g in graphs if isinstance(g, dict) and isinstance(g.get("graph_id"), str)
+    }
+    seen: set[str] = set()
+    for ref in refs:
+        if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,199}", ref):
+            raise _Malformed(f"invalid graph reference: {ref!r}")
+        if ref in inline or ref.casefold() in seen:
+            raise _Malformed(f"duplicate graph ID: {ref}")
+        seen.add(ref.casefold())
+        relative = Path("data", "causal_graphs", key, f"{ref}.yaml")
+        path = root / relative
+        if any((root / part).is_symlink() for part in (relative, *relative.parents)):
+            raise _Malformed(f"symlink in graph path: {relative}")
+        if not path.is_file():
+            raise _Malformed(f"missing graph file: {relative}")
+        _, doc = next(iter_records(root, (), paths_by_glob={"": [path]}))
+        if not isinstance(doc, dict) or not isinstance(doc.get("graph"), dict):
+            raise _Malformed(f"invalid graph document: {relative}")
+        graph = doc["graph"]
+        if (
+            doc.get("record_id") != owner
+            or doc.get("standard_inchi_key") != key
+            or graph.get("graph_id") != ref
+        ):
+            raise _Malformed(f"graph owner or ID mismatch: {relative}")
+        graphs.append(graph)
+    return {**record, "causal_graphs": graphs}
+
+
 def _walk(
     mech: str,
     root: Path,
@@ -1185,6 +1226,8 @@ def _walk(
             report.malformed.append(f"{relative}: the record is not a mapping")
             continue
         try:
+            if mech == "naturalproductmech" and "causal_graph_refs" in record:
+                record = _natural_product_graphs(root, record)
             _account(report, record, relative, config, globbed, referenced, graphless_ids, validator)
         except _Malformed as exc:
             report.malformed.append(f"{relative}: {exc}")

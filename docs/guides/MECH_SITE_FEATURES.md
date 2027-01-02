@@ -98,31 +98,29 @@ MediaIngredientMech 404 pages break below the root because their links are relat
 
 ## Sibling routes
 
-Record pages hand readers to sibling Mechs. Use these routes, each checked live
-on 2026-10-25 to load and apply its query; a guessed path such as
-`/TaxonMech/browse.html` returns GitHub's 404. Use the query string: the `#q=`
-form is ignored by CultureMech, MediaIngredientMech and CommunityMech.
+Use [the published routes](../../src/kg_microbe_site/sibling_routes.json) when
+linking to another Mech. Each key is a site address. Append its search or record
+path and replace the placeholders with URL-encoded values. A null search means
+there is no verified search URL. Use only published record IDs. The `unindexed`
+prefixes identify values that cannot match the destination's search fields.
+Send an indexed label instead, or omit the link.
 
-| Mech | Search (append the URL-encoded query) | A specific record |
-|---|---|---|
-| CultureMech | `CultureMech/app/browser.html?q=` | |
-| MediaIngredientMech | `MediaIngredientMech/browser.html?q=` | |
-| CommunityMech | `CommunityMech/browser.html?q=` | |
-| TraitMech | `TraitMech/pages/browse.html?q=` | |
-| ProteinTraitsMech | `proteintraitsmech/browse.html?q=` | |
-| AntibioticMech | `AntibioticMech/pages/browse.html?q=` | |
-| CellStructureMech | `CellStructureMech/pages/browse.html?q=` | |
-| HabitatMech | `HabitatMech/pages/browse.html?q=` | |
-| NaturalProductMech | `NaturalProductMech/pages/browse.html?q=` | |
-| TaxonMech | `TaxonMech/pages/browse.html?q=` | `TaxonMech/pages/taxon.html?id=NCBITaxon:<n>` |
-| PathwayMech | `PathwayMech/pages/browse.html?q=` | |
-| DUFMech | `DUFMech/index.html?q=<query>#families` | |
-| CMMMech | `CMMMech/pages/browse.html?q=` | |
-| AIMech | `AIMech/pages/browse.html?q=` | |
+Run the advisory report on a built site, for example
 
-All paths are under `https://culturebotai.github.io/`. A renderer that emits
-sibling links should be tested against this list, since a test cannot reach
-the network and a wrong path fails silently on every record page.
+```bash
+uv run kg-microbe-site siblings --mech taxonmech --site ../TaxonMech/pages
+```
+
+The report groups links by route and shows a count, one source page and one
+example link. It reads HTML and the compressed pages in `taxon-details/`.
+It checks links to other Mechs on the shared Pages host. It cannot confirm
+that a particular record exists or a search has results.
+
+The default run is offline. Add `--live` to send one public GET per pattern,
+including known routes. This sends the example path and query to GitHub Pages.
+The report shows the HTTP response without following redirects. A 200 alone
+cannot show whether the browser used a query. Findings are advisory and leave
+the exit status at zero. An unreadable or empty build returns 2.
 
 ## Licences
 

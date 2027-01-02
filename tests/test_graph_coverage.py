@@ -195,6 +195,57 @@ def test_an_empty_graph_list_is_no_graph(tmp_path):
     assert report["coverage"]["no_graph"] == 1
 
 
+def _natural_product(tmp_path, refs, *, inline=(), **overrides):
+    key = "AAAAAAAAAAAAAA-BBBBBBBBBB-C"
+    owner = {
+        "identifier": "NP:1", "chemical_structure": {"standard_inchi_key": key},
+        "causal_graph_refs": refs,
+    }
+    if inline:
+        owner["causal_graphs"] = list(inline)
+    return _corpus(tmp_path, {
+        "data/natural_products/alkaloids/a.yaml": owner,
+        f"data/causal_graphs/{key}/linked.yaml": {
+            "record_id": "NP:1", "standard_inchi_key": key,
+            "graph": {**_graph("linked", 2), "scope": "BIOACTIVITY"}, **overrides,
+        },
+    })
+
+
+@pytest.mark.parametrize("inline", [[], [_graph("inside", 1)]])
+def test_natural_product_appends_linked_graph_once(tmp_path, inline):
+    root = _natural_product(tmp_path, ["linked"], inline=inline)
+    mech = load_fleet_manifest().mechs["naturalproductmech"]
+    config = CoverageConfig.from_settings(mech.capabilities[CAPABILITY].settings)
+    report = collect("naturalproductmech", root, mech.record_globs, config).as_dict()
+    assert report["coverage"]["with_graph"] == 1
+    assert report["graphs"]["per_record"] == {str(1 + len(inline)): 1}
+    assert report["graphs"]["edges"] == 2 + len(inline)
+    assert report["graphs"]["facets"]["scope"]["graphs"]["BIOACTIVITY"] == 1
+
+
+@pytest.mark.parametrize(("refs", "options", "problem"), [
+    (["linked", "missing"], {},
+     "missing graph file: data/causal_graphs/AAAAAAAAAAAAAA-BBBBBBBBBB-C/missing.yaml"),
+    (["linked", "linked"], {}, "duplicate"),
+    (["linked"], {"inline": [_graph("linked", 1)]}, "duplicate"),
+    (["linked"], {"record_id": "NP:2"}, "mismatch"),
+    (["linked"], {"standard_inchi_key": "CCCCCCCCCCCCCC-DDDDDDDDDD-E"}, "mismatch"),
+    (["linked"], {"graph": _graph("other", 1)}, "mismatch"),
+    (["../linked"], {}, "invalid"),
+])
+def test_natural_product_bad_graph_link_excludes_owner(tmp_path, capsys, refs, options, problem):
+    from kg_microbe_graph.__main__ import main
+
+    root = _natural_product(tmp_path, refs, **options)
+    args = ["coverage", "--mech", "naturalproductmech", "--root", str(root), "--jobs", "1"]
+    assert main(args) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["records"] == report["graphs"]["total"] == 0
+    assert "alkaloids/a.yaml" in report["malformed"][0]
+    assert problem in report["malformed"][0]
+
+
 def test_a_nonmechanistic_graph_is_coverage_but_not_a_mechanism(tmp_path):
     report = _report(
         tmp_path,

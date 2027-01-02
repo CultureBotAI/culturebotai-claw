@@ -8,7 +8,7 @@ from pathlib import Path
 
 from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_fleet.roots import MechRootError, claw_root, resolve_mech_root
-from kg_microbe_pages.budgets import BudgetError, as_json, audit, load_budgets
+from kg_microbe_pages.budgets import BudgetError, NativeBudgetCheck, as_json, audit, load_budgets
 
 CLAW_ROOT = claw_root()
 
@@ -50,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     site = args.site or (root / capability.settings["site_path"])
     try:
         budgets = load_budgets(root / capability.settings["budgets_path"])
+    except NativeBudgetCheck as exc:
+        print(f"NOTE {exc}", file=sys.stderr)
+        return 0
     except BudgetError as exc:
         print(str(exc), file=sys.stderr)
         return 2

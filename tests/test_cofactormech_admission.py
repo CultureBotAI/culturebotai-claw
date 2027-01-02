@@ -1,5 +1,6 @@
 """The pending admission exposes identity without claiming scaffold deployment."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,26 @@ def test_cofactor_identity_is_consistent_across_runtime_surfaces():
     assert "COFACTORMECH_ROOT=/absolute/path/to/CofactorMech" in (ROOT / ".env.example").read_text()
     research = yaml.safe_load((ROOT / "src/kg_microbe_research/schema/research.yaml").read_text())
     assert "CofactorMech" in research["enums"]["MechEnum"]["permissible_values"]
+
+
+def test_current_assessment_pins_native_evidence_separately_from_admission():
+    guide = (ROOT / "docs/guides/COFACTORMECH_ADMISSION.md").read_text()
+    current, _, history = guide.partition("## Historical admission record")
+    original = load_rollout()["mechs"]["cofactormech"]["revision"]
+    assert original in history
+    links = re.findall(
+        r"https://github\.com/CultureBotAI/CofactorMech/blob/([0-9a-f]{40})/([^#)]+)",
+        current,
+    )
+    assert {
+        *load_fleet_manifest().get("cofactormech").schema_paths,
+        "justfile",
+        "tests/test_native.py",
+        ".github/workflows/validate-strict.yaml",
+        ".github/workflows/pages.yaml",
+    } <= {path for _, path in links}
+    revisions = {revision for revision, _ in links}
+    assert len(revisions) == 1 and original not in revisions
 
 
 def test_empty_main_admission_does_not_enable_unverified_implementation():
