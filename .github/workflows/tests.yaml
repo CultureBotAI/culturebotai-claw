@@ -24,11 +24,60 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  pytest:
+  pytest-part:
     runs-on: ubuntu-latest
-    # #1277: pytest alone took 1,176s; allow setup and the safety coverage gate.
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Fetch immutable baseline source object when absent from squash history
+        run: uv run --extra dev python scripts/ensure_mech_template_source.py --source-root .
+
+      # Each hosted runner has its own checkout, network namespace and environment.
+      - name: Run tests
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/coverage-data
+        run: >-
+          uv run --extra dev python -m pytest -q
+          --ci-part="${{ matrix.part }}" --durations=20
+          --cov=src
+          --cov=cli.main
+          --cov=plugins.repository_settings
+          --cov=plugins.lock_manager
+          --cov=plugins.git_integration
+          --cov=plugins.just_runner
+          --cov-report=
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pytest-coverage-${{ matrix.part }}
+          path: ${{ runner.temp }}/coverage-data
+          if-no-files-found: error
+          overwrite: true
+
+  # This single check is required by the main branch ruleset. A skipped
+  # dependent job can appear successful, so explicitly check the matrix result.
+  pytest:
+    needs: pytest-part
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require every test part
+        run: test "${{ needs.pytest-part.result }}" = success
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -41,18 +90,7 @@ jobs:
           python-version: "3.13"
           enable-cache: true
 
-      # tests/test_claude_workflows.py runs the .claude/workflows/*.js scripts
-      # through tests/workflow_harness.mjs. It fails, rather than skips, under CI
-      # when node is missing, so pin the version it runs on.
-      - name: Install Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
       - name: Sync environment
-        # --extra dev here AND on the `uv run` below: uv re-syncs to the DEFAULT
-        # groups on each run and prunes what an extra brought in, so syncing once
-        # is not enough. Only pytest needs it — linkml is a runtime dependency.
         run: uv sync --extra dev
 
       - name: Lint maintained Python
@@ -120,22 +158,17 @@ jobs:
       - name: Verify reusable Mech baseline source inventory
         run: uv run python -m kg_microbe_skills.template_cli check-baseline --source-root .
 
-      - name: Run tests
-        # `python -m pytest`, NOT `uv run pytest`. The latter resolves a pytest
-        # from PATH when one is present outside the project, which locally meant
-        # a different interpreter with a different set of installed packages —
-        # 116 tests collected with import errors instead of 136 clean. `-m`
-        # guarantees the project interpreter.
-        run: >-
-          uv run --extra dev python -m pytest -q
-          --cov=src
-          --cov=cli.main
-          --cov=plugins.repository_settings
-          --cov=plugins.lock_manager
-          --cov=plugins.git_integration
-          --cov=plugins.just_runner
-          --cov-report=term-missing
-          --cov-fail-under=70
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pytest-coverage-*
+          path: ${{ runner.temp }}/parts
+
+      # Explicit paths make missing parts fatal. Check both limits on the union.
+      - name: Combine coverage
+        run: uv run --extra dev coverage combine "$RUNNER_TEMP"/parts/pytest-coverage-{1,2,3,4}/coverage-data
+
+      - name: Enforce overall coverage
+        run: uv run --extra dev coverage report --show-missing --fail-under=70
 
       - name: Enforce safety-module coverage
         run: >-

@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -217,6 +218,7 @@ def test_global_and_repo_locks_conflict_in_both_acquisition_orders(
 )
 def test_hierarchy_wait_retries_after_conflicting_lease_is_released(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     held_resource: str,
     requested_resource: str,
 ) -> None:
@@ -241,11 +243,19 @@ def test_hierarchy_wait_retries_after_conflicting_lease_is_released(
     release_results: list[bool] = []
 
     def release_owner() -> None:
-        time.sleep(0.05)
         release_results.append(_release_hierarchy_test_lock(owner, held_resource))
 
     release_thread = Thread(target=release_owner)
-    release_thread.start()
+
+    def release_on_retry(delay: float) -> None:
+        assert delay == waiter.poll_interval
+        release_thread.start()
+        release_thread.join(timeout=2)
+
+    # The waiter must actually reach its first retry before the other thread
+    # releases the lease. Patching this module leaves the thread clock alone.
+    clock = SimpleNamespace(monotonic=time.monotonic, sleep=release_on_retry)
+    monkeypatch.setattr(lock_manager_module, "time", clock)
     assert _acquire_hierarchy_test_lock(
         waiter,
         requested_resource,
@@ -450,13 +460,15 @@ def test_release_requires_the_exact_local_lease(tmp_path: Path) -> None:
     assert owner.release_lock("culturemech")
 
 
-def test_expired_context_cannot_release_its_successor(tmp_path: Path) -> None:
+def test_expired_context_cannot_release_its_successor(tmp_path: Path, monkeypatch) -> None:
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(LockManager, "_utc_now", staticmethod(lambda: now))
     locks_dir = tmp_path / "locks"
     first = LockManager({"locks_dir": locks_dir, "my_id": "first"})
     successor = LockManager({"locks_dir": locks_dir, "my_id": "successor"})
 
     with first.lock("culturemech", "short operation", timeout=0.02):
-        time.sleep(0.05)
+        now += timedelta(milliseconds=50)
         assert successor.acquire_lock("culturemech", "successor operation", timeout=30)
         successor_lock = successor.check_lock("culturemech")
         assert successor_lock is not None

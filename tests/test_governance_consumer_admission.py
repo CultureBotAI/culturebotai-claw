@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import shutil
 from copy import deepcopy
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,7 @@ from test_governance_cycle_release_audit import (
     evolve_payload,
     git,
     init,
+    isolated_history,
     put,
 )
 from test_governance_infrastructure_admission import admitted
@@ -96,6 +99,16 @@ def composition(root):
                    (root / MANIFEST).read_bytes())
 
 
+@pytest.fixture(scope="module")
+def native_history(tmp_path_factory):
+    return native_admitted(tmp_path_factory.mktemp("native-history"))
+
+
+@pytest.fixture
+def native_case(native_history, tmp_path):
+    return isolated_history(native_history, tmp_path)
+
+
 @pytest.mark.parametrize("installed", [False, True])
 def test_additional_admission_has_separate_protected_pin_and_no_prior_permissions(tmp_path, installed):
     claw, roots, policy, edge, baseline, candidate, _, anchor = native_admitted(tmp_path, installed=installed)
@@ -114,8 +127,8 @@ def test_additional_admission_has_separate_protected_pin_and_no_prior_permission
 
 
 @pytest.mark.parametrize("field", ["unknown_member", "edge_identity", "edge_capability", "native_test", "old_scope"])
-def test_composition_cannot_filter_away_unapproved_changes(tmp_path, field):
-    claw, *_ = native_admitted(tmp_path)
+def test_composition_cannot_filter_away_unapproved_changes(native_case, field):
+    claw, *_ = native_case
     fleet = yaml.safe_load((claw / FLEET_PATH).read_bytes())
     manifest = json.loads((claw / MANIFEST).read_bytes())
     if field == "unknown_member":
@@ -143,8 +156,8 @@ def test_source_objects_are_required_even_for_first_pending_bootstrap(tmp_path, 
 
 
 @pytest.mark.parametrize("mutation", ["changed_empty_tip", "partial_committed", "uncommitted_artifact"])
-def test_bootstrap_is_exact_tip_and_never_partial_installation(tmp_path, mutation):
-    claw, roots, *_ = native_admitted(tmp_path)
+def test_bootstrap_is_exact_tip_and_never_partial_installation(native_case, mutation):
+    claw, roots, *_ = native_case
     _, _, additions = composition(claw)
     native = roots[KEY]
     if mutation == "changed_empty_tip":
@@ -163,8 +176,8 @@ def test_bootstrap_is_exact_tip_and_never_partial_installation(tmp_path, mutatio
 
 
 @pytest.mark.parametrize("mutation", ["edit", "delete", "resurrect", "off_protected"])
-def test_declaration_requires_immutable_protected_introduction(tmp_path, mutation):
-    claw, roots, policy, *_ = native_admitted(tmp_path)
+def test_declaration_requires_immutable_protected_introduction(native_case, mutation):
+    claw, roots, policy, *_ = native_case
     content = (claw / SPEC.declaration).read_bytes()
     if mutation == "edit":
         policy["bootstrap_main_ref"] = "e" * 40
@@ -197,8 +210,8 @@ def test_current_payload_cannot_replace_native_pinned_bytes(tmp_path):
     assert any(issue["code"] == "committed_drift" for issue in row["issues"])
 
 
-def test_pre_admission_protected_base_cannot_activate_candidate_policy(tmp_path):
-    claw, roots, _, edge, _, _, old_head, _ = native_admitted(tmp_path)
+def test_pre_admission_protected_base_cannot_activate_candidate_policy(native_case):
+    claw, roots, _, edge, _, _, old_head, _ = native_case
     git(claw, "checkout", "--detach", old_head)
     assert source_refs(claw) == (edge["source_ref"],)
     result = audit_release(claw, {k: v for k, v in roots.items() if k != KEY})
@@ -255,8 +268,8 @@ def test_real_native_admissions_keep_all_twenty_two_artifacts():
         assert NATIVE_TESTS <= set(item.policy["required_artifacts"])
 
 
-def test_selector_cannot_read_skip_worktree_policy_instead_of_committed_bytes(tmp_path):
-    claw, _, policy, edge, *_ = native_admitted(tmp_path)
+def test_selector_cannot_read_skip_worktree_policy_instead_of_committed_bytes(native_case):
+    claw, _, policy, edge, *_ = native_case
     git(claw, "update-index", "--skip-worktree", SPEC.declaration)
     changed = dict(policy)
     changed["source_ref"] = "f" * 40
@@ -266,8 +279,8 @@ def test_selector_cannot_read_skip_worktree_policy_instead_of_committed_bytes(tm
 
 
 @pytest.mark.parametrize("change", ["native_omission", "target", "mode", "source"])
-def test_resealing_candidate_source_cannot_change_required_native_contract(tmp_path, change):
-    claw, _, policy, *_ = native_admitted(tmp_path)
+def test_resealing_candidate_source_cannot_change_required_native_contract(native_case, change):
+    claw, _, policy, *_ = native_case
     source = json.loads((claw / SPEC.snapshot).read_bytes())
     artifact = next(a for a in source["artifacts"] if a["id"] in NATIVE_TESTS)
     if change == "native_omission":
@@ -285,6 +298,11 @@ def test_resealing_candidate_source_cannot_change_required_native_contract(tmp_p
         composition(claw)
 
 
+@pytest.fixture(scope="module")
+def fleet_template():
+    return yaml.safe_load((Path(__file__).parents[1] / FLEET_PATH).read_bytes())
+
+
 @pytest.mark.parametrize("spec", SPECS, ids=lambda s: s.consumer.key)
 @pytest.mark.parametrize(
     "mutation",
@@ -294,9 +312,9 @@ def test_resealing_candidate_source_cannot_change_required_native_contract(tmp_p
         {"status": "disabled", "reason": "No records yet.", "reason_claims": {"absent": ["data/records"]}},
     ],
 )
-def test_post_cutoff_capability_cannot_enable_or_carry_settings_or_claims(spec, mutation):
+def test_post_cutoff_capability_cannot_enable_or_carry_settings_or_claims(spec, mutation, fleet_template):
     root = Path(__file__).parents[1]
-    fleet = yaml.safe_load((root / FLEET_PATH).read_bytes())
+    fleet = deepcopy(fleet_template)
     fleet["mechs"][spec.consumer.key]["capabilities"]["taxon_links"] = mutation
     with pytest.raises(GovernanceError, match="cannot enable execution"):
         compose(
@@ -307,9 +325,9 @@ def test_post_cutoff_capability_cannot_enable_or_carry_settings_or_claims(spec, 
 
 
 @pytest.mark.parametrize("spec", SPECS, ids=lambda s: s.consumer.key)
-def test_resealed_fleet_entry_cannot_enable_scientific_capability(spec):
+def test_resealed_fleet_entry_cannot_enable_scientific_capability(spec, fleet_template):
     root = Path(__file__).parents[1]
-    fleet = yaml.safe_load((root / FLEET_PATH).read_bytes())
+    fleet = deepcopy(fleet_template)
     policy = json.loads((root / spec.declaration).read_bytes())
     fleet["mechs"][spec.consumer.key]["capabilities"]["record_review"] = {"status": "enabled"}
     policy["fleet_entry_sha256"] = canonical_sha(fleet["mechs"][spec.consumer.key])
@@ -321,10 +339,20 @@ def test_resealed_fleet_entry_cannot_enable_scientific_capability(spec):
         compose(read, yaml.safe_dump(fleet).encode(), (root / MANIFEST).read_bytes())
 
 
+@pytest.fixture(scope="module")
+def installed_history(tmp_path_factory):
+    claw, roots, policy, *_ = native_admitted(tmp_path_factory.mktemp("installed"), installed=True)
+    return claw, roots, policy, audit_release(claw, roots)
+
+
 @pytest.mark.parametrize('victim', ['traitmech', 'dufmech', 'edgemech'])
-def test_fully_matching_new_source_does_not_grant_other_consumers_its_pin(tmp_path, victim):
-    claw, roots, policy, *_ = native_admitted(tmp_path, installed=True)
-    assert audit_release(claw, roots)['ok']
+def test_fully_matching_new_source_does_not_grant_other_consumers_its_pin(
+    tmp_path, victim, installed_history,
+):
+    claw, original, policy, baseline = installed_history
+    assert baseline["ok"]
+    roots = dict(original)
+    roots[victim] = shutil.copytree(original[victim], tmp_path / victim, symlinks=True)
     source = parse_manifest((claw / SPEC.snapshot).read_bytes())
     target = roots[victim]
     consumer = source.consumers[victim]
@@ -341,7 +369,7 @@ def test_fully_matching_new_source_does_not_grant_other_consumers_its_pin(tmp_pa
     assert all(r['checked_artifacts'] == 0 for r in result['repositories'])
 
 
-def independent_native_admissions(tmp_path, monkeypatch, *, include_other=False):
+def independent_native_admissions(tmp_path, *, include_other=False):
     """Independent source branches need not include another admitted newcomer."""
     claw, roots, edge, _, _, edge_anchor = admitted(tmp_path, installed=True)
     edge_manifest = json.loads((claw / MANIFEST).read_bytes())
@@ -416,19 +444,39 @@ def independent_native_admissions(tmp_path, monkeypatch, *, include_other=False)
     put(claw, MANIFEST, json.dumps(current))
     put(claw, FLEET_PATH, yaml.safe_dump(fleet))
     commit(claw, "protected separate declarations with complete composition")
+    return claw, roots, refs, snapshots, edge
+
+
+def pin_offline_source(monkeypatch, refs, snapshots):
     # Pin the offline authority to the synthetic source with the same exact
     # checks as the real registration. No production revision exists here.
     monkeypatch.setattr(scaleup_transition, "PUBLIC_SOURCE", refs["scaleupmech"])
     monkeypatch.setattr(scaleup_transition, "SOURCE_MANIFEST_SHA256", sha(snapshots["scaleupmech"]))
-    return claw, roots, refs, snapshots, edge
 
 
-def test_independent_native_snapshots_compose_without_each_other(tmp_path, monkeypatch):
-    claw, roots, refs, snapshots, edge = independent_native_admissions(tmp_path, monkeypatch)
+@pytest.fixture(scope="module")
+def independent_histories(tmp_path_factory):
+    # One verified starting history per layout. The synthetic authority is
+    # scoped to the audit and each test reinstalls it for its own mutation.
+    @cache
+    def history(include_other):
+        claw, roots, refs, snapshots, edge = independent_native_admissions(
+            tmp_path_factory.mktemp("independent"), include_other=include_other
+        )
+        with pytest.MonkeyPatch.context() as patch:
+            pin_offline_source(patch, refs, snapshots)
+            result = audit_release(claw, roots)
+        return claw, roots, refs, snapshots, edge, result
+
+    return history
+
+
+def test_independent_native_snapshots_compose_without_each_other(independent_histories, monkeypatch):
+    claw, roots, refs, snapshots, edge, result = independent_histories(False)
+    pin_offline_source(monkeypatch, refs, snapshots)
     for key, raw in snapshots.items():
         assert set(parse_manifest(raw).consumers) & set(refs) == {key}
     assert set(source_refs(claw)) == {edge["source_ref"], *refs.values()}
-    result = audit_release(claw, roots)
     assert result["ok"]
     rows = {row["key"]: row for row in result["repositories"]}
     for key, ref in refs.items():
@@ -438,9 +486,14 @@ def test_independent_native_snapshots_compose_without_each_other(tmp_path, monke
 
 @pytest.mark.parametrize("victim", ["cofactormech", "assaymech", "rnatraitsmech", "gapmech", "scaleupmech"])
 @pytest.mark.parametrize("include_other", [False, True])
-def test_new_consumers_cannot_exchange_independently_bound_pins(tmp_path, monkeypatch, victim, include_other):
-    claw, roots, refs, _, _ = independent_native_admissions(tmp_path, monkeypatch, include_other=include_other)
-    assert audit_release(claw, roots)["ok"]
+def test_new_consumers_cannot_exchange_independently_bound_pins(
+    tmp_path, monkeypatch, victim, include_other, independent_histories,
+):
+    claw, original, refs, snapshots, _, baseline = independent_histories(include_other)
+    assert baseline["ok"]
+    pin_offline_source(monkeypatch, refs, snapshots)
+    roots = dict(original)
+    roots[victim] = shutil.copytree(original[victim], tmp_path / victim, symlinks=True)
     other = next(key for key in refs if key != victim)
     put(roots[victim], PIN, refs[other] + "\n")
     commit(roots[victim], "install another newcomer's valid source pin")

@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -150,9 +152,34 @@ def adopt(claw, root, ref):
     commit(root, "adopt exact release")
 
 
+def isolated_history(history, tmp_path):
+    """Copy only synthetic repositories, including private refs and indexes.
+
+    No hard links or alternates. Tests can edit tracked files, commit, change
+    origins and remove objects without changing another case's starting state.
+    """
+    claw, roots, *metadata = history
+    local = shutil.copytree(claw, tmp_path / claw.name, symlinks=True)
+    consumers = {
+        key: shutil.copytree(repo, tmp_path / repo.name, symlinks=True)
+        for key, repo in roots.items()
+    }
+    return local, consumers, *deepcopy(metadata)
+
+
+@pytest.fixture(scope="module")
+def release_history(tmp_path_factory):
+    return build(tmp_path_factory.mktemp("release-history"))
+
+
+@pytest.fixture
+def release_case(release_history, tmp_path):
+    return isolated_history(release_history, tmp_path)
+
+
 @pytest.mark.parametrize("adopted", [False, True])
-def test_pending_and_exact_single_canary_adoption_keep_other_mech_at_baseline(tmp_path, adopted):
-    claw, roots, baseline, candidate = build(tmp_path)
+def test_pending_and_exact_single_canary_adoption_keep_other_mech_at_baseline(release_case, adopted):
+    claw, roots, baseline, candidate = release_case
     if adopted:
         adopt(claw, roots[CANARY], candidate)
     result = audit_release(claw, roots)
@@ -164,8 +191,8 @@ def test_pending_and_exact_single_canary_adoption_keep_other_mech_at_baseline(tm
     assert other["pin"] == baseline and other["allowed_refs"] == [baseline]
 
 
-def test_later_unrelated_trusted_commit_keeps_exact_introducing_candidate(tmp_path):
-    claw, roots, _, candidate = build(tmp_path)
+def test_later_unrelated_trusted_commit_keeps_exact_introducing_candidate(release_case):
+    claw, roots, _, candidate = release_case
     put(claw, "unrelated.txt", "next main commit\n")
     newer = commit(claw)
     adopt(claw, roots[CANARY], candidate)
@@ -174,8 +201,8 @@ def test_later_unrelated_trusted_commit_keeps_exact_introducing_candidate(tmp_pa
     assert result["candidate_ref"] == candidate != newer
 
 
-def test_older_protected_lane_base_remains_valid(tmp_path):
-    claw, roots, _, candidate = build(tmp_path)
+def test_older_protected_lane_base_remains_valid(release_case):
+    claw, roots, _, candidate = release_case
     lane = git(claw, "rev-parse", "HEAD")
     put(claw, "unrelated.txt", "later main\n")
     newer = commit(claw)
@@ -186,8 +213,8 @@ def test_older_protected_lane_base_remains_valid(tmp_path):
     assert result["trusted_origin_main"] == newer
 
 
-def test_release_on_merged_side_parent_is_not_protected_first_parent(tmp_path):
-    claw, roots, baseline, candidate = build(tmp_path)
+def test_release_on_merged_side_parent_is_not_protected_first_parent(release_case):
+    claw, roots, baseline, candidate = release_case
     git(claw, "branch", "feature")
     git(claw, "checkout", "-b", "protected", baseline)
     put(claw, "protected.txt", "independent main\n")
@@ -212,8 +239,8 @@ def evolve_payload(claw, *, update_digest=True):
 
 
 @pytest.mark.parametrize("adopted", [False, True])
-def test_later_valid_payload_and_digest_keep_exact_historical_cohort(tmp_path, adopted):
-    claw, roots, baseline, candidate = build(tmp_path)
+def test_later_valid_payload_and_digest_keep_exact_historical_cohort(release_case, adopted):
+    claw, roots, baseline, candidate = release_case
     if adopted:
         adopt(claw, roots[CANARY], candidate)
     declaration = (claw / RELEASE_PATH).read_bytes()
@@ -226,16 +253,16 @@ def test_later_valid_payload_and_digest_keep_exact_historical_cohort(tmp_path, a
     assert result["counts"]["adopted"] == int(adopted)
 
 
-def test_later_current_payload_still_requires_its_own_checksum(tmp_path):
-    claw, roots, _, _ = build(tmp_path)
+def test_later_current_payload_still_requires_its_own_checksum(release_case):
+    claw, roots, _, _ = release_case
     evolve_payload(claw, update_digest=False)
     with pytest.raises(GovernanceError, match="checksum drift"):
         audit_release(claw, roots)
 
 
 @pytest.mark.parametrize("key", [CANARY, "traitmech"])
-def test_new_current_payload_cannot_replace_pinned_target_bytes(tmp_path, key):
-    claw, roots, _, candidate = build(tmp_path)
+def test_new_current_payload_cannot_replace_pinned_target_bytes(release_case, key):
+    claw, roots, _, candidate = release_case
     adopt(claw, roots[CANARY], candidate)
     _, payload = evolve_payload(claw)
     put(roots[key], "scripts/legacy.py", payload)
@@ -288,8 +315,8 @@ def test_later_main_cannot_change_any_active_authority_or_layout(tmp_path, field
         audit_release(claw, roots)
 
 
-def test_later_workflow_assets_are_not_substitutes_for_pinned_release_assets(tmp_path):
-    claw, roots, _, candidate = build(tmp_path)
+def test_later_workflow_assets_are_not_substitutes_for_pinned_release_assets(release_case):
+    claw, roots, _, candidate = release_case
     for path in WORKFLOW_ASSETS:
         put(claw, path, "future workflow source; intentionally not a valid v2 parent\n")
     newer = commit(claw, "publish future workflow assets")
@@ -300,8 +327,8 @@ def test_later_workflow_assets_are_not_substitutes_for_pinned_release_assets(tmp
 
 
 @pytest.mark.parametrize("key", [CANARY, "traitmech"])
-def test_only_duf_can_advance_and_only_to_the_exact_candidate(tmp_path, key):
-    claw, roots, _, candidate = build(tmp_path)
+def test_only_duf_can_advance_and_only_to_the_exact_candidate(release_case, key):
+    claw, roots, _, candidate = release_case
     put(claw, "later.txt", "later\n")
     later = commit(claw)
     put(roots[key], PIN, (later if key == CANARY else candidate) + "\n")
@@ -313,8 +340,8 @@ def test_only_duf_can_advance_and_only_to_the_exact_candidate(tmp_path, key):
 
 
 @pytest.mark.parametrize("change", ["modified", "deleted_reintroduced", "mode"])
-def test_declaration_history_cannot_silently_reanchor_a_release(tmp_path, change):
-    claw, roots, _, _ = build(tmp_path)
+def test_declaration_history_cannot_silently_reanchor_a_release(release_case, change):
+    claw, roots, _, _ = release_case
     path = claw / RELEASE_PATH
     original = path.read_text()
     if change == "modified":
@@ -365,8 +392,8 @@ def test_trusted_artifact_checksum_must_hold(tmp_path):
 
 
 @pytest.mark.parametrize("defect", ["wrong_origin", "dirty", "untrusted_head"])
-def test_claw_execution_boundary_requires_clean_canonical_main_history(tmp_path, defect):
-    claw, roots, baseline, _ = build(tmp_path)
+def test_claw_execution_boundary_requires_clean_canonical_main_history(release_case, defect):
+    claw, roots, baseline, _ = release_case
     if defect == "wrong_origin":
         git(claw, "remote", "set-url", "origin", "https://github.com/Other/Authority")
     elif defect == "dirty":
@@ -378,8 +405,8 @@ def test_claw_execution_boundary_requires_clean_canonical_main_history(tmp_path,
 
 
 @pytest.mark.parametrize("defect", ["missing", "wrong_origin", "dirty", "non_main", "duplicate"])
-def test_every_consumer_root_must_pass_preflight(tmp_path, defect):
-    claw, roots, _, _ = build(tmp_path)
+def test_every_consumer_root_must_pass_preflight(release_case, defect):
+    claw, roots, _, _ = release_case
     root = roots["traitmech"]
     if defect == "missing":
         roots.pop("traitmech")
@@ -404,8 +431,8 @@ def test_every_consumer_root_must_pass_preflight(tmp_path, defect):
 
 
 @pytest.mark.parametrize("defect", ["committed_bytes", "committed_mode", "masked_worktree", "unsafe_mode", "symlink"])
-def test_committed_blobs_modes_and_safe_working_paths_are_all_required(tmp_path, defect):
-    claw, roots, _, _ = build(tmp_path)
+def test_committed_blobs_modes_and_safe_working_paths_are_all_required(release_case, defect):
+    claw, roots, _, _ = release_case
     root = roots["traitmech"]
     artifact = root / "scripts/legacy.py"
     if defect == "committed_bytes":
@@ -432,16 +459,16 @@ def test_committed_blobs_modes_and_safe_working_paths_are_all_required(tmp_path,
     assert any(issue["code"] in {"committed_drift", "working_artifact"} for issue in issues)
 
 
-def test_historical_payload_is_checked_without_executing_it(tmp_path):
-    claw, roots, _, candidate = build(tmp_path)
+def test_historical_payload_is_checked_without_executing_it(release_case):
+    claw, roots, _, candidate = release_case
     # Fixture "new runner" and "legacy source" are invalid Python. Successful
     # audit proves neither trusted historical nor downstream payload is loaded.
     adopt(claw, roots[CANARY], candidate)
     assert audit_release(claw, roots)["ok"]
 
 
-def test_unknown_policy_fields_and_duplicate_keys_are_refused(tmp_path):
-    claw, _, _, _ = build(tmp_path)
+def test_unknown_policy_fields_and_duplicate_keys_are_refused(release_case):
+    claw, _, _, _ = release_case
     policy = json.loads((claw / RELEASE_PATH).read_text())
     with pytest.raises(GovernanceError, match="unknown fields"):
         parse_release(json.dumps({**policy, "allow_other_mechs": True}).encode())
@@ -495,8 +522,8 @@ def test_each_declared_release_asset_digest_is_enforced(tmp_path, path):
     ("release_ref", "main"), ("baseline_ref", "b" * 7),
     ("manifest_sha256", "A" * 64), ("version", True),
 ])
-def test_policy_cannot_widen_the_canary_or_use_mutable_refs(tmp_path, field, value):
-    claw, _, _, _ = build(tmp_path)
+def test_policy_cannot_widen_the_canary_or_use_mutable_refs(release_case, field, value):
+    claw, _, _, _ = release_case
     policy = json.loads((claw / RELEASE_PATH).read_text())
     policy[field] = value
     with pytest.raises(GovernanceError):
@@ -515,8 +542,8 @@ def test_canary_must_exist_in_the_manifest_cohort(tmp_path):
         audit_release(claw, roots)
 
 
-def test_audit_detects_a_head_change_during_payload_checks(tmp_path, monkeypatch):
-    claw, roots, _, _ = build(tmp_path)
+def test_audit_detects_a_head_change_during_payload_checks(release_case, monkeypatch):
+    claw, roots, _, _ = release_case
     original = lane.check_repository
     changed = False
     def check(root, *args, **kwargs):
@@ -532,8 +559,8 @@ def test_audit_detects_a_head_change_during_payload_checks(tmp_path, monkeypatch
         audit_release(claw, roots)
 
 
-def test_cli_writes_json_outside_checkouts_and_returns_nonzero_on_failure(tmp_path, capsys):
-    claw, roots, _, _ = build(tmp_path)
+def test_cli_writes_json_outside_checkouts_and_returns_nonzero_on_failure(tmp_path, release_case, capsys):
+    claw, roots, _, _ = release_case
     argv = ["--trusted-root", str(claw)]
     for key, root in roots.items():
         argv.extend(["--target-root", f"{key}={root}"])
