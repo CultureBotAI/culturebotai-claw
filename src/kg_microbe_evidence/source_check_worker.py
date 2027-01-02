@@ -13,7 +13,7 @@ per format and the least text worth comparing with, then one
 length of the text the reader returned. Neither quotes nor article text are
 echoed.
 
-Nothing a library writes reaches the caller. Run as a script, the worker first
+Run as a script, the worker first
 disables logging, ignores warnings and points descriptors 1 and 2 at the null
 device; its JSON lines and its one-line refusal go to duplicates of the
 original two descriptors, and the refusal always starts with `PREFIX`. A
@@ -121,6 +121,31 @@ TEXT_MEDIA_TYPES = frozenset({"text/markdown"})
 FIELDS = ("id", "reference", "quote", "path", "sha256", "media_type")
 
 
+# XML 1.0 NameStartChar and NameChar, excluding the namespace separator.
+# Match only the opening name. Do not parse or expand an internal subset.
+_NCNAME_START = (
+    r"A-Z_a-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff"
+    r"\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf"
+    r"\ufdf0-\ufffd\U00010000-\U000effff"
+)
+_PREFIX = rf"[{_NCNAME_START}][{_NCNAME_START}0-9.\u00b7\u0300-\u036f\u203f-\u2040-]*"
+_ARTICLE_NAME = rf"(?:{_PREFIX}:)?(?:article|pmc-articleset)"
+_XML_MISC = r"<!--.*?-->|<\?.*?\?>"
+_XML_GAP = rf"\s*(?:(?>{_XML_MISC})\s*)*"
+# A stale doctype can name a different root. Skip one declaration lexically:
+# quoted literals may contain '>', and comments or literals may contain ']>'.
+# Never fetch a DTD or expand entities just to locate the first element.
+_DOCTYPE = (
+    r"""<!DOCTYPE\s+(?:"[^"]*"|'[^']*'|[^"'\[>])*+"""
+    rf"""(?:\[(?:{_XML_MISC}|"[^"]*"|'[^']*'|[^"'\]])*+\]\s*)?>"""
+)
+_ARTICLE_XML = re.compile(
+    rf"\ufeff?{_XML_GAP}"
+    rf"(?:<!DOCTYPE\s+{_ARTICLE_NAME}(?=[\s>\[])|(?:{_DOCTYPE}{_XML_GAP})?<{_ARTICLE_NAME}(?=[\s/>]))",
+    re.DOTALL | re.ASCII,
+)
+
+
 # The worker protocol and the public report share this allowlist. In
 # particular, an installed package name or a reader message is not a field.
 DISTRIBUTIONS = (shared.DISTRIBUTION, "pyyaml", "pypdf", "lxml", "beautifulsoup4")
@@ -180,6 +205,10 @@ def read_text(data: bytes, media_type: str, api: Any) -> tuple[str | None, str, 
     try:
         if fmt == "text":
             text = data.decode("utf-8")
+            # The sniffer can miss declaration-free JATS. Never compare its
+            # abstract as body text, even when the file is labelled as prose.
+            if _ARTICLE_XML.match(text):
+                return None, "", "media_type_mismatch", 0
         elif fmt == "pdf":
             text = api.PDFExtractor(backend=api.config.pdf_backend).extract(data)
         elif fmt == "html":
@@ -238,9 +267,12 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
         raise WorkerError(f"{shared.DISTRIBUTION} {installed} is installed; expected {expected_version}")
     shared.block_network()
     api = Validator()
+    calls = CALLS.copy()
+    if not callable(getattr(api.HTMLExtractor, "extract_full_text", None)):
+        del calls["html"]
     settings = {name: getattr(api.config, name, None) for name in (*shared.MATCH_SETTINGS, "pdf_backend")}
     output: list[dict[str, Any]] = [
-        public_header({"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": CALLS,
+        public_header({"validator": shared.DISTRIBUTION, "version": installed, "settings": settings, "calls": calls,
          "min_text_characters": MIN_TEXT_CHARACTERS,
          "python": platform.python_version(), "python_implementation": platform.python_implementation(),
          "distributions": shared.installed_distributions()})]
@@ -286,12 +318,11 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
 
 
 def own_streams() -> tuple[TextIO, TextIO]:
-    """Keep every library's output away from the caller; return the worker's own stdout and stderr.
+    """Redirect ordinary output and return streams for results and refusals.
 
-    Logging is disabled and warnings are ignored, and descriptors 1 and 2 (and
-    so `sys.stdout` and `sys.stderr`) are pointed at the null device, which
-    also silences native code. The streams returned write to duplicates of the
-    original descriptors, and only the worker writes to them.
+    Logging and warnings are disabled. Writes to descriptors 1 and 2 go to
+    the null device. Other code in this process can still write directly to
+    the duplicates used by the returned streams.
     """
     logging.disable(logging.CRITICAL)
     warnings.simplefilter("ignore")

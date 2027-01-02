@@ -190,6 +190,13 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return status
 
+    catalogue_ok = True
+    try:
+        load_catalogue(skills_dir=claw_root / ".claude" / "skills")
+    except CatalogueError as exc:
+        print(str(exc), file=sys.stderr)
+        catalogue_ok = False
+
     downstream, absent, known, mech_labels = _downstream(claw_root)
     findings = check(
         claw_root, downstream, repositories=known, mech_labels=mech_labels
@@ -208,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     broken = [f for f in findings if f.verdict in ("missing", "ambiguous")]
-    return 1 if broken else 0
+    return 1 if broken or not catalogue_ok else 0
 
 
 if __name__ == "__main__":  # pragma: no cover - console entry point

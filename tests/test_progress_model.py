@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import copy
+import errno
 import json
+import os
 
 import pytest
 
@@ -334,6 +336,22 @@ def test_normal_generation_timestamp_is_taken_after_runtime_reads(tmp_path, monk
     monkeypatch.setattr(progress, "datetime", Clock)
     _, snapshot = progress.collect_progress([root])
     assert snapshot["generated_at"] == NOW
+
+
+def test_read_json_closes_directory_descriptor(tmp_path, monkeypatch):
+    # Check the very descriptor handed to the reader, even on systems without procfs.
+    fd = os.open(tmp_path, os.O_RDONLY)
+    with monkeypatch.context() as patch:
+        patch.setattr(progress.os, "open", lambda path, flags: fd)
+        with pytest.raises(progress.ProgressError):
+            progress.read_json(tmp_path)
+    try:
+        os.fstat(fd)
+    except OSError as error:
+        assert error.errno == errno.EBADF
+    else:
+        os.close(fd)
+        pytest.fail("read_json leaked the directory descriptor")
 
 
 def test_read_and_atomic_output_preserve_last_good_input(tmp_path):

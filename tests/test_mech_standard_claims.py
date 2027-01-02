@@ -1,51 +1,21 @@
-"""The Mech standard's checkable claims, checked.
-
-#278. The standard states counts as evidence -- "a count is evidence, not an
-argument" is its own rule -- and nothing verified them. Two moved within a day
-of being derived, because MediaIngredientMech gained two workflows and lost a
-skill. Neither change was wrong; the document silently became wrong about them.
-
-What is checkable offline is checked here. Two things are not, and saying which
-matters more than the assertions:
-
-* **Numerators that count files in another repository** -- "0 of 48 workflows",
-  "14-27 skill files" -- need a checkout per Mech. #278 proposes skipping where
-  one is absent. That is the shape #280 had to correct: a per-consumer case
-  that skips without a checkout skips in every CI job, so the guard never runs.
-  Whatever checks those belongs where the checkouts exist, escalating a missing
-  root to a failure rather than a skip.
-* **Judgements** -- "TraitMech's copy is the accurate one" -- are not counts and
-  should stay prose.
-
-So this covers the denominators, the declared scope, and the one Tier 1 claim
-whose evidence lives in claw: membership.
-"""
+"""Check the Mech standard's local claims and exercise its survey on small repositories."""
 
 from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from kg_microbe_fleet import load_fleet_manifest
+from scripts.check_mech_standard_counts import DERIVED_FROM, main
 
 ROOT = Path(__file__).resolve().parents[1]
 STANDARD = ROOT / "docs/guides/MECH_STANDARD.md"
 
-# Named in the document's own opening paragraph as what it was derived from.
-# Written out rather than read from the manifest deliberately: the manifest now
-# has six members, and the standard is a claim about the five it measured. If
-# the derivation is ever widened, this list and the /5 denominators move
-# together or the test fails -- which is the coupling #278 is about.
-DERIVED_FROM = (
-    "CultureMech",
-    "MediaIngredientMech",
-    "CommunityMech",
-    "TraitMech",
-    "ProteinTraitsMech",
-)
 EXCLUDED = ("AntibioticMech", "CellStructureMech")
 
 # A bare N/M. Section references like "1.3/1.4" are not fractions, so a digit
@@ -156,3 +126,73 @@ def test_every_other_scope_entry_is_still_in_the_document():
     assert not stale, (
         f"these are exempted but no longer appear in the standard: {stale}"
     )
+
+
+def _publish(root):
+    """Create a local origin/main revision without a remote or a push."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+    git("add", ".")
+    revision = git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                   "commit-tree", git("write-tree"), "-m", root.name)
+    git("update-ref", "refs/remotes/origin/main", revision)
+    return revision
+
+
+@pytest.fixture
+def measured_five(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["check_mech_standard_counts"])
+    manifest = load_fleet_manifest()
+    revisions = {}
+    for name in DERIVED_FROM:
+        root = tmp_path / name
+        subprocess.run(["git", "init", "-q", root], check=True)
+        monkeypatch.setenv(manifest.mechs[name.lower()].environment_variable, str(root))
+        skills = root / ".claude/skills/example"
+        skills.mkdir(parents=True)
+        (skills / "SKILL.md").touch()
+        jobs = root / ".github/workflows"
+        jobs.mkdir(parents=True)
+        (jobs / "test.yaml").write_text("jobs: {}  # persist-credentials: false\n")
+        revisions[name] = _publish(root)
+    return revisions
+
+
+def test_count_reports_each_main_revision_and_ignores_uncommitted_files(measured_five, tmp_path, capsys):
+    root = tmp_path / "CommunityMech"
+    (root / ".claude/skills/example/extra.md").touch()
+    (root / ".github/workflows/new.yml").write_text(
+        "jobs:\n  build:\n    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+        "      - uses: actions/checkout@v4\n        with: {persist-credentials: false}\n"
+        "      - uses: actions/checkout@v4\n        with: {persist-credentials: 'false'}\n"
+    )
+    main()
+    report = capsys.readouterr().out
+    assert "0 of 5 workflows" in report
+    assert "1–1 skill files" in report
+    for name, revision in measured_five.items():
+        assert f"{name} {revision}" in report
+
+    revision = _publish(root)
+    main()
+    report = capsys.readouterr().out
+    assert f"CommunityMech {revision}" in report
+    assert measured_five["CommunityMech"] not in report
+    assert "1 of 6 workflows" in report
+    assert "1–2 skill files" in report
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["missing-folder", "unreadable-main"])
+def test_count_requires_every_main_tree(measured_five, tmp_path, monkeypatch, capsys, missing):
+    path = tmp_path / "unavailable"
+    if not missing:
+        subprocess.run(["git", "init", "-q", path], check=True)
+    monkeypatch.setenv("TRAITMECH_ROOT", str(path))
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert ("TRAITMECH_ROOT" if missing else "origin/main") in output.err

@@ -94,16 +94,22 @@ function demand(condition) {
   if (!condition) throw new Error("The published snapshot does not match the supported progress format.");
 }
 
-export function validateSnapshot(snapshot) {
+export function validateSnapshot(snapshot, publicRepositories) {
   demand(snapshot && snapshot.schema_version === "1.0.0" && validTime(snapshot.generated_at));
   demand(snapshot.tracking?.earlier_history === "unknown" && snapshot.tracking?.counts_are_lower_bounds === true);
   demand(counts(snapshot.totals) && Array.isArray(snapshot.repositories));
+  demand(Array.isArray(publicRepositories) && publicRepositories.length === snapshot.repositories.length);
   const keys = new Set();
-  for (const repo of snapshot.repositories) {
+  for (const [index, repo] of snapshot.repositories.entries()) {
+    const expectedRepo = publicRepositories[index];
+    demand(repo && expectedRepo && repo.key === expectedRepo.key && repo.name === expectedRepo.name &&
+      repo.github_url === expectedRepo.github_url);
     demand(repo && typeof repo.key === "string" && /^[a-z][a-z0-9_-]*$/.test(repo.key) && !keys.has(repo.key));
     keys.add(repo.key);
     demand(typeof repo.name === "string" && repo.name.length > 0 && repo.name.length < 150 && githubURL(repo.github_url));
     demand(counts(repo.counters) && ["partial", "unobserved"].includes(repo.history_coverage));
+    const excluded = repo.excluded_pr_associations;
+    demand(excluded === undefined || (Number.isSafeInteger(excluded) && excluded >= 0));
     demand(repo.last_observed_at == null || validTime(repo.last_observed_at));
     const currentStages = stagesForVersion(repo.current?.parent_version);
     demand(repo.current == null || (
@@ -121,7 +127,12 @@ export function validateSnapshot(snapshot) {
         Number.isSafeInteger(closure.stage_number) && closure.stage_number >= 1 && closure.stage_number <= closureStages.length &&
         closureStages[closure.stage_number - 1].key === closure.stage_id &&
         ["merged", "no_changes"].includes(closure.outcome) && validTime(closure.verified_at));
-      demand(!closure.pr_url || githubURL(closure.pr_url, repo.github_url));
+      if (closure.outcome === "merged") {
+        demand(Number.isSafeInteger(closure.pr_number) && closure.pr_number > 0 &&
+          closure.pr_url === repo.github_url + "/pull/" + closure.pr_number);
+      } else {
+        demand(!("pr_number" in closure) && !("pr_url" in closure));
+      }
     }
     for (const pr of repo.pull_requests) {
       demand(Number.isSafeInteger(pr.number) && pr.number > 0 &&
@@ -138,6 +149,11 @@ export function validateSnapshot(snapshot) {
   }
   demand(COUNT_KEYS.every((key) => snapshot.totals[key] === snapshot.repositories.reduce((total, repo) => total + repo.counters[key], 0)));
   return snapshot;
+}
+
+export function exclusionLabel(repo) {
+  const count = repo.excluded_pr_associations ?? "unknown";
+  return `Excluded PR registry records · ${count}. A single PR can have several records.`;
 }
 
 export function stageLabel(number, version = "1.0.0") {

@@ -158,15 +158,20 @@ def _places(path: Path, what: str, entry: int) -> Iterator[Path]:
     through on the way to its file (a link's target counts as written in the
     link's directory), and of the fully resolved path.
     """
-    hop = path
-    for _ in range(MAX_LINKS):
+    # Expand each link before descending further. Resolving a whole parent
+    # at once can hide an intermediate link inside a checkout.
+    pending = list(reversed(path.absolute().parts))
+    hop = Path()
+    links = 0
+    while pending:
+        hop /= pending.pop()
         yield hop
-        yield from hop.parents
-        if not hop.is_symlink():
-            break
-        hop = hop.parent / os.readlink(hop)
-    else:
-        raise SourceMapError(_Problem.LINKS, what=what, entry=entry)
+        if hop.is_symlink():
+            links += 1
+            if links > MAX_LINKS:
+                raise SourceMapError(_Problem.LINKS, what=what, entry=entry)
+            pending.extend(reversed(Path(os.readlink(hop)).parts))
+            hop = hop.parent
     resolved = path.resolve()
     yield resolved
     yield from resolved.parents

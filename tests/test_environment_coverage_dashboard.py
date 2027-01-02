@@ -122,6 +122,7 @@ def test_dashboard_scans_exactly_validated_environment_capability_roots(
 def test_dashboard_rejects_an_incomplete_capability_scope_before_scanning(
     tmp_path, monkeypatch, capsys
 ) -> None:
+    monkeypatch.setattr(dashboard, "__file__", str(tmp_path / "scripts" / "dashboard.py"))
     manifest = load_fleet_manifest()
     _clear_fleet_environment(monkeypatch)
     selected = manifest.with_capability("environment_coverage")
