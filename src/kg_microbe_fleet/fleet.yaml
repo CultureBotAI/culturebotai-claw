@@ -2597,7 +2597,12 @@ mechs:
           absent: ["conf/pages_budgets.json"]
       kgx_export:
         status: disabled
-        reason: No curated graph or KGX export product exists yet.
+        reason: >-
+          The record data/records/glushinskite.yaml contains a curated graph.
+          The justfile offers no KGX export and PR checks produce no KGX node
+          or edge tables.
+        reason_claims:
+          present: ["data/records/glushinskite.yaml", "justfile"]
       source_queue:
         status: disabled
         reason: No curation/source_queue.tsv records ranked sources and adoption decisions.

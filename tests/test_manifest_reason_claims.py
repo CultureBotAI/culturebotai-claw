@@ -136,6 +136,7 @@ def test_the_reasons_that_make_checkable_claims_are_the_ones_declared():
         "cmmmech.curation_history",
         "cmmmech.deep_research",
         "cmmmech.id_label_validation",
+        "cmmmech.kgx_export",
         "cmmmech.knowledge_gap_scan",
         "cmmmech.metpo_proposal",
         "cmmmech.page_budgets",
