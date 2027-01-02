@@ -9,7 +9,7 @@ from pathlib import Path
 
 from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_fleet.roots import MechRootError, claw_root, resolve_mech_root
-from kg_microbe_site.contract import check_site
+from kg_microbe_site.contract import check_site, site_base_path
 from kg_microbe_site.contrast import ContrastFinding, check_stylesheet
 
 CLAW_ROOT = claw_root()
@@ -88,7 +88,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     pages = sorted(site.rglob("*.html"))
     findings = check_site(
-        site, allowed_hosts=list(allowed), pages=pages, published_root=published
+        site, allowed_hosts=list(allowed), pages=pages, published_root=published,
+        base_path=site_base_path(mech),
     )
 
     # #249: the palette is judged where the text is painted. Every stylesheet

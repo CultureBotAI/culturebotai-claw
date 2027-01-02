@@ -236,6 +236,9 @@ capability_catalogue:
       # of what it publishes (#238).
       published_root:
         type: string
+      # Project URL prefix, default /<GitHub repository name>/. Use / for a root site.
+      base_path:
+        type: string
       allowed_hosts:
         type: string_list
 
@@ -1420,9 +1423,8 @@ mechs:
       writer_audit:
         status: disabled
         reason: >-
-          Has no scripts/audit_writers.py, so there is no drift to remove yet.
-          Adopting it applies here once the corpus grows; the settings are the
-          repository's to declare.
+          CellStructureMech has no scripts/audit_writers.py. Writer audit
+          adoption is pending (CellStructureMech#1642).
         reason_claims:
           absent:
             - scripts/audit_writers.py

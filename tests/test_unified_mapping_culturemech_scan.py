@@ -19,6 +19,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from kg_microbe_browser import build_ingredient_composition_graph
+from plugins.ingredient_repo_synchronizer import IngredientRepoSynchronizer
+
 _spec = importlib.util.spec_from_file_location(
     "build_unified_ingredient_mapping_scan",
     Path(__file__).parent.parent / "scripts" / "build_unified_ingredient_mapping.py",
@@ -395,3 +398,199 @@ def test_no_records_is_an_error_not_an_empty_mapping(tmp_path, make_tree):
 
     with pytest.raises(ValueError, match="no CultureMech records"):
         builder.scan_culturemech(tmp_path)
+
+
+def test_graph_draws_solution_composition_instead_of_placeholder():
+    stock = _solution("CM:2", "MediaIngredientMech:7", "Owned",
+                      ingredients=_items("Placeholder"))
+    graph = build_ingredient_composition_graph(stock)
+    assert '["Owned"]' in graph and "Placeholder" not in graph
+
+
+def test_graph_includes_inline_stocks_in_order_and_caps_the_combined_list():
+    medium = {
+        "ingredients": _items("First"), "composition": _items("Wrong"),
+        "solutions": [
+            {"composition": _items("Second"), "solutions": [
+                {"solutions": [{"composition": _items("Third")}]},
+            ]},
+            {"culturemech_term": {"id": "CM:2"}, "composition": _items("Copy"),
+             "solutions": [{"composition": _items("Child")}]},
+            {"term": {"id": "MediaIngredientMech:7"}, "composition": _items("Copy")},
+        ],
+    }
+    graph = build_ingredient_composition_graph(medium)
+    assert graph.index('["First"]') < graph.index('["Second"]') < graph.index('["Third"]')
+    assert not any(name in graph for name in ("Wrong", "Copy", "Child"))
+    assert 'more["...1 more"]' in build_ingredient_composition_graph(medium, 2)
+
+
+def test_graph_with_index_leaves_only_resolved_stocks_to_their_records():
+    medium = {"solutions": [
+        {"culturemech_term": {"id": "CM:stale"}, "term": {"id": "mediadive.solution:7"},
+         "composition": _items("Copy")},
+        {"culturemech_term": {"id": "CM:stale"}, "term": {"id": "mediadive.solution:8"},
+         "composition": _items("Inline")},
+    ]}
+    graph = build_ingredient_composition_graph(
+        medium, record_ids={"CM:2"}, solution_ids={"mediadive.solution:7"}
+    )
+    assert '["Inline"]' in graph and "Copy" not in graph
+
+
+@pytest.mark.parametrize("layout", ["data/normalized_yaml", "normalized_yaml"])
+def test_sync_counts_the_same_owned_components_as_the_scanner(tmp_path, layout):
+    sync = IngredientRepoSynchronizer.__new__(IngredientRepoSynchronizer)
+    sync.culturemech_root = tmp_path
+    folder = tmp_path / layout / "recipes"
+    folder.mkdir(parents=True)
+    medium = {
+        "id": "CM:1", "ingredients": _items("Direct"), "composition": _items("Wrong"),
+        "solutions": [
+            {"composition": _items("Direct"), "solutions": [
+                {"solutions": [{"composition": _items("Nested")}]},
+            ]},
+            {"culturemech_term": {"id": "CM:2"}, "composition": _items("Copy"),
+             "solutions": [{"composition": _items("Copy")}]},
+            {"culturemech_term": {"id": "CM:missing"}, "term": {"id": "mediadive.solution:7"},
+             "composition": _items("Copy")},
+            {"term": {"id": "mediadive.solution:8"}, "composition": _items("Unresolved")},
+        ],
+    }
+    stock = _solution("CM:2", "mediadive.solution:7", "Owned", ingredients=_items("Placeholder"))
+    for filename, record in [("a.yaml", medium), ("z.yaml", stock)]:
+        (folder / filename).write_text(yaml.safe_dump(record), encoding="utf-8")
+    before = {p: p.read_bytes() for p in folder.iterdir()}
+    for name, expected in {"Direct": 2, "Nested": 1, "Unresolved": 1, "Owned": 1,
+                           "Copy": 0, "Wrong": 0, "Placeholder": 0}.items():
+        result = sync.sync_to_culturemech([{"preferred_term": name, "id": "CHEBI:1"}])
+        assert not result.errors
+        assert result.updated == expected, name
+    assert {p: p.read_bytes() for p in folder.iterdir()} == before
+
+
+def test_sync_preview_counts_inline_and_already_linked_components(tmp_path):
+    sync = IngredientRepoSynchronizer.__new__(IngredientRepoSynchronizer)
+    sync.culturemech_root = tmp_path
+    sync.mim_root = tmp_path / "other"
+    _write(tmp_path, "recipes/medium.yaml", {
+        "id": "CM:1", "ingredients": [],
+        "solutions": [
+            {"composition": _items("Inline")},
+            {"culturemech_term": {"id": "CM:2"}, "composition": _items("Copy")},
+        ],
+    })
+    stock = _solution("CM:2", "mediadive.solution:7", "Owned")
+    stock["composition"][0]["mediaingredientmech_term"] = {"id": "MediaIngredientMech:000001"}
+    _write(tmp_path, "recipes/stock.yaml", stock)
+    mappings = [dict(item, ontology_id="CHEBI:1") for item in _items("Inline", "Copy", "Owned")]
+    preview = sync.generate_sync_diff(mappings)["culturemech"]
+    assert preview["would_update"] == 1
+    assert preview["already_synced"] == 1
+    assert [item["ingredient"] for item in preview["sample_updates"]] == ["inline"]
+
+
+def test_sync_keeps_current_links_and_only_adds_schema_valid_links(tmp_path):
+    # Link-relevant fields from CultureMech 83ad03f8b73b and its pinned label index.
+    sync = IngredientRepoSynchronizer.__new__(IngredientRepoSynchronizer)
+    sync.culturemech_root = tmp_path
+    sync.mim_root = tmp_path / "other"
+    biotin = {
+        "preferred_term": "Biotin",
+        "term": {"id": "CHEBI:15956", "label": "biotin"},
+        "mediaingredientmech_chebi_term": {"id": "CHEBI:15956", "label": "biotin"},
+    }
+    _write(tmp_path, "recipes/medium.yaml", {
+        "id": "CultureMech:000001", "solutions": [{"composition": [biotin]}],
+    })
+    glucose = {"preferred_term": "Glucose", "term": {"id": "mediadive.compound:5", "label": "Glucose"}}
+    yeast = {"preferred_term": "Yeast extract", "term": {"id": "mediadive.compound:16", "label": "Yeast extract"}}
+    stock = _solution("CultureMech:014579", "mediadive.solution:5717", composition=[glucose, yeast])
+    _write(tmp_path, "recipes/stock.yaml", stock)
+    mappings = [
+        {"preferred_term": "Biotin", "ontology_id": "CHEBI:15956"},
+        {"preferred_term": "Glucose", "ontology_id": "CHEBI:17234"},
+        {"preferred_term": "Yeast extract", "ontology_id": "FOODON:03315426"},
+    ]
+    folder = tmp_path / "data/normalized_yaml/recipes"
+    before = {p: p.read_bytes() for p in folder.iterdir()}
+    preview = sync.generate_sync_diff(mappings)["culturemech"]
+    dry = sync.sync_to_culturemech(mappings)
+    assert preview["would_update"] == dry.updated == 1
+    assert preview["already_synced"] == dry.already_synced == 1
+    assert preview["unsupported_ids"] == dry.unsupported_ids == {"FOODON:03315426": 1}
+    assert [row["would_add_mim_id"] for row in preview["sample_updates"]] == ["CHEBI:17234"]
+    assert {p: p.read_bytes() for p in folder.iterdir()} == before
+
+    applied = sync.sync_to_culturemech(mappings, dry_run=False)
+    assert not dry.errors and not applied.errors
+    assert applied.updated == 1 and applied.skipped == 2
+    assert applied.already_synced == 1 and applied.unsupported_ids == dry.unsupported_ids
+    assert (folder / "medium.yaml").read_bytes() == before[folder / "medium.yaml"]
+    glucose["mediaingredientmech_chebi_term"] = {"id": "CHEBI:17234", "label": "Glucose"}
+    assert yaml.safe_load((folder / "stock.yaml").read_bytes()) == stock
+    again = sync.sync_to_culturemech(mappings, dry_run=False)
+    assert not again.errors and not again.files_modified
+    assert again.updated == 0 and again.already_synced == 2
+    assert again.unsupported_ids == dry.unsupported_ids
+
+
+@pytest.mark.parametrize("field,existing", [
+    ("mediaingredientmech_term", "MediaIngredientMech:000001"),
+    ("mediaingredientmech_chebi_term", "CHEBI:123"),
+])
+def test_sync_never_replaces_or_supplements_an_existing_link(tmp_path, field, existing):
+    sync = IngredientRepoSynchronizer.__new__(IngredientRepoSynchronizer)
+    sync.culturemech_root = tmp_path
+    sync.mim_root = tmp_path / "other"
+    original = {"preferred_term": "Linked", field: {"id": existing, "label": "Original"}}
+    _write(tmp_path, "medium.yaml", {"ingredients": [original, {"preferred_term": "New"}]})
+    mappings = [dict(item, id="CHEBI:1") for item in _items("Linked", "New")]
+    preview = sync.generate_sync_diff(mappings)["culturemech"]
+    applied = sync.sync_to_culturemech(mappings, dry_run=False)
+    assert preview["would_update"] == applied.updated == 1
+    assert preview["already_synced"] == applied.already_synced == 1
+    assert preview["sample_updates"][0]["would_add_mim_id"] == "CHEBI:1"
+    saved = yaml.safe_load((tmp_path / "data/normalized_yaml/medium.yaml").read_bytes())
+    assert saved["ingredients"][0] == original
+    assert saved["ingredients"][1]["mediaingredientmech_chebi_term"]["id"] == "CHEBI:1"
+
+
+def test_sync_reports_unsupported_ids_without_writing_or_counting_as_linked(tmp_path):
+    sync = IngredientRepoSynchronizer.__new__(IngredientRepoSynchronizer)
+    sync.culturemech_root = tmp_path
+    sync.mim_root = tmp_path / "other"
+    ids = ["FOODON:1", "MediaIngredientMech:000001", "CHEBI:", "CHEBI:1x",
+           "chebi:1", " CHEBI:1", "CHEBI:1\n", "CHEBI:١", None]
+    names = [f"Entry {i}" for i in range(len(ids))]
+    _write(tmp_path, "medium.yaml", {"ingredients": _items(*names, "Entry 0", "Unmatched")})
+    path = tmp_path / "data/normalized_yaml/medium.yaml"
+    before = path.read_bytes()
+    mappings = [{"preferred_term": name, "ontology_id": val} for name, val in zip(names, ids)]
+    preview = sync.generate_sync_diff(mappings)["culturemech"]
+    applied = sync.sync_to_culturemech(mappings, dry_run=False)
+    assert preview["would_update"] == applied.updated == 0
+    assert preview["already_synced"] == applied.already_synced == 0
+    assert not preview["sample_updates"] and not applied.errors
+    assert preview["unsupported_ids"] == applied.unsupported_ids == {
+        **dict.fromkeys(ids[:-1], 1), "FOODON:1": 2, "<missing>": 1,
+    }
+    assert applied.skipped == len(ids) + 1
+    assert not applied.files_modified and path.read_bytes() == before
+
+
+@pytest.mark.parametrize("mapping", [
+    {"ontology_mapping": {"ontology_id": "CHEBI:17234"}},
+    {"identifier": "CHEBI:17234"},
+    {"chebi_id": "CHEBI:17234"},
+])
+def test_preview_and_sync_recognize_mim_chebi_identifiers(tmp_path, mapping):
+    sync = IngredientRepoSynchronizer.__new__(IngredientRepoSynchronizer)
+    sync.culturemech_root = tmp_path
+    sync.mim_root = tmp_path / "other"
+    _write(tmp_path, "medium.yaml", {"ingredients": _items("Glucose")})
+    mappings = [dict(mapping, preferred_term="Glucose")]
+    preview = sync.generate_sync_diff(mappings)["culturemech"]
+    dry = sync.sync_to_culturemech(mappings)
+    assert preview["would_update"] == dry.updated == 1
+    assert preview["sample_updates"][0]["would_add_mim_id"] == "CHEBI:17234"

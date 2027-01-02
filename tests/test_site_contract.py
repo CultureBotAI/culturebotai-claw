@@ -17,6 +17,7 @@ from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_fleet.roots import MechRootError, resolve_mech_root
 from kg_microbe_site import ASSET_TAGS, check_page, check_site, read_page
 from kg_microbe_site.__main__ import main
+from kg_microbe_site.contract import site_base_path
 
 PAGE = """<!doctype html>
 <html lang="en"><head><title>A page</title></head>
@@ -198,6 +199,34 @@ def write(root: Path, name: str, body: str) -> None:
     (root / name).write_text(
         f'<html lang="en"><head><title>t</title></head><body><h1>h</h1>{body}</body></html>'
     )
+
+
+def test_project_base_path_is_one_exact_site_absolute_prefix(site: Path):
+    write(site, "index.html", "")
+    write(site, "sub/404.html", """
+        <script src="/Repo/assets/x.js?v=1"></script>
+        <a href="/Repo">project</a><a href="/Repo/">index</a>
+        <a href="/Repo/sub/">directory</a><a href="/assets/x.js">legacy</a>
+        <a href="//other.example/Repo/absent">remote</a>
+        <a href="Repo/assets/x.js">relative</a>
+        <a href="/RepoMore/assets/x.js">longer name</a>
+        <a href="/repo/assets/x.js">case</a>
+        <a href="/Repo/Repo/assets/x.js">twice</a>
+        <a href="/Repo/%2e%2e/outside">outside</a>
+    """)
+    findings = check_site(site, base_path="/Repo/")
+    assert [(f.code, f.detail.split()[0]) for f in findings] == [
+        ("BROKEN_REFERENCE", "'Repo/assets/x.js'"),
+        ("BROKEN_REFERENCE", "'/RepoMore/assets/x.js'"),
+        ("BROKEN_REFERENCE", "'/repo/assets/x.js'"),
+        ("BROKEN_REFERENCE", "'/Repo/Repo/assets/x.js'"),
+        ("REFERENCE_OUTSIDE_SITE", "'/Repo/%2e%2e/outside'"),
+    ]
+
+
+def test_project_base_href_resolves_under_the_wider_published_root(site: Path):
+    write(site, "sub/404.html", '<base href="/org/Project/assets/"><script src="x.js"></script>')
+    assert check_site(site / "sub", published_root=site, base_path="/org/Project") == []
 
 
 def test_a_reference_to_a_missing_file_is_broken(site: Path):
@@ -614,6 +643,7 @@ def test_a_declared_site_still_holds_to_the_contract(mech):
         site,
         allowed_hosts=list(capability.settings.get("allowed_hosts", ())),
         published_root=(root / declared).resolve() if declared else None,
+        base_path=site_base_path(MANIFEST.mechs[mech]),
     )
     assert {f.code for f in findings} == BASELINES[mech], [
         str(f) for f in findings[:5]
@@ -706,6 +736,37 @@ def test_an_undeclared_cdn_would_be_caught_on_a_real_corpus():
     findings = check_site(site, published_root=root)
     assert {f.code for f in findings} == {"EXTERNAL_ASSET"}
     assert len(findings) > 300
+
+
+def test_cli_project_links_default_to_the_case_sensitive_github_name(site: Path, capsys):
+    write(site, "page.html", "")
+    write(site, "404.html", """
+        <a href="/CommunityMech/page.html?v=1#top">found</a>
+        <a href="/CommunityMech/missing.html">missing</a>
+    """)
+    assert main(["check", "--mech", "communitymech", "--root", str(site), "--site", "."]) == 1
+    errors = capsys.readouterr().err
+    assert errors.count("BROKEN_REFERENCE") == 1
+    assert "/CommunityMech/missing.html" in errors and "/CommunityMech/page.html" not in errors
+
+
+def test_cli_honours_a_manifest_project_path_override(site: Path, monkeypatch, capsys):
+    import yaml
+
+    from kg_microbe_fleet import parse_fleet_manifest
+
+    doc = yaml.safe_load(MANIFEST.source.read_text(encoding="utf-8"))
+    settings = doc["mechs"]["communitymech"]["capabilities"]["site_contract"]["settings"]
+    settings["base_path"] = "/other/project/"
+    manifest = parse_fleet_manifest(doc, MANIFEST.source)
+    monkeypatch.setattr("kg_microbe_site.__main__.load_fleet_manifest", lambda: manifest)
+    write(site, "404.html", """
+        <a href="/other/project/sub/">found</a>
+        <a href="/CommunityMech/sub/">old</a>
+    """)
+    assert main(["check", "--mech", "communitymech", "--root", str(site), "--site", "."]) == 1
+    errors = capsys.readouterr().err
+    assert "/CommunityMech/sub/" in errors and "/other/project/sub/" not in errors
 
 
 def test_the_cli_reports_a_disabled_mech_and_succeeds(capsys):
