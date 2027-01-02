@@ -387,6 +387,74 @@ def test_stage1_inventory_pending_freshness_and_parent_2_0_prs(tmp_path):
     assert row(document)["stage1_budget_state"]["state"] == "not_started"
 
 
+@pytest.mark.parametrize("version", ["2.0.0", "2.1.0"])
+def test_live_triage_clock_survives_restart_without_reset_or_private_group_names(tmp_path, monkeypatch, version):
+    from kg_microbe_workflows.issue_triage import POLICY
+
+    root = make_runtime(tmp_path)
+    ledger = make_ledger(tmp_path, root, version=version, stage=1, actions={},
+                         issue_scope=issue_scope(), pr_scope=pr_scope() if version == "2.1.0" else None)
+    ledger["workflow"]["effective"]["issue_triage_policy"] = POLICY
+    repin(ledger)
+    save(root, KEY, ledger)
+    config = json.loads((root / "config.json").read_text())
+    config.update(runtime_dir=str(root), port_pressure={"mode": "off"})
+    config["targets"][0]["default_branch"] = "main"
+    monkeypatch.setattr(supervisor.time, "time", lambda: datetime.fromisoformat(SEEN).timestamp())
+    monkeypatch.setattr(supervisor, "now", lambda: SEEN)
+    path = root / KEY / "ledger.json"
+
+    def tick(selection, **changes):
+        # Each observer starts with only the previous sweep's files.
+        instance = supervisor.Supervisor(config, native=SimpleNamespace(), notifier=SimpleNamespace(),
+                                         runner=lambda *_a, **_kw: pytest.fail("no external commands"))
+        monkeypatch.setattr(instance, "observe", lambda *_a, **_kw: {"ready": False, "observed_at": SEEN})
+        monkeypatch.setattr(instance, "baseline", lambda *_: None)
+        monkeypatch.setattr(instance, "durability", lambda *_: durability())
+        progress = {key: ledger[key] for key in ("run_id", "repository_key", "stage", "cycle")}
+        progress.update(goal_identity=ledger["adopted_goal"], updated_at=SEEN, phase="working")
+        if selection is not None:
+            progress["deferred_budget"] = selection
+        progress.update(changes)
+        write(root / KEY / "progress.json", progress)
+        instance.sweep(apply=False)
+        assert "private-group" not in (root / "dashboard.json").read_text()
+        before = path.read_bytes()
+        document, _ = export(root)
+        assert path.read_bytes() == before and "private-group" not in json.dumps(document)
+        return row(document)["stage1_budget_state"]
+
+    start = "2026-11-30T05:00:00Z"
+    one = {"started_at": start, "selected_group_ids": ["private-group-a"]}
+    assert tick(one, cycle=99)["state"] == "unobservable"
+    assert tick(one, updated_at=OLD.replace("2026-11-30", "2026-11-27"))["state"] == "unobservable"
+    assert tick(dict(one, started_at="2026-11-30T05:06:00Z"))["state"] == "unobservable"
+    empty = tick({"selected_group_ids": []})
+    first = tick(one)
+    assert first == {"state": "active", "selected_group_count": 1, "limit_seconds": 14400,
+                     "started_at": "2026-11-30T05:00:00+00:00", "ended_at": None,
+                     "elapsed_seconds": 600, "remaining_seconds": 13800}
+    assert empty["state"] == "not_started" and empty["started_at"] is None
+    assert tick(None) == first
+    assert tick(dict(one, started_at="2026-11-30T05:04:00Z")) == first
+    assert tick(dict(one, selected_group_ids=["changed"])) == first
+    two = dict(one, selected_group_ids=["private-group-a", "private-group-b"])
+    assert tick(two) == dict(first, selected_group_count=2)
+    assert tick(dict(two, selected_group_ids=["a", "b", "c"])) == dict(first, selected_group_count=2)
+    saved = json.loads(path.read_text())
+    assert saved["deferred_budget"]["selected_group_ids"] == two["selected_group_ids"]
+    later, _ = export(root, now="2026-11-30T09:01:00+00:00")
+    expired = row(later)["stage1_budget_state"]
+    assert expired["elapsed_seconds"] == 14460 and expired["remaining_seconds"] == 0
+    saved["adopted_goal"] = {"conversation_id": "other"}
+    save(root, KEY, saved)
+    assert row(export(root)[0])["stage1_budget_state"]["state"] == "unobservable"
+    saved["adopted_goal"] = ledger["adopted_goal"]
+    saved["deferred_budget"] = {"malformed": True}
+    save(root, KEY, saved)
+    assert tick(two)["state"] == "unobservable"
+
+
 def test_budget_comes_from_verified_closure_never_completion_json(tmp_path):
     root = make_runtime(tmp_path, keys=(KEY, OTHER))
     make_ledger(tmp_path, root, KEY, stage=2, cycle=2, completed_stages=[
@@ -1783,6 +1851,119 @@ def manifest_copy(path, suffix=b""):
     return path
 
 
+def manifest_with_limit(path, limit):
+    data = yaml.safe_load(MANIFEST.source.read_bytes())
+    data["mechs"][KEY]["open_pr_limit"] = limit
+    path.write_bytes(yaml.safe_dump(data, sort_keys=False).encode())
+    return path
+
+
+def record_default(root, manifest):
+    heartbeat = root / "heartbeat.json"
+    write(heartbeat, {**json.loads(heartbeat.read_text()), "run_id": root.name,
+                      "fleet_manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()})
+
+
+def test_replaced_default_cannot_mask_the_supervisors_different_limit(tmp_path, capsys, monkeypatch):
+    unpinned = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    default = manifest_with_limit(tmp_path / "PRIVATE_DEFAULT.yaml", 25)
+    other = manifest_with_limit(tmp_path / "PRIVATE_OTHER.yaml", 37)
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(default))
+    record_default(unpinned, default)
+    pin_manifest(pinned, str(other))
+    default.write_bytes(other.read_bytes())
+
+    code, out, err = run_cli(capsys, "--runtime", pinned, "--runtime", unpinned, "--manifest", other,
+                             "--now", NOW)
+    assert (code, out) == (1, ""), err
+    assert "default" in err and "KG_MICROBE_FLEET_MANIFEST" in err and "export them separately" in err
+    assert "PRIVATE" not in err
+
+
+def test_recorded_default_matches_pin_across_export_directories(tmp_path, capsys, monkeypatch):
+    unpinned = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    supervisor_dir = tmp_path / "supervisor"
+    export_dir = tmp_path / "export"
+    supervisor_dir.mkdir()
+    export_dir.mkdir()
+    source = manifest_with_limit(supervisor_dir / "fleet.yaml", 25)
+    pin = tmp_path / "PRIVATE_PIN.yaml"
+    pin.write_bytes(source.read_bytes())
+    pin_manifest(pinned, str(pin))
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", "fleet.yaml")
+    monkeypatch.chdir(supervisor_dir)
+    record_default(unpinned, source)
+    manifest_with_limit(export_dir / "fleet.yaml", 37)
+    monkeypatch.chdir(export_dir)
+
+    code, out, err = run_cli(capsys, "--runtime", pinned, "--runtime", unpinned, "--manifest", pin,
+                             "--now", NOW)
+    assert code == 0, err
+    assert [item["open_pr_limit"]["value"] for item in json.loads(out)["repositories"]] == [25, 25]
+    assert "fleet_manifest_sha256" not in out and "PRIVATE" not in out
+
+
+def test_legacy_default_can_export_alone_but_cannot_prove_a_mixed_limit(tmp_path, capsys, monkeypatch):
+    legacy = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    source = manifest_with_limit(tmp_path / "PRIVATE_DEFAULT.yaml", 37)
+    pin_manifest(pinned, str(source))
+    monkeypatch.setenv("KG_MICROBE_FLEET_MANIFEST", str(source))
+
+    code, out, err = run_cli(capsys, "--runtime", legacy, "--now", NOW)
+    assert code == 0 and row(json.loads(out))["open_pr_limit"]["value"] == 37, err
+    code, out, err = run_cli(capsys, "--runtime", pinned, "--runtime", legacy, "--manifest", source,
+                             "--now", NOW)
+    assert (code, out) == (1, ""), err
+    assert "recorded" in err and "export" in err and "separately" in err and "PRIVATE" not in err
+
+
+@pytest.mark.parametrize("field,value", [
+    ("run_id", "PRIVATE_OTHER_RUN"), ("fleet_manifest_sha256", "PRIVATE_INVALID_DIGEST"),
+])
+def test_mixed_export_refuses_unbound_or_invalid_manifest_evidence(tmp_path, capsys, field, value):
+    unpinned = clean(tmp_path)
+    pinned = clean(tmp_path, name="run-two")
+    pin_manifest(pinned, str(MANIFEST.source))
+    record_default(unpinned, MANIFEST.source)
+    heartbeat = unpinned / "heartbeat.json"
+    write(heartbeat, {**json.loads(heartbeat.read_text()), field: value})
+
+    code, out, err = run_cli(capsys, "--runtime", pinned, "--runtime", unpinned, "--now", NOW)
+    assert (code, out) == (1, "") and "PRIVATE" not in err, err
+
+
+def test_manifest_pin_matches_parsed_bytes_after_source_replacement(tmp_path):
+    root = clean(tmp_path)
+    source = manifest_with_limit(tmp_path / "fleet.yaml", 37)
+    # A digest of newline-normalized text would lose the CRs.
+    original = source.read_bytes().replace(b"\n", b"\r\n")
+    source.write_bytes(original)
+    loaded = load_fleet_manifest(source)
+    assert loaded.get(KEY).open_pr_limit == 37
+    manifest_with_limit(tmp_path / "replacement.yaml", 73).replace(source)
+    pin_manifest(root, str(source))
+    assert load_fleet_manifest(source) is loaded
+    with pytest.raises(cs.ExportInputError, match="bytes differ"):
+        export(root, manifest=loaded)
+    # A separate copy of the original bytes still proves the cached limit.
+    copy_path = tmp_path / "original.yaml"
+    copy_path.write_bytes(original)
+    pin_manifest(root, str(copy_path))
+    document, code = export(root, manifest=loaded)
+    assert code == 0 and row(document)["open_pr_limit"]["value"] == 37
+
+
+def test_pinned_export_requires_a_digest_from_the_loader(tmp_path):
+    root = clean(tmp_path)
+    pin_manifest(root, str(MANIFEST.source))
+    # A constructed manifest can name the right file but contain different limits.
+    with pytest.raises(cs.ExportInputError, match="digest"):
+        export(root, manifest=fleet({}, {KEY: 37}))
+
+
 def test_runtimes_pinning_different_manifests_are_told_to_export_separately(tmp_path, capsys):
     one = clean(tmp_path / "one")
     two = make_runtime(tmp_path / "two", name="run-two")
@@ -1797,6 +1978,7 @@ def test_runtimes_pinning_different_manifests_are_told_to_export_separately(tmp_
         code, out, err = run_cli(capsys, "--runtime", one, "--runtime", two, "--now", NOW, *manifest)
         assert (code, out) == (1, ""), err
         assert "export them separately" in err and "PRIVATE" not in err, err
+        assert "pin fleet manifests with different bytes" in err and "default" not in err, err
     for root, manifest in ((one, first), (two, second)):
         code, out, err = run_cli(capsys, "--runtime", root, "--now", NOW, "--manifest", manifest)
         assert code == 0 and json.loads(out)["repositories"], err
@@ -1917,7 +2099,7 @@ BUSY_SCREEN = "PRIVATE_OUTPUT\n\n  thinking...  (esc to interrupt)\n"
 
 
 def test_agent_busy_derives_from_the_supervisor_decision(tmp_path):
-    # The supervisor's waiting decision carries its readiness reason verbatim:
+    # The supervisor's decide() readiness check records its reason verbatim:
     # terminal_busy_reason's text, or "native execution is " + the native
     # execution state (observe(), SUP:2391-2394). The ledger saves that reason
     # as blocked_reason (SUP:2908-2909). Only these whole reasons are agent_busy.

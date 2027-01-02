@@ -73,7 +73,7 @@ from kg_microbe_workflows import (
     portable_effective_digest,
     stage_keys_for_version,
 )
-from kg_microbe_workflows.issue_triage import validate_frozen_issue_scope
+from kg_microbe_workflows.issue_triage import live_deferred_budget, validate_frozen_issue_scope
 from kg_microbe_workflows.pr_maintenance import PR_MAINTENANCE_POLICY
 from kg_microbe_workflows.pr_maintenance_remote import validate_frozen_pr_scope
 from kg_microbe_workflows.session_durability import public_summary
@@ -98,8 +98,8 @@ DEFAULT_MAX_AGE_SECONDS = 900
 FUTURE_TOLERANCE_SECONDS = 60
 CLAW_KEY = "claw"
 CLAW_GITHUB = "CultureBotAI/culturebotai-claw"
-# A fleet manifest (loaded or pinned) is hashed in chunks, never past the cap
-# read_json applies to every other input (#1326). The packaged one is ~120 KiB.
+# Hash runtime pins in bounded chunks (#1326). The loader supplies the digest
+# of the bytes it parsed, even if the source path has since been replaced.
 MAX_MANIFEST_BYTES = MAX_INPUT_BYTES
 HASH_CHUNK_BYTES = 1 << 16
 # Parent versions with a packaged template. Anything else fails closed per row.
@@ -138,7 +138,7 @@ INVENTORY_STATES = (
     "not_required_parent_2_0",
 )
 BUDGET_STATES = (
-    "not_applicable_parent_version", "not_started", "unobservable", "unused", "consumed",
+    "not_applicable_parent_version", "not_started", "unobservable", "active", "unused", "consumed",
     "no_verified_closure", "invalid",
 )
 OBLIGATION_STATUSES = ("verified", "pending", "unknown", "not_required")
@@ -199,11 +199,13 @@ class _Run:
 
     def __init__(self, root: Path, run_id: str, targets: list[dict[str, Any]],
                  heartbeat_at: str | None, running: bool | None, stop_requested: bool,
-                 observation: str, manifest_pin: str | None = None) -> None:
+                 observation: str, manifest_pin: str | None = None,
+                 loaded_manifest_sha256: str | None = None) -> None:
         self.root, self.run_id, self.key = root, run_id, run_key(run_id)
         self.targets, self.heartbeat_at, self.running = targets, heartbeat_at, running
         self.stop_requested, self.observation = stop_requested, observation
         self.manifest_pin = manifest_pin  # SHA-256 of the config's manifest_path file
+        self.loaded_manifest_sha256 = loaded_manifest_sha256  # bytes parsed by the supervisor
         self.warnings: set[str] = set()
 
     def host_unobserved(self) -> bool:
@@ -388,6 +390,7 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
         except (OSError, ValueError, RuntimeError) as error:
             raise ExportInputError("a runtime config pins a fleet manifest that cannot be read") from error
     heartbeat_at: str | None = None
+    loaded_manifest_sha256: str | None = None
     running: bool | None = None
     observation = "missing"
     if _exists(root / "heartbeat.json"):
@@ -398,6 +401,15 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
             raise ExportInputError("runtime heartbeat is unreadable") from error
         if type(heartbeat.get("running")) is not bool:
             raise ExportInputError("runtime heartbeat has no running flag")
+        if "fleet_manifest_sha256" in heartbeat:
+            checksum = heartbeat["fleet_manifest_sha256"]
+            if (heartbeat.get("run_id") != run_id or not isinstance(checksum, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", checksum)):
+                raise ExportInputError("runtime heartbeat has invalid fleet manifest provenance")
+            loaded_manifest_sha256 = checksum
+            if manifest_pin is not None and manifest_pin != checksum:
+                raise ExportInputError("the pinned fleet manifest differs from the file the supervisor "
+                                       "loaded; restore the original pinned file before exporting")
         heartbeat_at, running = _utc(heartbeat["updated_at"]), heartbeat["running"]
         age = (now - stamp).total_seconds()
         observation = ("future" if age < -FUTURE_TOLERANCE_SECONDS
@@ -405,7 +417,7 @@ def _load_run(runtime: Path, manifest: FleetManifest, now: datetime, max_age: in
     run = _Run(root=root, run_id=run_id, targets=targets,
                heartbeat_at=heartbeat_at, running=running,
                stop_requested=_exists(root / "STOP"), observation=observation,
-               manifest_pin=manifest_pin)
+               manifest_pin=manifest_pin, loaded_manifest_sha256=loaded_manifest_sha256)
     if observation != "current":
         run.warnings.add(f"supervisor_heartbeat_{observation}:{run.key}")
     return run
@@ -605,7 +617,7 @@ def _open_pr_limit(key: str, version: str, pr_snapshot: dict[str, Any] | None,
 
 def _budget(ledger: dict[str, Any], records: list[dict[str, Any]], version: str, cycle: int,
             stage: int, stage_key: str | None, inventory: dict[str, Any], warnings: set[str],
-            scope_tag: str) -> dict[str, Any]:
+            scope_tag: str, now: datetime) -> dict[str, Any]:
     result: dict[str, Any] = {"state": "not_started", "selected_group_count": None,
                               "limit_seconds": None, "started_at": None, "ended_at": None,
                               "elapsed_seconds": None}
@@ -615,10 +627,18 @@ def _budget(ledger: dict[str, Any], records: list[dict[str, Any]], version: str,
     if stage == 0:
         return result
     if stage_key == "open_issue_triage":
-        # The live shared budget has no runtime owner: it exists only in evidence
-        # that becomes authority at verified closure. Never guess it (Q6).
         if inventory["issues"]["state"] in {"frozen", "invalid"}:
             result["state"] = "unobservable"
+        saved = ledger.get("deferred_budget")
+        live = live_deferred_budget(ledger, saved, now)
+        if inventory["issues"]["state"] == "frozen" and live is not None and live == saved:
+            count = len(live["selected_group_ids"])
+            limit = live["limit_seconds"]
+            result.update(state="not_started", selected_group_count=count, limit_seconds=limit)
+            if count:
+                elapsed = int((now - _parse_time(live["started_at"])).total_seconds())
+                result.update(state="active", started_at=_utc(live["started_at"]),
+                              elapsed_seconds=elapsed, remaining_seconds=max(0, limit - elapsed))
         return result
     closure = next((record for record in reversed(records)
                     if record.get("cycle", 1) == cycle
@@ -962,7 +982,7 @@ def _ok_row(run: _Run, target: dict[str, Any], ledger: dict[str, Any], row_dir: 
         "open_pr_limit": _open_pr_limit(key, version, pr_snapshot, pr_origin, manifest),
         "stage1_inventory_status": inventory,
         "stage1_budget_state": _budget(ledger, records, version, cycle, stage, stage_key,
-                                       inventory, warnings, tag),
+                                       inventory, warnings, tag, now),
         "closure_obligations": _obligations(ledger, records, version, status_file, run, now,
                                             max_age, warnings, tag),
         "revision": {
@@ -986,10 +1006,11 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
     Raises ExportInputError (exit 1) for anything that makes the runtime
     identity untrustworthy; row-scoped corruption is reported in the row. A
     runtime whose config pins a manifest is refused unless that file's bytes are
-    the bytes of ``manifest.source``: identities and the unfrozen open-PR limit
+    the bytes parsed by the fleet loader: identities and the unfrozen open-PR limit
     must come from the same manifest the supervisor used. Runtimes whose pins
     differ from each other cannot share one export and are refused with their
-    own message.
+    own message. An unpinned supervisor's heartbeat identifies its loaded
+    default. A mixed export requires this provenance for each unpinned run.
     """
     if now.utcoffset() is None:
         raise ExportInputError("export time requires a timezone")
@@ -1025,13 +1046,23 @@ def build_export(runtimes: list[Path], *, manifest: FleetManifest, now: datetime
     if len(pins) > 1:
         # No single --manifest has the bytes of two different pins (#1324).
         raise ExportInputError("runtimes pin fleet manifests with different bytes; export them "
-                               "separately, each with its pinned file as --manifest")
+                               "separately, using --manifest for each pinned file")
+    defaults = {run.loaded_manifest_sha256 for run in runs if run.manifest_pin is None}
+    if None in defaults and (pins or len(defaults) > 1):
+        raise ExportInputError("an unpinned runtime has no recorded default fleet manifest digest; "
+                               "export it separately with the manifest its supervisor used")
+    defaults.discard(None)
+    if len(defaults | pins) > 1:
+        raise ExportInputError("a supervisor's recorded default fleet manifest differs from another runtime's manifest; "
+                               "check KG_MICROBE_FLEET_MANIFEST and export them separately "
+                               "with their respective manifests")
+    if defaults and manifest.source_sha256 not in defaults:
+        raise ExportInputError("the export manifest differs from the supervisor's recorded default; "
+                               "check KG_MICROBE_FLEET_MANIFEST or pass the original file with --manifest")
     if pins:
-        try:
-            loaded = _file_sha256(manifest.source)
-        except (OSError, ValueError) as error:
-            raise ExportInputError("the loaded fleet manifest cannot be read for comparison") from error
-        if pins != {loaded}:
+        if manifest.source_sha256 is None:
+            raise ExportInputError("pinned runtimes require a fleet manifest with a source digest")
+        if pins != {manifest.source_sha256}:
             raise ExportInputError("a runtime config pins a fleet manifest whose bytes differ from the "
                                    "loaded manifest; pass the pinned file with --manifest")
     # A run is in scope only through a selected target; a run the projection

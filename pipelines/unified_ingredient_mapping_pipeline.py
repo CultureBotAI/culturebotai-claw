@@ -304,7 +304,12 @@ class UnifiedIngredientMappingPipeline:
             if cm_unmapped_file.exists():
                 with open(cm_unmapped_file) as f:
                     cm_data = yaml.safe_load(f) or {}
-                    culturemech_unmapped = cm_data.get('ingredients', [])
+                    # An empty current export is authoritative, even beside a legacy list.
+                    key = 'unmapped_ingredients' if 'unmapped_ingredients' in cm_data else 'ingredients'
+                    groups = cm_data.get(key, [])
+                    if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
+                        raise ValueError(f"CultureMech {key} must be a list of mappings")
+                    culturemech_unmapped = groups
                 logger.info(f"  CultureMech: {len(culturemech_unmapped)} unmapped ingredients")
             else:
                 logger.warning(f"  CultureMech unmapped file not found: {cm_unmapped_file}")

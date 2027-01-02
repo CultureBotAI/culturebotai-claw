@@ -150,6 +150,7 @@ enums:
       not_applicable_parent_version: {}
       not_started: {}
       unobservable: {}
+      active: {}
       unused: {}
       consumed: {}
       no_verified_closure: {}
@@ -351,6 +352,9 @@ classes:
       ended_at:
         range: Timestamp
       elapsed_seconds:
+        range: integer
+        minimum_value: 0
+      remaining_seconds:
         range: integer
         minimum_value: 0
   ObligationGoal:
