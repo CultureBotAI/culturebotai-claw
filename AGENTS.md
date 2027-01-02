@@ -52,8 +52,8 @@ manifest when no source checkout is present:
 - CMMMech (`CMMMECH_ROOT`)
 - AIMech (`AIMECH_ROOT`)
 - EdgeMech (`EDGEMECH_ROOT`)
-- CofactorMech (`COFACTORMECH_ROOT`) — admission pending; see the admission guide
-- AssayMech (`ASSAYMECH_ROOT`) — admission pending; see the admission guide
+- CofactorMech (`COFACTORMECH_ROOT`) — [admission pending](docs/guides/COFACTORMECH_ADMISSION.md)
+- AssayMech (`ASSAYMECH_ROOT`) — [admission pending](docs/guides/ASSAYMECH_ADMISSION.md)
 - RNATraitsMech (`RNATRAITSMECH_ROOT`) — governed files only; see the admission guide
 - GapMech (`GAPMECH_ROOT`) — governed files only
 - ScaleupMech (`SCALEUPMECH_ROOT`) — governed files only, subject to the protected source and native installation checks

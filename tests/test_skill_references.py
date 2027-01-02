@@ -359,6 +359,15 @@ def test_no_skill_reference_is_broken_within_claw():
     assert not broken, format_report(findings)
 
 
+def test_publish_sssom_points_to_the_lock_checklist():
+    heading = "Mandatory cross-repository mutation checklist"
+    assert f"## {heading}" in (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    anchor = heading.lower().replace(" ", "-")
+    skill = ROOT / ".claude/skills/publish-sssom/SKILL.md"
+    assert f"](../../../AGENTS.md#{anchor})" in skill.read_text(encoding="utf-8")
+    assert heading in (ROOT / "scripts/publish_sssom.py").read_text(encoding="utf-8")
+
+
 def test_the_claw_gate_can_actually_fail(tmp_path):
     """Guards the test above. Run without claw as its own repository, a claw
     path that no longer exists came back `unverifiable` and the gate passed --
