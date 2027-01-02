@@ -12,6 +12,7 @@ from kg_microbe_source_queue import (
     CORE_COLUMNS,
     SourceQueueProfile,
     check_queue,
+    read_queue,
     summarise,
 )
 
@@ -171,6 +172,11 @@ def test_antibioticmech_accepts_its_structures_column(tmp_path):
     assert main(["check", "--mech", "antibioticmech", "--path", str(path)]) == 0
 
 
+def test_summary_counts_repeated_findings_on_distinct_sources(tmp_path):
+    path = queue(tmp_path, row(source_id="a", priority="0"), row(source_id="b", priority="9"))
+    assert summarise(check_queue(path)) == {"BAD_PRIORITY": 2}
+
+
 def test_a_repeated_source_id_is_reported(tmp_path: Path):
     assert "DUPLICATE_SOURCE_ID" in codes(check_queue(queue(tmp_path, row(), row())))
 
@@ -181,20 +187,58 @@ def test_a_row_without_a_source_id_is_reported(tmp_path: Path):
 
 # -- against the published queues -------------------------------------------
 
-REAL = {
-    "antibioticmech": {"REDISTRIBUTION_SPELLING": 3},
-    "cellstructuremech": {"ADOPTED_BUT_UNVERIFIED": 3},
-    "dufmech": {},
-    "naturalproductmech": {"REDISTRIBUTION_SPELLING": 5},
+# Known findings may be resolved. Another source with the same problem is new.
+KNOWN = {
+    "antibioticmech": {
+        ("REDISTRIBUTION_SPELLING", name)
+        for name in ("npatlas", "who-aware", "who-antibacterial-pipeline")
+    },
+    "cellstructuremech": {
+        ("ADOPTED_BUT_UNVERIFIED", name)
+        for name in ("subtiwiki", "psortdb", "pride_archive")
+    },
+    "dufmech": set(),
+    "naturalproductmech": {
+        ("REDISTRIBUTION_SPELLING", name)
+        for name in ("npatlas", "cmnpd", "npbs", "np-mrd", "cas-common-chemistry")
+    },
 }
 
 
+def test_known_queue_findings_can_disappear_without_hiding_replacements(tmp_path):
+    def check(*names):
+        rows = [
+            row(source_id=name, status="ADOPTED", redistribution="UNVERIFIED") + "\treader.py"
+            for name in names
+        ]
+        path = queue(tmp_path, *rows, header=HEADER + "\tscript")
+        _check_queue_baseline("cellstructuremech", path)
+
+    with pytest.raises(AssertionError, match="new-source"):
+        check("subtiwiki", "psortdb", "new-source")
+    check("subtiwiki", "psortdb")
+    with pytest.raises(AssertionError, match="ADOPTED_WITHOUT_SCRIPT"):
+        _check_queue_baseline(
+            "cellstructuremech", queue(tmp_path, row(source_id="subtiwiki", status="ADOPTED"))
+        )
+
+
+def test_licence_corrections_can_clear_the_last_spelling_finding(tmp_path):
+    path = queue(tmp_path, row(source_id="npatlas", redistribution="NONCOMMERCIAL"))
+    _check_queue_baseline("antibioticmech", path)
+
+
+def test_an_empty_inventory_is_not_a_licence_correction(tmp_path):
+    with pytest.raises(AssertionError, match="no sources"):
+        _check_queue_baseline("antibioticmech", queue(tmp_path))
+
+
 def test_every_enabled_source_queue_has_a_baseline():
-    assert set(REAL) == set(load_fleet_manifest().with_capability("source_queue"))
+    assert set(KNOWN) == set(load_fleet_manifest().with_capability("source_queue"))
 
 
-@pytest.mark.parametrize(("mech", "expected"), sorted(REAL.items()))
-def test_the_real_queues_report_exactly_what_was_measured(mech, expected):
+@pytest.mark.parametrize("mech", sorted(KNOWN))
+def test_real_queues_have_no_new_findings(mech):
     settings = load_fleet_manifest().get(mech).capabilities["source_queue"].settings
     try:
         root = resolve_mech_root(mech, claw_root=CLAW_ROOT)
@@ -202,4 +246,12 @@ def test_the_real_queues_report_exactly_what_was_measured(mech, expected):
         pytest.skip(f"needs a {mech} checkout: {exc}")
     path = root / settings["queue_path"]
     assert path.is_file(), f"{mech} is missing its configured queue: {settings['queue_path']}"
-    assert summarise(check_queue(path, SourceQueueProfile.from_settings(settings))) == expected
+    _check_queue_baseline(mech, path)
+
+
+def _check_queue_baseline(mech, path):
+    settings = load_fleet_manifest().get(mech).capabilities["source_queue"].settings
+    assert read_queue(path)[1], f"{mech} queue has no sources"
+    findings = check_queue(path, SourceQueueProfile.from_settings(settings))
+    unexpected = [str(f) for f in findings if (f.code, f.source_id) not in KNOWN[mech]]
+    assert not unexpected, unexpected
