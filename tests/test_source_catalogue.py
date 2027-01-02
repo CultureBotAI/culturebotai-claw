@@ -328,19 +328,20 @@ def test_the_capability_declares_who_has_a_catalogue():
     manifest = load_fleet_manifest()
     enabled = set(manifest.with_capability("source_catalogue"))
 
-    assert enabled == {"traitmech", "proteintraitsmech", "antibioticmech", "dufmech"}
+    assert enabled == {"traitmech", "proteintraitsmech", "dufmech"}
     for key, mech in manifest.mechs.items():
         capability = mech.capabilities["source_catalogue"]
         if key not in enabled:
             assert capability.reason, f"{key} disables it without a reason"
 
 
-def test_a_mech_without_a_catalogue_says_so_rather_than_failing(capsys):
+@pytest.mark.parametrize("mech", ["culturemech", "antibioticmech"])
+def test_a_mech_without_a_catalogue_says_so_rather_than_failing(capsys, mech):
     """Reporting "No such file or directory" would read as breakage and say
     nothing about why, when the manifest already carries the reason."""
     from kg_microbe_sources.__main__ import main
 
-    assert main(["check", "--mech", "culturemech"]) == 0
+    assert main(["check", "--mech", mech]) == 0
 
     out = capsys.readouterr().out
     assert "declares no source catalogue" in out

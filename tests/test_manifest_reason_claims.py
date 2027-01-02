@@ -121,8 +121,10 @@ def test_the_reasons_that_make_checkable_claims_are_the_ones_declared():
         "aimech.strict_validation",
         "antibioticmech.deep_research",
         "antibioticmech.id_label_validation",
+        "antibioticmech.knowledge_gap_scan",
         "antibioticmech.metpo_proposal",
         "antibioticmech.page_budgets",
+        "antibioticmech.source_catalogue",
         "antibioticmech.writer_audit",
         "cellstructuremech.deep_research",
         "cellstructuremech.metpo_proposal",
@@ -410,12 +412,16 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
-def test_pathway_history_adoption_matches_the_guide():
-    history = MANIFEST.mechs["pathwaymech"].capabilities["curation_history"]
+@pytest.mark.parametrize(
+    "mech, runner",
+    [("PathwayMech", "pathwaymech-run-qc"), ("AntibioticMech", "scripts/run_qc.py")],
+)
+def test_history_adoption_matches_the_guide(mech, runner):
+    history = MANIFEST.mechs[mech.lower()].capabilities["curation_history"]
     assert history.status == "enabled"
     guide = (CLAW_ROOT / "docs/guides/CURATION_HISTORY.md").read_text()
-    row = next(line for line in guide.splitlines() if line.startswith("| PathwayMech |"))
-    for command in ("new-history", "validate-history", "pathwaymech-run-qc"):
+    row = next(line for line in guide.splitlines() if line.startswith(f"| {mech} |"))
+    for command in ("new-history", "validate-history", runner):
         assert command in row
 
 
