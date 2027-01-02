@@ -229,6 +229,28 @@ finding to report, never something to tune away with extra normalization or
 special cases. The command exits 0 whatever the counts are and 2 when it
 cannot vouch for them.
 
+#### Where full validation can give a different answer
+
+The fleet uses claw's gate to select the quote and abstract. Replay changes
+only the matcher. On a clean checkout its comparisons cover committed caches
+only. A missing cache tells us nothing about whether the quote would match.
+
+In linkml-reference-validator 0.10.0, running `validate()` or the plugin can
+change both the input and the result.
+
+- Without YAML front matter, the legacy reader takes everything after the
+  first blank line. A quote found only in the title, authors, source metadata
+  or `## Abstract` heading can then pass. Replay uses only the abstract body.
+- A signed excerpt can support a quote that the source text did not match.
+  Replay never consults signed excerpts.
+- For `DOI:10.1000/abc.def`, claw reads `DOI_10.1000%2Fabc.def.md`.
+  The validator's `find_cache_file` looks for `DOI_10.1000_abc.def.md`.
+  A cache miss can trigger a fetch and change the text being checked.
+- The plugin can reject a title or an individual quote slot. It checks
+  the title when configured and each quote separately. Claw treats
+  `Area in m²` and `Area in m2` as equivalent under NFKC. Replay sends
+  just the first nonempty configured quote, in its original spelling.
+
 ### Comparing quotes with privately held article text
 
 When a Mech caches only abstracts, a quote copied from the main text of an
