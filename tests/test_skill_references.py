@@ -191,15 +191,16 @@ def test_a_prefixed_path_is_judged_against_that_repository(tmp_path):
     assert finding.detail.startswith("not in OtherMech")
 
 
-def test_a_repeated_prefix_is_a_layout_not_a_typo(tmp_path):
-    """CommunityMech's checkout sits at CommunityMech/CommunityMech, so a path
-    written from the shared parent carries the name twice and both are real."""
-    root = tmp_path / "CommunityMech" / "CommunityMech"
-    (root / "reports").mkdir(parents=True)
-    (root / "reports" / "x.csv").write_text("", encoding="utf-8")
+@pytest.mark.parametrize("layout", ["CommunityMech", "CommunityMech/CommunityMech"])
+@pytest.mark.parametrize("tracked,expected", [
+    ("reports/x.csv", "missing"),
+    ("CommunityMech/reports/x.csv", "ok"),
+])
+def test_only_the_first_repository_prefix_selects_the_checkout(tmp_path, layout, tracked, expected):
+    root = _repository(tmp_path / layout, {tracked: "x"})
     _skill(tmp_path, "s", "Read `CommunityMech/CommunityMech/reports/x.csv`.\n")
 
-    assert check(tmp_path, {"CommunityMech": root})[0].verdict == "ok"
+    assert check(tmp_path, {"CommunityMech": root})[0].verdict == expected
 
 
 def test_a_bare_repeated_prefix_is_judged_not_assumed(tmp_path):
@@ -212,16 +213,28 @@ def test_a_bare_repeated_prefix_is_judged_not_assumed(tmp_path):
     assert check(tmp_path, {"CultureMech": mech})[0].verdict == "missing"
 
 
-@pytest.mark.parametrize("text", [".git/objects/pack", "OtherMech/.git/objects/pack"])
-def test_git_internal_state_is_output_not_missing(tmp_path, text):
-    """Git never tracks `.git`, so no checkout can contain `.git/objects/pack`;
-    with a downstream checkout resolvable it used to be called missing (#839)."""
-    other = _repository(tmp_path / "OtherMech", {"README.md": "x"})
-    _skill(tmp_path, "s", f"Measure `{text}`.\n")
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("prefix", ["", "OtherMech/"])
+def test_git_internal_state_is_output_not_missing(tmp_path, linked, prefix):
+    def checkout(name):
+        repo = _repository(tmp_path / name, {"README.md": "x"})
+        if linked:
+            worktree = tmp_path / f"{name}-linked"
+            _git(repo, "worktree", "add", "--detach", str(worktree), "HEAD")
+            assert (worktree / ".git").is_file()
+            return worktree
+        assert (repo / ".git").is_dir()
+        return repo
 
-    finding = check(tmp_path, {"OtherMech": other})[0]
+    claw, other = checkout("claw"), checkout("OtherMech")
+    untracked = (other if prefix else claw) / "data/local.yaml"
+    untracked.parent.mkdir()
+    untracked.write_text("fixture")
+    _skill(claw, "s", f"Measure `{prefix}.git/objects/pack`. Read `{prefix}data/local.yaml`.\n")
 
-    assert (finding.verdict, finding.detail) == ("output", "git's own state under .git/, which git never tracks")
+    metadata, source = check(claw, {"OtherMech": other})
+    assert (metadata.verdict, metadata.detail) == ("output", "git's own state under .git/, which git never tracks")
+    assert source.verdict == "missing"
 
 
 @pytest.mark.parametrize("text", [".github/gone.yaml", ".gitignore.d/gone", "OtherMech/.github/gone.yaml"])
@@ -344,6 +357,15 @@ def test_no_skill_reference_is_broken_within_claw():
     broken = [f for f in findings if f.verdict in ("missing", "ambiguous")]
 
     assert not broken, format_report(findings)
+
+
+def test_publish_sssom_points_to_the_lock_checklist():
+    heading = "Mandatory cross-repository mutation checklist"
+    assert f"## {heading}" in (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    anchor = heading.lower().replace(" ", "-")
+    skill = ROOT / ".claude/skills/publish-sssom/SKILL.md"
+    assert f"](../../../AGENTS.md#{anchor})" in skill.read_text(encoding="utf-8")
+    assert heading in (ROOT / "scripts/publish_sssom.py").read_text(encoding="utf-8")
 
 
 def test_the_claw_gate_can_actually_fail(tmp_path):

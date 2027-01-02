@@ -131,7 +131,8 @@ MediaIngredientMech/mappings/ingredient_mappings.sssom.tsv
 ```
 
 Promotion acquires the `mediaingredientmech` lock through
-`plugins.lock_manager.LockManager` (see `CLAUDE.md` → "Lock System").
+`plugins.lock_manager.LockManager`
+([step 5 of the mutation checklist](../../../AGENTS.md#mandatory-cross-repository-mutation-checklist)).
 If the lock is held by another agent, promotion waits — do NOT
 force-release. Emits a `curation_history`-style log entry in
 `workspace/status/sssom_promotions.jsonl` with the file hash, row
