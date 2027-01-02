@@ -404,3 +404,36 @@ def test_local_site_audit_checks_absolute_project_assets(tmp_path, monkeypatch):
     assert status.collect_local_audits(tmp_path)[0]["site_finding_counts"] == {}
     script.unlink()
     assert status.collect_local_audits(tmp_path)[0]["site_finding_counts"] == {"BROKEN_REFERENCE": 1}
+
+
+def test_colour_notes_and_measured_failures_reach_both_commands(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    import fleet_pages_status as status
+
+    from kg_microbe_site.__main__ import main
+
+    site = tmp_path / "pages"
+    site.mkdir()
+    (site / "index.html").write_text('<html lang="en"><title>Home</title></html>')
+    css = site / "style.css"
+    cap = SimpleNamespace(is_enabled=True, settings={"site_path": "pages"})
+    mech = SimpleNamespace(github="Example/PagesDemo", capabilities={"site_contract": cap})
+    monkeypatch.setattr(status, "load_fleet_manifest", lambda: SimpleNamespace(mechs={"demo": mech}))
+    monkeypatch.setattr(status, "resolve_mech_root", lambda *a, **kw: tmp_path)
+    args = ["check", "--mech", "antibioticmech", "--site", str(site)]
+    for colour, expected in [("#111", 0), ("#eee", 1)]:
+        css.write_text(
+            f":root {{ --fg: {colour}; --page: #fff; --extra: #999; }}\n"
+            "a { color: var(--extra); }"
+        )
+        assert main(args) == expected
+        output = capsys.readouterr()
+        assert "NOTE" in output.err and "--extra" in output.err
+        row, = status.collect_local_audits(tmp_path)
+        assert row["site_finding_counts"] == ({"BELOW_AA": 1} if expected else {})
+        assert len(row["site_notes"]) == 1 and "--extra" in row["site_notes"][0]
+        assert status.local_audit_is_healthy(row) == (expected == 0)
+        report = render({"org": "Org", "results": [], "repos_discovered": 0,
+                         "repo_listing_truncated": False, "local_audits": [row]})
+        assert "NOTE" in report and "--extra" in report

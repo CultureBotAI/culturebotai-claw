@@ -474,6 +474,7 @@ def collect_local_audits(claw_root: Path | None = None) -> list[dict[str, Any]]:
             "site_html_pages": None,
             "site_stylesheets": None,
             "site_finding_counts": {},
+            "site_notes": [],
             "error": None,
         }
         try:
@@ -524,7 +525,8 @@ def collect_local_audits(claw_root: Path | None = None) -> list[dict[str, Any]]:
                     for sheet in stylesheets:
                         contrast.extend(check_stylesheet(sheet))
                     counts: Counter[str] = Counter(f.code for f in findings)
-                    counts.update(c.code for c in contrast)
+                    counts.update(c.code for c in contrast if not c.is_note)
+                    row["site_notes"] = [str(c) for c in contrast if c.is_note]
                     row["site_html_pages"] = len(pages)
                     row["site_stylesheets"] = len(stylesheets)
                     row["site_finding_counts"] = dict(sorted(counts.items()))
@@ -714,6 +716,8 @@ def render(data: dict[str, Any], check_live: bool = True) -> str:
             lines.append(
                 f"{row['mech']:<23} {b_state:<10} {files_s:<8} {bytes_s:<12} {c_state:<10} {html_s:<6} {css_s:<5} {findings_s}"
             )
+
+            lines.extend(f"  NOTE {note}" for note in row.get("site_notes", ()))
 
     lines.extend(["", "Coverage"])
     outside = data.get("publishing_non_members") or []

@@ -376,3 +376,81 @@ def test_the_page_ground_is_found_under_either_spelling(tmp_path):
     details = [f.detail for f in check_stylesheet(path)]
 
     assert any("--ink #767676 on --pastel-b #8a8a8a" in d for d in details), details
+
+
+def test_inherited_facet_colours_need_no_local_palette(tmp_path):
+    # The same component accounts for six of the seven rootless sheets.
+    path = tmp_path / "record-facets.css"
+    path.write_text(
+        ".strip { border: 1px solid currentColor; color: inherit; }\n"
+        ".present { background-color: color-mix(in srgb, currentColor 15%, transparent); }\n"
+    )
+    assert check_stylesheet(path) == []
+
+    path.write_text(".graph { --graph-ink: #234; color: var(--graph-ink); }")
+    note, = check_stylesheet(path)
+    assert note.is_note and note.code == "NO_TOKEN_BLOCK"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("--masthead-nav", "--masthead-nav-hover", "--tooltip-fg"),  # AntibioticMech
+        ("--causal", "--weak", "--link", "--tooltip-fg"),  # NaturalProductMech
+        ("--mt-ink", "--mt-muted", "--mt-teal"),  # PathwayMech and TaxonMech trees
+        ("--home-accent", "--home-on-accent", "--link", "--text"),  # PathwayMech
+    ],
+)
+def test_unpaired_foregrounds_are_named_notes(tmp_path, names):
+    path = _stylesheet(tmp_path, dict.fromkeys(names, "#123"))
+    with path.open("a") as out:
+        for name in names:
+            out.write(f".item {{ color: var({name}); }}\n")
+    notes = check_stylesheet(path)
+    assert all(n.is_note and n.code == "UNEXAMINED_FOREGROUND" for n in notes)
+    assert {n.detail.split()[0] for n in notes} == set(names)
+
+
+def test_pathway_palette_resolves_in_both_themes(tmp_path):
+    # This set of tokens produced 13 diagnostics per theme, eight with no partner.
+    path = _stylesheet(tmp_path, {
+        "--background": "light-dark(#f8fafc, #0f172a)",
+        "--text": "light-dark(#102033, #f8fafc)",
+        "--bg": "var(--background)", "--fg": "var(--text)",
+        "--muted": "light-dark(#526173, #cbd5e1)",
+        "--accent": "light-dark(#0f766e, #38bdf8)",
+        "--card": "light-dark(#ffffff, #1e293b)",
+    }, dark_toggle={"color-scheme": "dark"})
+    assert check_stylesheet(path) == []
+
+
+def test_incomplete_pair_is_skipped_even_with_an_unreadable_member(tmp_path):
+    path = _stylesheet(tmp_path, {"--accent": "rgba(0,0,0,.5)"})
+    assert check_stylesheet(path) == []
+    path = _stylesheet(tmp_path, {"--accent": "rgba(0,0,0,.5)", "--page": "#fff"})
+    finding, = check_stylesheet(path)
+    assert finding.is_note and "--accent" in finding.detail
+
+
+@pytest.mark.parametrize(
+    ("ink", "theme"),
+    [("light-dark(#eee, #fff)", "light"), ("light-dark(#111, #222)", "dark")],
+)
+def test_light_dark_without_separate_dark_block_still_fails(tmp_path, ink, theme):
+    path = _stylesheet(tmp_path, {
+        "--fg": "var(--ink-alias)", "--ink-alias": "var(--text)", "--text": ink,
+        "--page": "light-dark(var(--paper), #111)", "--paper": "#fff",
+    })
+    failure, = check_stylesheet(path)
+    assert not failure.is_note and failure.code == "BELOW_AA"
+    assert failure.theme.startswith(theme)
+    assert "--fg" in failure.detail and "--page" in failure.detail
+
+
+def test_alias_uses_the_dark_override(tmp_path):
+    path = _stylesheet(tmp_path, {
+        "--page": "light-dark(#fff, #000)", "--fg": "var(--text)",
+        "--text": "light-dark(#000, #fff)",
+    }, dark_toggle={"--text": "#111"})
+    failure, = check_stylesheet(path)
+    assert failure.theme == "dark (data-theme)" and "--fg #111" in failure.detail
