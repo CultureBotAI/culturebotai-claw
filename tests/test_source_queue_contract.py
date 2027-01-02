@@ -198,10 +198,7 @@ KNOWN = {
         for name in ("subtiwiki", "psortdb", "pride_archive")
     },
     "dufmech": set(),
-    "naturalproductmech": {
-        ("REDISTRIBUTION_SPELLING", name)
-        for name in ("npatlas", "cmnpd", "npbs", "np-mrd", "cas-common-chemistry")
-    },
+    "naturalproductmech": set(),
 }
 
 
@@ -226,6 +223,12 @@ def test_known_queue_findings_can_disappear_without_hiding_replacements(tmp_path
 def test_licence_corrections_can_clear_the_last_spelling_finding(tmp_path):
     path = queue(tmp_path, row(source_id="npatlas", redistribution="NONCOMMERCIAL"))
     _check_queue_baseline("antibioticmech", path)
+
+
+def test_naturalproductmech_rejects_a_returning_spelling_finding(tmp_path):
+    path = queue(tmp_path, row(source_id="npatlas", redistribution="NON_COMMERCIAL"))
+    with pytest.raises(AssertionError, match="REDISTRIBUTION_SPELLING"):
+        _check_queue_baseline("naturalproductmech", path)
 
 
 def test_an_empty_inventory_is_not_a_licence_correction(tmp_path):
