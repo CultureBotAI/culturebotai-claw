@@ -253,6 +253,10 @@ def stable_cli(cli):
     source = root / "src/mediaingredientmech/stable_ids.py"
     source.parent.mkdir(parents=True)
     source.write_bytes(CONTRACT)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
+                    "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm",
+                    "Fixture historical MIM with no primary method ledger"], check=True)
     def run(*flags):
         return cli["run"]("--identity-mode", "stable", "--mim-stable-id-contract-sha256", CONTRACT_SHA, *flags)
     return {**cli, "run": run, "contract": source}

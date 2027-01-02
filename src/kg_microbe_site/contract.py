@@ -79,6 +79,7 @@ __all__ = [
     "check_page",
     "check_site",
     "read_page",
+    "site_asset_base",
     "site_base_path",
 ]
 
@@ -343,6 +344,17 @@ def site_base_path(mech: MechDefinition) -> str:
     return settings.get("base_path", f"/{mech.github.rsplit('/', 1)[-1]}/")
 
 
+def site_asset_base(mech: MechDefinition) -> str:
+    """Public URL of the directory used for local asset resolution."""
+    owner = mech.github.split("/", 1)[0].lower()
+    project = site_base_path(mech).rstrip("/")
+    settings = mech.capabilities["site_contract"].settings
+    # Pages serves docs/ at the project root. A pages/ subtree keeps its name.
+    root = settings.get("published_root", settings["site_path"])
+    mount = "/pages" if root == "pages" else ""
+    return f"https://{owner}.github.io{project}{mount}/"
+
+
 def _published_path(reference: str, prefix: str) -> str:
     """Remove one exact project prefix from a site-absolute URL path."""
     path = unquote(reference)
@@ -441,6 +453,7 @@ def check_site(
     pages: Iterable[Path] | None = None,
     published_root: Path | None = None,
     base_path: str = "/",
+    asset_base: str | None = None,
 ) -> list[Finding]:
     """Judge every page, and resolve every internal reference.
 
@@ -457,6 +470,8 @@ def check_site(
 
     The URL prefix named by `base_path` is optional on site-absolute paths.
     Relative links still resolve from the page or its HTML base.
+    Absolute assets under the project's own ``asset_base`` must exist locally.
+    Other projects on the same host remain external.
 
     Check a finished build whose files remain stable during this call. Directory
     listings are reused across its links and pages, then discarded; a subsequent
@@ -474,6 +489,12 @@ def check_site(
         name = path.relative_to(root).as_posix()
         html = path.read_text(encoding="utf-8", errors="replace")
         facts = read_page(html)
+        if asset_base:
+            # Recovery pages use full URLs because they can be served at any depth.
+            facts.assets = [
+                (tag, prefix + "/" + ref[len(asset_base):] if ref.startswith(asset_base) else ref)
+                for tag, ref in facts.assets
+            ]
         findings.extend(_check_facts(facts, name, allowed_hosts))
 
         references = [reference for _, reference in facts.assets] + facts.links

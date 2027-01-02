@@ -1,0 +1,31 @@
+{
+  "historical_mim_revision": "7bcc5a5b156b4117970b76ed6cb617e7b3c89a6e",
+  "native_consumer_sha256": "03a0e7442af33dae37d627ff125b6b4fe6c45de112c4587cc4cc1124eeb00937",
+  "original_cas_votes_applied": 0,
+  "private_mim_revision": "7e6b9d1d8b724992c96738f11ca407011e5f85b3",
+  "rehearsal_v3_index_sha256": "ddb622b8166f164a54cc4eea02c777d6ef82befd322571e05be6ff6f6ae08591",
+  "release_decisions_added": 0,
+  "scope": "Private historical generator selection",
+  "selected_evidence_files": {
+    "mappings/reviewed_primary_mapping_methods.json": "ddb622b8166f164a54cc4eea02c777d6ef82befd322571e05be6ff6f6ae08591",
+    "reports/successor_sssom_20261208/chemical-comment-proposals/rifamycin-no-confidence.json": "b6069404e39d8003856e501c7fff7f52a89311475b535ab41d994d016f77bb23",
+    "reports/successor_sssom_20261208/row-2394-proposal.json": "500b8916080eb4d9fd1390d3fa4eb67102f12f4eb035e76e32cf13911ec01c27",
+    "reviews/structured/20261209T122656Z-putrescine-2394-composite-primary/review.md": "7b68e759e67454de5078d834deb1bed90eb63e1beb9f96776c3fb33c014f8d05",
+    "reviews/structured/20261209T122656Z-putrescine-2394-composite-primary/review.yaml": "484174f20dca89ba45798f3c3660068b24c130fa045caa52edc4d5ad953de921",
+    "reviews/structured/20261209T123320Z-putrescine-2394-independent-skeptic/review.md": "4d4368aacae78ca61c4faa3284cfc992a2051fd0901b35f4ce233fb7aa5d48a6",
+    "reviews/structured/20261209T123320Z-putrescine-2394-independent-skeptic/review.yaml": "adee8be9118d94b63fc2251a46e145110df236feb24366e537bbe361dd416617",
+    "reviews/structured/20261209T185031Z-primary-rifamycin-empty-confidence/review.md": "1199f9e66e92e8fb3fe1c8ce56a374461c940ed67e2a3520350923c1711c18dd",
+    "reviews/structured/20261209T185031Z-primary-rifamycin-empty-confidence/review.yaml": "1e1db6f66ff4ae5c5ff18e5ae2462d500c15fe9c9bc6f23ae1e15e6e2420044b",
+    "reviews/structured/20261209T191115Z-skeptical-rifamycin-json-no-confidence/review.md": "cfeb4790ed7c6f288459b5cfd7369ed2bac90434ac56ff9a7d218ae6a78e16ba",
+    "reviews/structured/20261209T191115Z-skeptical-rifamycin-json-no-confidence/review.yaml": "bdd217446eac70eaee3f7c9aa790a22ac8cd6ea2fda5307c00fb9a065ccc8014",
+    "schema/record_review.yaml": "229baf9b69118a1fe318e4c31085c0820e4e3d1365e7b04d6ace451b7c35f9bb",
+    "src/mediaingredientmech/primary_mapping_methods.py": "03a0e7442af33dae37d627ff125b6b4fe6c45de112c4587cc4cc1124eeb00937"
+  },
+  "selected_subjects": {
+    "MIM:0002144": "mapping_method",
+    "MIM:0002202": "chemical_scope_comment_without_confidence"
+  },
+  "source_owners_modified": 0,
+  "upstream_mim_revision": "1d20fd4448fc61f10b62c106cd1b0337804605d2",
+  "upstream_v1_index_sha256": "aa0bb2b2c1f358e794780dc05120af1a0dcf4b3a832eaa5499c770570006f8ca"
+}

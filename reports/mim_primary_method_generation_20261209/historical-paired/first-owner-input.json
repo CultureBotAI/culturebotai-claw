@@ -1,0 +1,30 @@
+{
+  "diagnostic_canonical_rows": 3004,
+  "diagnostic_canonical_sha256": "e7600046572c0b8ed51c208419bf03c032087202d6371939b79f15cde1b9dd6e",
+  "excluded_whole_row_physical_sha256": {
+    "953": "c86d1c15cbc649592fc0573531cccd13d40746fc5656ad77184a0d434092ca0f",
+    "1266": "f3dbf4a01e9295ab3d6fec35c48898673a3758f04dcd80d1212b4fd1585a4999",
+    "1413": "33b6519a5a164addc7036ffdf5d81454e8cc55c1bbf13c222ea5fba1a1b6d2ce",
+    "1487": "59757fdbe434507e9f4caea40dc178b2dfb155f6af11a9249fc7724541715e11",
+    "1548": "5d86170d5188926b613cc10a1d042511220f3a78c1daf1869f1f56746d37bd4f",
+    "1841": "c3bb30d730560b5bd8409bfc427f2833f872e4724c0e52438b960fe302a2ee6a",
+    "1868": "14960de30daaab5b253bae3fbe7e1f51eed3099fe9b09d01c297489714ff1a52",
+    "2173": "6ce7104e4e790cabc23f62d0370bf2f045605cccb58b9523855e95e10177d82a",
+    "2487": "2fd4f7eec102ff6449e100774686c6cb2f477b8d5ad116d43bdda206eefb81ed",
+    "2604": "a8fa4d78c23f0476bce63f247706805742381aab8bc1f270b5c53f5954691a70"
+  },
+  "historical_head": "7bcc5a5b156b4117970b76ed6cb617e7b3c89a6e",
+  "historical_manifest_sha256": "86754be99eaf3b0d6f2f74c4e1720c842a8a2d6bbad631fb7b5c0bde057ce0e6",
+  "original_canonical_rows": 3014,
+  "original_canonical_sha256": "3d9f1ac412209266034319542f225918b78b4e6a8e0658b53ee0689b4fb4dafe",
+  "original_generation_rows": 3543,
+  "original_generation_sha256": "a8928a885c5dd9f0cd3620c28bd502bdf41ae2e826e5aa83b0767f27f25de670",
+  "owner_path_id_sha256_map_digest": "b99c60f5159bbb3bf88c7418332d8f5be0a88735537f5cc1bb86949fe9f4efd0",
+  "owners": 1,
+  "previous_CAS_votes_applied": 0,
+  "publication_changes": 0,
+  "retirement_proposal_sha256": "80ab90b0ff326768ffe62d16989d92a1b9eab633981119f97b2e4095402697dc",
+  "scope": "Separate private diagnostic input. All historical CAS and registry votes belong to the original source.",
+  "seven_cas_claims_sha256": "fa167316cc8208e8b950d5108e172d46bbcfc725f2886c787ce7155c6793c14b",
+  "source_admissions": 0
+}
