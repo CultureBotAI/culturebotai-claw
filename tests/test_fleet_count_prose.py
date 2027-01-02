@@ -32,6 +32,7 @@ MAINTAINED = (
     "README.md",
     "docs/README.md",
     "docs/guides",
+    "docs/agents",
     ".claude/skills",
     ".claude/commands",
     ".github/workflows",

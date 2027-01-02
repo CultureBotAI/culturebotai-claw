@@ -2,7 +2,7 @@
 
 The exit code is the half of this tool's contract a wrapper script actually
 reads, and `--no-paid` is the half a Mech tool passes without looking. Both had
-drifted from what CLAUDE.md documents (#152, #153).
+drifted from what docs/agents/research-provider-safety.md documents (#152, #153).
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ FIXTURE = (
     Path(__file__).parent / "fixtures" / "research_profiles" / "culturemech.yaml"
 )
 
-# Documented in CLAUDE.md: 0 live authorization, 2 policy refusal, 3 permitted
-# dry run. Everything malformed is 1.
+# Documented in docs/agents/research-provider-safety.md: 0 live authorization,
+# 2 policy refusal, 3 permitted dry run. Everything malformed is 1.
 LIVE_AUTHORIZED = 0
 MALFORMED_INPUT = 1
 POLICY_REFUSAL = 2
