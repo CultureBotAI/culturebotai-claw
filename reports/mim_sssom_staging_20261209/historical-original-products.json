@@ -1,0 +1,76 @@
+{
+  "cas": [
+    {
+      "action": "RETIRE_INVALID_CAS",
+      "canonical_row_sha256": "c27eb8887b768874389dacb49eb188214cd4fe1d407fd88b69b36e113da94375",
+      "entry_id": "historical-cas-0000862",
+      "original_position": 953,
+      "subject": "MIM:0000862"
+    },
+    {
+      "action": "RETAIN_INVALID_CAS_WITHHOLD",
+      "candidate_position": 1381,
+      "candidate_row_sha256": "e16de9c31e4520d40d373b2edb4d228405024767565b0685fb6b98f8faa5d5b4",
+      "canonical_row_sha256": "3bba8f8a074aa70b2dbce52fa90ce949f7a3b7efff95545cb4d0082a54010316",
+      "entry_id": "historical-cas-0001139",
+      "original_position": 1266,
+      "subject": "MIM:0001139"
+    },
+    {
+      "action": "RETAIN_INVALID_CAS_WITHHOLD",
+      "candidate_position": 1746,
+      "candidate_row_sha256": "fd372f4868f211d231c6329407a0d3f25344da6d84797c73135116e3a21daf14",
+      "canonical_row_sha256": "e1a0cc7da19dbaf4feccb250de85e05c73ba76909b299721139ee8f27c8563bf",
+      "entry_id": "historical-cas-0001389",
+      "original_position": 1548,
+      "subject": "MIM:0001389"
+    },
+    {
+      "action": "RETAIN_INVALID_CAS_WITHHOLD",
+      "candidate_position": 2070,
+      "candidate_row_sha256": "0e99fb75e6f00f138042e12f45027c3883c9ae6401dfd9466bf8f46540bd5465",
+      "canonical_row_sha256": "570189ad58ffacbc5ab5f64e106bf90436917938ae3b9d301d5f1c5239b6e31a",
+      "entry_id": "historical-cas-0001639",
+      "original_position": 1841,
+      "subject": "MIM:0001639"
+    },
+    {
+      "action": "RETAIN_INVALID_CAS_WITHHOLD",
+      "candidate_position": 2097,
+      "candidate_row_sha256": "1243ea22a158ccd90226da86f374d51a1e687ef9b012b7de8d814c4629242373",
+      "canonical_row_sha256": "fcd173dc48b6e804dfcd10775554f140b63bfa9a49123791babf57136dbb36c7",
+      "entry_id": "historical-cas-0001663",
+      "original_position": 1868,
+      "subject": "MIM:0001663"
+    },
+    {
+      "action": "RETAIN_INVALID_CAS_WITHHOLD",
+      "candidate_position": 2455,
+      "candidate_row_sha256": "2850f95e9087346e171dff959d9a790be4712e207b7494d67f8754f94445ff10",
+      "canonical_row_sha256": "28e50e46be13553190c8b8dab3bfd4ae977aefe6377d7ea20363dcd1c3b826b3",
+      "entry_id": "historical-cas-0001956",
+      "original_position": 2173,
+      "subject": "MIM:0001956"
+    },
+    {
+      "action": "RETIRE_INVALID_CAS",
+      "canonical_row_sha256": "0251b8755dbbba9adbcd2c703f51b026b3168f48300ac409ce15720c5a599627",
+      "entry_id": "historical-cas-0002227",
+      "original_position": 2487,
+      "subject": "MIM:0002227"
+    }
+  ],
+  "input_counts": {
+    "claw": 16,
+    "kg_microbe": 1,
+    "mim": 29109
+  },
+  "original_manifest_sha256": "98039a72d330009ce2de60b2562720d0f4d70b06c28dcf99426e15f4c5f05963",
+  "physical_sha256": {
+    "sssom": "a8928a885c5dd9f0cd3620c28bd502bdf41ae2e826e5aa83b0767f27f25de670",
+    "suppressed_aliases": "e952e44bbbb710e44f54ee02a9a018ac2369e686a49709895b38e78cfd25a4ff"
+  },
+  "rows": 3543,
+  "scope": "Original November archive self-check only",
+  "suppressions": 21
+}

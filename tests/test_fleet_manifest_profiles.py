@@ -65,7 +65,7 @@ EXPECTED_PROFILES = {
     "culturemech": (
         "src/culturemech",
         ("src/culturemech/schema/culturemech.yaml",),
-        ("data/merge_yaml/merged/*.yaml",),
+        ("data/normalized_yaml/**/*.yaml",),
     ),
     "mediaingredientmech": (
         "src/mediaingredientmech",
@@ -166,7 +166,7 @@ EXPECTED_CAPABILITIES = {
 }
 
 EXPECTED_ENVIRONMENT_COVERAGE_GLOBS = {
-    "culturemech": ("data/merge_yaml/merged/*.yaml",),
+    "culturemech": ("data/normalized_yaml/**/*.yaml",),
     "mediaingredientmech": ("data/ingredients/**/*.yaml",),
     # The historical dashboard covered the isolate inventory, not the much
     # broader kb/communities corpus used by other CommunityMech consumers.

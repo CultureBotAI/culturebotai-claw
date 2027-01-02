@@ -823,6 +823,19 @@ export function mountViewer(host) {
       }
       dot(point, true);
     }
+    // Draw last so overlapping points cannot cover the selection.
+    const focused = document.activeElement?.closest?.('[data-map-point]');
+    const rows = focused && host.contains(focused) ? [focused] : ui.selected.children;
+    if (!rows.length) return;
+    const marked = new Set(Array.from(rows, row => row.dataset.mapPoint));
+    for (const {point, x, y} of hits) {
+      if (!marked.has(point.id)) continue;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = forcedColors?.matches ? palette.backgroundColor : '#fff';
+      ctx.strokeRect(x - 6, y - 6, 12, 12);
+      ctx.strokeStyle = forcedColors?.matches ? palette.color : '#111';
+      ctx.strokeRect(x - 8, y - 8, 16, 16);
+    }
   }
 
   function updateResetLabel() {
@@ -887,6 +900,9 @@ export function mountViewer(host) {
 
   function recordLabel(item, point) {
     appendRecordLinks(item, point);
+    if (!point.href && !point.links?.length) item.tabIndex = 0;
+    item.addEventListener('focusin', draw);
+    item.addEventListener('focusout', draw);
     if (activeColor) item.append(element('span', ' · ' + activeColor.label + ': ' + activeColor.groups.get(point.id)));
   }
 
@@ -1163,21 +1179,16 @@ export function mountViewer(host) {
 
   function pointsAt(event, preview = false) {
     const [x, y] = canvasPosition(ui.canvas, event);
-    let best = 12 * 12;
     let nearest = Infinity, nearestIndex = 0;
-    let selected = [];
+    const selected = [];
     for (const hit of hits) {
       const distance = (hit.x - x) ** 2 + (hit.y - y) ** 2;
-      if (viewport?.enabled) {
-        if (distance <= best) {
-          if (preview && distance < nearest) {
-            nearest = distance;
-            nearestIndex = selected.length;
-          }
-          selected.push(hit.point);
-        }
-      } else if (distance < best) { best = distance; selected = [hit.point]; }
-      else if (distance === best) selected.push(hit.point);
+      if (distance > 12 * 12) continue;
+      if (preview && distance < nearest) {
+        nearest = distance;
+        nearestIndex = selected.length;
+      }
+      selected.push(hit.point);
     }
     // Only the preview prioritizes distance. Click choices stay in source order.
     if (preview && nearestIndex) selected.unshift(selected.splice(nearestIndex, 1)[0]);
@@ -1200,6 +1211,7 @@ export function mountViewer(host) {
     const selected = pointsAt(event);
     ui.selected.replaceChildren();
     for (const point of selected) selectPoint(point);
+    draw();
     if (viewport?.enabled && selected.length === 1 && !(selected[0].links?.length > 1) &&
         !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !event.defaultPrevented) {
       const link = ui.selected.querySelector('a');

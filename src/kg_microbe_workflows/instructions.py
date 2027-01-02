@@ -149,8 +149,8 @@ def prepare_instruction(session: Path, context: dict, instruction: str) -> dict:
             "message": wire, "message_sha256": hashlib.sha256(wire.encode()).hexdigest()}
 
 
-def verify_instruction(session: Path, artifact: dict) -> None:
-    """Recheck the referenced bytes before transport, without changing them."""
+def verify_instruction(session: Path, artifact: dict) -> bytes:
+    """Return the verified bytes so callers never need to reopen the path."""
     path = Path(_text(artifact.get("path"), "instruction path"))
     if (path.parent != session / "instructions" or not path.name.endswith(".json")
             or not ACTION_ID.fullmatch(path.stem)):
@@ -162,3 +162,4 @@ def verify_instruction(session: Path, artifact: dict) -> None:
         os.close(fd)
     if len(raw) != artifact.get("bytes") or hashlib.sha256(raw).hexdigest() != artifact.get("sha256"):
         raise InstructionError("instruction artifact is missing or changed")
+    return raw

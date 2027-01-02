@@ -115,8 +115,8 @@ jobs:
             --require-sources communitymech:unmapped
 
       # The offline half of this check runs in pytest on every PR, against
-      # claw alone. Here three Mech checkouts exist, so paths that claw cannot
-      # resolve by itself get judged too. kg-microbe, TraitMech and
+      # claw alone. The checkouts above also let us verify paths outside
+      # claw. kg-microbe, TraitMech and
       # ProteinTraitsMech are not checked out: their references report as
       # unverifiable, which the run states rather than passing over.
       - name: Check skill references

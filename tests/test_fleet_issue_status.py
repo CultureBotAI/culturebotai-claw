@@ -354,10 +354,18 @@ def test_nonpositive_limits_are_rejected_before_any_gh_call(capsys, monkeypatch)
     def _never(args, timeout=60):
         raise AssertionError("gh must not be called for a rejected argument")
     monkeypatch.setattr(fis, "_gh", _never)
-    monkeypatch.setattr(fis.shutil, "which", lambda command: "/usr/bin/gh")
+    monkeypatch.setattr(fis.shutil, "which", _never)
     assert main(["--issue-limit", "0", "--no-tsv"]) == 2
     assert main(["--pr-limit", "-1", "--no-tsv"]) == 2
     assert main(["--stale-days", "-1", "--no-tsv"]) == 2
+    assert main(["--closed-days", "0", "--no-tsv"]) == 2
+
+    # A valid limit reaches executable lookup, still without running gh.
+    looked_up = []
+    monkeypatch.setattr(fis.shutil, "which", looked_up.append)
+    assert main(["--issue-limit", "1", "--no-tsv"]) == 2
+    assert looked_up == ["gh"]
+    assert "gh not found on PATH" in capsys.readouterr().err
 
 
 def test_main_returns_nonzero_for_an_incomplete_snapshot(monkeypatch, capsys):
