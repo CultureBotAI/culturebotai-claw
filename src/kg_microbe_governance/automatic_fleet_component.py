@@ -118,6 +118,10 @@ def _stop_git(process: subprocess.Popen[bytes]) -> bool:
     return live and group_signalled and code == -signal.SIGKILL
 
 
+class _StoppedGitTimeout(subprocess.TimeoutExpired):
+    """The audit stopped a live Git process and confirmed its exit."""
+
+
 def _run_git(
     command: list[str], *, cwd: Path, env: dict[str, str], timeout: float,
     deadline: float | None = None,
@@ -141,7 +145,7 @@ def _run_git(
             stdout, stderr = process.communicate(timeout=remaining)
         except subprocess.TimeoutExpired as error:
             if _stop_git(process):
-                raise
+                raise _StoppedGitTimeout(error.cmd, error.timeout, error.output, error.stderr) from error
             # A helper can hold a pipe open after Git itself has failed.
             if process.returncode:
                 raise subprocess.CalledProcessError(
@@ -342,7 +346,7 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
                         f"https://github.com/{consumer.github}.git", str(target),
                     )
                     break
-                except subprocess.TimeoutExpired:
+                except subprocess.TimeoutExpired as error:
                     # Use only the verified public name. Never echo Git arguments or output.
                     name = consumer.github
                     identity = ""
@@ -354,7 +358,8 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
                         f"elapsed_ms={int((time.monotonic() - started) * 1000)}",
                         file=sys.stderr,
                     )
-                    if (attempt == 2 or "CLAW_AUDIT_START" not in os.environ
+                    if (not isinstance(error, _StoppedGitTimeout)
+                            or attempt == 2 or "CLAW_AUDIT_START" not in os.environ
                             or manual.transfer_remaining(CLONE_BUDGET) <= 0):
                         raise
                     target = Path(tempfile.mkdtemp(prefix=".retry-", dir=workspace))

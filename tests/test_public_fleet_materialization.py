@@ -144,7 +144,7 @@ def test_real_public_clone_materializes_both_lanes_without_lazy_fetch(
             if len(attempts) <= timeouts:
                 target.mkdir(exist_ok=True)
                 (target / "partial").touch()
-                raise subprocess.TimeoutExpired(["secret"], 180, output=b"secret", stderr=b"secret")
+                raise component._StoppedGitTimeout(["secret"], 180, output=b"secret", stderr=b"secret")
         return run(command, **kwargs)
 
     monkeypatch.setattr(component, "_run_git", interrupt)
@@ -199,6 +199,34 @@ def test_unverified_public_metadata_never_starts_git(
     assert commands == []
 
 
+def test_completed_clone_observed_late_times_out_without_retry(
+    tmp_path, monkeypatch, local_public_remote, capsys,
+):
+    remote, head, _, values = local_public_remote
+    _, commands = install_local_transport(monkeypatch, remote)
+    monkeypatch.setenv("CLAW_AUDIT_START", "0")
+    now = 0.0
+    monkeypatch.setattr(component.time, "monotonic", lambda: now)
+    communicate = subprocess.Popen.communicate
+
+    def finish_late(process, *, timeout):
+        nonlocal now
+        result = communicate(process, timeout=timeout)
+        assert process.returncode == 0
+        now += timeout + 0.01  # Git has finished, but the audit checks too late.
+        return result
+
+    workspace = tmp_path / "clones"
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess.Popen, "communicate", finish_late)
+        with pytest.raises(subprocess.TimeoutExpired) as error:
+            component.clone_public(None, workspace, values)
+    assert component.failure_stage(error.value, "") == "public_clone"
+    assert fixture_git(workspace / "publicmech", "rev-parse", "HEAD") == head
+    assert len(commands) == 1
+    assert capsys.readouterr().err.count("public_clone_timeout") == 1
+
+
 @pytest.mark.parametrize("launch", [0, 2, 2.5])
 def test_retry_charges_launch_to_the_same_deadline(
     tmp_path, monkeypatch, local_public_remote, launch,
@@ -234,7 +262,7 @@ def test_retry_charges_launch_to_the_same_deadline(
         attempts.append(command[-1])
         if len(attempts) == 1:
             now += 180  # 2.4 seconds of the whole job's transfer allowance remain.
-            raise subprocess.TimeoutExpired(command, 180)
+            raise component._StoppedGitTimeout(command, 180)
         with monkeypatch.context() as patch:
             patch.setattr(subprocess, "Popen", start)
             return run(command, **kwargs)
@@ -263,7 +291,7 @@ def test_final_clone_cannot_retry_past_job_budget(monkeypatch, tmp_path, local_p
         nonlocal now
         attempts.append(kwargs["timeout"])
         now += kwargs["timeout"]
-        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        raise component._StoppedGitTimeout(command, kwargs["timeout"])
 
     monkeypatch.setattr(component, "_run_git", timeout)
     with pytest.raises(subprocess.TimeoutExpired):
@@ -416,7 +444,7 @@ def test_clone_timeout_stops_transport_helper(monkeypatch, tmp_path):
 
     monkeypatch.setattr(subprocess, "Popen", after_start)
     monkeypatch.setattr(os, "killpg", checked_kill)
-    with pytest.raises(subprocess.TimeoutExpired):
+    with pytest.raises(component._StoppedGitTimeout):
         component.git(tmp_path, "clone", "auditprobe::fixture", "attempt")
     child, = children
     assert helper_groups == [child.pid]
