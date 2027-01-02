@@ -1,0 +1,971 @@
+{
+  "$defs": {
+    "binding": {
+      "additionalProperties": false,
+      "properties": {
+        "category_reference": {
+          "$ref": "#/$defs/category_reference"
+        },
+        "entity": {
+          "$ref": "#/$defs/text"
+        },
+        "explanation": {
+          "$ref": "#/$defs/explanation"
+        },
+        "original_field": {
+          "const": "object"
+        },
+        "packet_binding": {
+          "$ref": "#/$defs/packet_binding"
+        },
+        "prefix_context": {
+          "$ref": "#/$defs/prefix_context"
+        },
+        "replay": {
+          "$ref": "#/$defs/replay"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        }
+      },
+      "required": [
+        "packet_binding",
+        "original_field",
+        "entity",
+        "source",
+        "category_reference",
+        "prefix_context",
+        "replay",
+        "explanation"
+      ],
+      "type": "object"
+    },
+    "category_reference": {
+      "additionalProperties": false,
+      "properties": {
+        "original_category": {
+          "$ref": "#/$defs/text"
+        },
+        "packet_pointer": {
+          "const": "/original_assertion/object_category"
+        },
+        "relationship": {
+          "const": "DECLARED_CATEGORY_NOT_ENDPOINT_IDENTITY"
+        },
+        "source_entity": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "packet_pointer",
+        "original_category",
+        "source_entity",
+        "relationship"
+      ],
+      "type": "object"
+    },
+    "coverage": {
+      "additionalProperties": false,
+      "properties": {
+        "assertion_scope": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "axis": {
+          "const": "object_node"
+        },
+        "coverage_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "dimension": {
+          "const": "category_fit"
+        },
+        "disposition": {
+          "enum": [
+            "CONTEXT_ONLY",
+            "PARTIAL",
+            "QUALIFIED_EXACT"
+          ]
+        },
+        "original_field": {
+          "const": "object"
+        },
+        "original_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "purpose": {
+          "const": "modeling"
+        },
+        "review_receipt_sha256": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "enum": [
+            "context",
+            "partial",
+            "exact"
+          ]
+        },
+        "semantic_role": {
+          "const": "object"
+        },
+        "support": {
+          "enum": [
+            "supports",
+            "refutes",
+            "partial",
+            "context_only",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "coverage_id",
+        "purpose",
+        "original_field",
+        "original_id",
+        "semantic_role",
+        "axis",
+        "dimension",
+        "scope",
+        "assertion_scope",
+        "disposition",
+        "review_receipt_sha256",
+        "support"
+      ],
+      "type": "object"
+    },
+    "endpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "binding_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "qualification_sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "binding_sha256",
+        "qualification_sha256"
+      ],
+      "type": "object"
+    },
+    "endpoint_coverage": {
+      "additionalProperties": false,
+      "properties": {
+        "assertion_scope": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "axis": {
+          "enum": [
+            "claim",
+            "relation",
+            "subject_node",
+            "object_node"
+          ]
+        },
+        "coverage_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "dimension": {
+          "enum": [
+            "identity",
+            "definition",
+            "label",
+            "category_fit",
+            "rank_or_type",
+            "authority_version",
+            "direction",
+            "domain_range",
+            "specificity",
+            "qualifiers"
+          ]
+        },
+        "disposition": {
+          "enum": [
+            "CONTEXT_ONLY",
+            "PARTIAL",
+            "QUALIFIED_EXACT"
+          ]
+        },
+        "original_field": {
+          "enum": [
+            "subject",
+            "predicate",
+            "relation",
+            "object"
+          ]
+        },
+        "original_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "purpose": {
+          "enum": [
+            "identity",
+            "definition",
+            "modeling",
+            "source_report"
+          ]
+        },
+        "review_receipt_sha256": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "enum": [
+            "context",
+            "partial",
+            "exact"
+          ]
+        },
+        "semantic_role": {
+          "enum": [
+            "subject",
+            "predicate",
+            "object"
+          ]
+        }
+      },
+      "required": [
+        "coverage_id",
+        "purpose",
+        "original_field",
+        "original_id",
+        "semantic_role",
+        "axis",
+        "dimension",
+        "scope",
+        "assertion_scope",
+        "disposition",
+        "review_receipt_sha256"
+      ],
+      "type": "object"
+    },
+    "endpoint_qualification": {
+      "additionalProperties": false,
+      "properties": {
+        "binding_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "calibration_credit": {
+          "const": 0
+        },
+        "complete_source_report": {
+          "const": false
+        },
+        "context_coverage": {
+          "items": {
+            "$ref": "#/$defs/endpoint_coverage"
+          },
+          "maxItems": 64,
+          "minItems": 0,
+          "type": "array"
+        },
+        "eligible_coverage": {
+          "items": {
+            "$ref": "#/$defs/endpoint_coverage"
+          },
+          "maxItems": 64,
+          "minItems": 0,
+          "type": "array"
+        },
+        "entity": {
+          "$ref": "#/$defs/text"
+        },
+        "native_profile_admitted": {
+          "const": false
+        },
+        "occurrence_id": {
+          "$ref": "#/$defs/text"
+        },
+        "original_field": {
+          "const": "object"
+        },
+        "original_fields": {
+          "$ref": "#/$defs/original_fields"
+        },
+        "original_generating_version": {
+          "const": "NOT_ESTABLISHED"
+        },
+        "policy_id": {
+          "$ref": "#/$defs/text"
+        },
+        "policy_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "production_credit": {
+          "const": 0
+        },
+        "profile": {
+          "const": "kg-microbe-authority-witness-qualification/v1"
+        },
+        "protocol_id": {
+          "$ref": "#/$defs/text"
+        },
+        "quotation_or_license_disposition": {
+          "const": "UNCHANGED_EXTERNAL_OBLIGATIONS"
+        },
+        "registration_id": {
+          "$ref": "#/$defs/text"
+        },
+        "registration_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "scientific_approval": {
+          "const": false
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "status": {
+          "const": "QUALIFICATION_CONTRACT_CHECKED_NOT_NATIVE_ADMISSION"
+        },
+        "trust_limit": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "verified_quotes": {
+          "const": 0
+        }
+      },
+      "required": [
+        "profile",
+        "status",
+        "registration_id",
+        "registration_sha256",
+        "policy_id",
+        "policy_sha256",
+        "protocol_id",
+        "binding_sha256",
+        "occurrence_id",
+        "original_fields",
+        "source_sha256",
+        "original_field",
+        "entity",
+        "eligible_coverage",
+        "context_coverage",
+        "complete_source_report",
+        "original_generating_version",
+        "verified_quotes",
+        "native_profile_admitted",
+        "scientific_approval",
+        "calibration_credit",
+        "production_credit",
+        "quotation_or_license_disposition",
+        "trust_limit"
+      ],
+      "type": "object"
+    },
+    "explanation": {
+      "additionalProperties": false,
+      "properties": {
+        "author_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "authorship": {
+          "const": "independently_authored_declared"
+        },
+        "text_sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "author_id",
+        "authorship",
+        "text_sha256"
+      ],
+      "type": "object"
+    },
+    "hash": {
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "original_fields": {
+      "additionalProperties": false,
+      "properties": {
+        "object": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "predicate": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "relation": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "subject": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject",
+        "predicate",
+        "relation",
+        "object"
+      ],
+      "type": "object"
+    },
+    "packet_binding": {
+      "additionalProperties": false,
+      "properties": {
+        "occurrence_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "original_fields": {
+          "$ref": "#/$defs/original_fields"
+        },
+        "source_instances": {
+          "items": {
+            "$ref": "#/$defs/source_instance"
+          },
+          "maxItems": 256,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "original_fields",
+        "source_instances"
+      ],
+      "type": "object"
+    },
+    "policy": {
+      "additionalProperties": false,
+      "properties": {
+        "policy_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "profile": {
+          "const": "kg-microbe-authority-category-qualification-policy/v1"
+        },
+        "protocol_id": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "registrations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "registration_id": {
+                "maxLength": 2048,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "sha256": {
+                "maxLength": 64,
+                "minLength": 64,
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "registration_id",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array"
+        },
+        "replay_implementation_sha256s": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "review_receipt_sha256s": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "scope": {
+          "const": "QUALIFICATION_CONTRACT_ONLY_NOT_NATIVE_ADMISSION"
+        }
+      },
+      "required": [
+        "profile",
+        "policy_id",
+        "scope",
+        "protocol_id",
+        "registrations",
+        "review_receipt_sha256s",
+        "replay_implementation_sha256s"
+      ],
+      "type": "object"
+    },
+    "prefix_context": {
+      "additionalProperties": false,
+      "properties": {
+        "manifest_profile": {
+          "const": "edgemech-biolink-prefix-context/v1"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "maps": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "enum": [
+                  "obo_context",
+                  "idot_context",
+                  "monarch_context",
+                  "semweb_context"
+                ]
+              },
+              "sha256": {
+                "$ref": "#/$defs/hash"
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array"
+        },
+        "prefix_policy": {
+          "const": "declared-maps-first-wins-local-override/v1"
+        },
+        "result_sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "manifest_sha256",
+        "manifest_profile",
+        "prefix_policy",
+        "maps",
+        "result_sha256"
+      ],
+      "type": "object"
+    },
+    "registration": {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/binding"
+        },
+        "coverage": {
+          "items": {
+            "$ref": "#/$defs/coverage"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array"
+        },
+        "endpoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/endpoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "explanation_authorship": {
+          "$ref": "#/$defs/review"
+        },
+        "independence": {
+          "$ref": "#/$defs/review"
+        },
+        "prefix_independence": {
+          "$ref": "#/$defs/review"
+        },
+        "prefix_origin": {
+          "$ref": "#/$defs/review"
+        },
+        "profile": {
+          "const": "kg-microbe-authority-category-witness-qualification/v1"
+        },
+        "registration_id": {
+          "$ref": "#/$defs/text"
+        },
+        "semantic_comparisons": {
+          "items": {
+            "$ref": "#/$defs/semantic_comparison"
+          },
+          "maxItems": 64,
+          "minItems": 0,
+          "type": "array"
+        },
+        "source_origin": {
+          "$ref": "#/$defs/review"
+        },
+        "status": {
+          "const": "SCOPED_REVIEW_RECORD_NOT_NATIVE_ADMISSION"
+        }
+      },
+      "required": [
+        "profile",
+        "registration_id",
+        "status",
+        "binding",
+        "source_origin",
+        "independence",
+        "explanation_authorship",
+        "prefix_origin",
+        "prefix_independence",
+        "endpoint",
+        "semantic_comparisons",
+        "coverage"
+      ],
+      "type": "object"
+    },
+    "replay": {
+      "additionalProperties": false,
+      "properties": {
+        "category_definition_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "category_facts_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "context_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "implementation_sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      },
+      "required": [
+        "implementation_sha256",
+        "category_facts_sha256",
+        "category_definition_sha256",
+        "context_sha256"
+      ],
+      "type": "object"
+    },
+    "review": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "review_receipt_sha256": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 64,
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "UNESTABLISHED",
+            "INDEPENDENTLY_REVIEWED"
+          ]
+        }
+      },
+      "required": [
+        "status",
+        "basis",
+        "review_receipt_sha256"
+      ],
+      "type": "object"
+    },
+    "semantic_comparison": {
+      "additionalProperties": false,
+      "properties": {
+        "assertion_scope": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "basis": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "category_binding_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "category_context_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "category_version": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "embedded",
+                "content_snapshot"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        "coverage_id": {
+          "$ref": "#/$defs/text"
+        },
+        "endpoint_binding_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "endpoint_context_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "endpoint_qualification_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "endpoint_version": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "embedded",
+                "content_snapshot"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        "interpretation": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "limitations": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "review_receipt_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "status": {
+          "const": "INDEPENDENTLY_REVIEWED"
+        },
+        "support": {
+          "enum": [
+            "supports",
+            "refutes",
+            "partial",
+            "context_only",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "coverage_id",
+        "status",
+        "review_receipt_sha256",
+        "basis",
+        "category_binding_sha256",
+        "endpoint_binding_sha256",
+        "endpoint_qualification_sha256",
+        "category_context_sha256",
+        "endpoint_context_sha256",
+        "category_version",
+        "endpoint_version",
+        "assertion_scope",
+        "support",
+        "interpretation",
+        "limitations"
+      ],
+      "type": "object"
+    },
+    "source": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": "biolink_prefix_category_definition"
+        },
+        "identity": {
+          "$ref": "#/$defs/text"
+        },
+        "original_generating_version": {
+          "const": "NOT_ESTABLISHED"
+        },
+        "reference": {
+          "$ref": "#/$defs/text"
+        },
+        "sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "version": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "embedded"
+            },
+            "value": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        "version_role": {
+          "const": "inspected_retained_release"
+        }
+      },
+      "required": [
+        "identity",
+        "reference",
+        "sha256",
+        "format",
+        "version",
+        "version_role",
+        "original_generating_version"
+      ],
+      "type": "object"
+    },
+    "source_instance": {
+      "additionalProperties": false,
+      "properties": {
+        "locator": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "packet",
+            "packet_input",
+            "embedded_source_text"
+          ]
+        },
+        "sha256": {
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "locator",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "text": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "pattern": "\\S",
+      "type": "string"
+    }
+  },
+  "$id": "https://w3id.org/kg-microbe/authority-category-witness-qualification/v1",
+  "$ref": "#/$defs/registration",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Separate closed offline successor,2026-12-01,issues220/228/267. Original object identity stays distinct from category. Independently expected policy binds origin, independence, authored explanation and semantic comparison of actual endpoint/category contexts.",
+  "title": "Scoped object category-fit qualification; no native admission"
+}
