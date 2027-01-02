@@ -1599,17 +1599,28 @@ def main():
     check_inputs()
     with tempfile.TemporaryDirectory(prefix="mim-owned-name-") as temporary:
         stage = Path(temporary)
+        # Only these readers require a filesystem path. All other consumers
+        # use the complete captured snapshot, including the publication checks.
+        kgm_input = checked_path(KGM_UNIFIED_TSV)
+        path_inputs = {kgm_input}
+        if not stable:
+            path_inputs.update(stamp_sources)
         frozen_paths = {}
-        for index, source in enumerate(sorted(snapshot)):
+        staged_bytes = 0
+        for index, source in enumerate(sorted(path_inputs)):
             content = snapshot[source]
             if content is not None:
                 frozen = stage / f"input-{index}{source.suffix}"
                 frozen.write_bytes(content)
                 frozen_paths[source] = frozen
+                staged_bytes += len(content)
+        captured_bytes = sum(len(content) for content in snapshot.values() if content is not None)
+        print(f"Staged {len(frozen_paths)} path inputs, {staged_bytes} of {captured_bytes} captured bytes",
+              file=sys.stderr)
         residual_bytes = snapshot[checked_path(RESIDUAL_JSON)]
         residual = ({d["source_file"]: d for d in json.loads(residual_bytes).get("decisions", [])}
                     if residual_bytes is not None else {})
-        kgm_frozen = frozen_paths.get(checked_path(KGM_UNIFIED_TSV))
+        kgm_frozen = frozen_paths.get(kgm_input)
         kgm_sources = load_kgm_source_index(kgm_frozen) if kgm_frozen else {}
         kgm_labels = load_kgm_labels(kgm_frozen) if kgm_frozen else {}
         if kgm_frozen is None:

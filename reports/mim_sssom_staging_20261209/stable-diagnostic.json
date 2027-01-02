@@ -1,0 +1,32 @@
+{
+  "comparison_footprint": {
+    "captured_bytes": 23813128,
+    "captured_paths": 2177,
+    "kg_source_sha256": "f1314a41ede9b143c595399ada5178e52306364e69b467810cf71e7cdc4be23d",
+    "present_files": 2176,
+    "stable_path_input_bytes": 13377975
+  },
+  "comparison_manifest_sha256": "4726d7c85872649d1302e63b697486697b26ca138f483192bcea6836a7511580",
+  "emitted_rows": 2300,
+  "footprint": {
+    "captured_bytes": 23812528,
+    "captured_paths": 2177,
+    "kg_source_sha256": "f1314a41ede9b143c595399ada5178e52306364e69b467810cf71e7cdc4be23d",
+    "present_files": 2176,
+    "stable_path_input_bytes": 13377975
+  },
+  "manifest_sha256": "a48fffcc1e71d02ecafd3a29112ee45cb6643fc467837f50161ff1b0e0e72dc1",
+  "stable_owners": 2144,
+  "verified_artifacts": [
+    {
+      "path": "candidate.sssom.tsv",
+      "role": "sssom",
+      "sha256": "c67e2215182841083ab16d42ca2ebd0fa71955da37e4537d29833fdc44ec7911"
+    },
+    {
+      "path": "suppressed_aliases.tsv",
+      "role": "suppressed_aliases",
+      "sha256": "853c9366c56d606a216e9760ff755560afd84bdca8a5f61e14944d00dcd39f59"
+    }
+  ]
+}
