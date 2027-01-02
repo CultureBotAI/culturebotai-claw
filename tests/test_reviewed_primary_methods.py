@@ -172,7 +172,8 @@ def test_comment_scope_cannot_overwrite_existing_chemical_caveat(tmp_path):
         enrollment.apply_owner(subject, tmp_path / "owner.yaml", [original])
 
 
-def test_mixed_index_routes_scopes_by_subject_in_either_order():
+@pytest.mark.parametrize("version", [2, 3])
+def test_mixed_index_routes_scopes_by_subject_in_either_order(version):
     entries = {}
     items = []
     for subject, scope, digest in (("MIM:0000001", API.COMMENT_SCOPE, "a" * 64),
@@ -181,7 +182,7 @@ def test_mixed_index_routes_scopes_by_subject_in_either_order():
         entries[subject] = SimpleNamespace(correction_scope=scope, owner_path=path, generated_sha256=digest)
         items.append({"subject_id": subject, "correction_scope": scope, "owner": {"path": path},
                       "generated_row_sha256": digest})
-    index = json.dumps({"schema_version": 2, "entries": list(reversed(items))}).encode()
+    index = json.dumps({"schema_version": version, "entries": list(reversed(items))}).encode()
     assert API._index_scopes(index, entries) == {"MIM:0000001": API.COMMENT_SCOPE,
                                                  "MIM:0000002": API.METHOD_SCOPE}
 
