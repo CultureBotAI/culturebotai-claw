@@ -44,8 +44,8 @@ EXPECTED_PROFILES = {
     ),
     "aimech": (
         "src/aimech",
-        ("src/aimech/schema/aimech.yaml",),
-        ("data/aio/*.yaml",),
+        ("src/aimech/schema/aimech.yaml", "src/aimech/schema/curated_concept.yaml"),
+        ("data/aio/*.yaml", "data/curated/*.yaml"),
     ),
     "cmmmech": (
         "src/cmmmech",

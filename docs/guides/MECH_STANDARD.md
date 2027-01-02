@@ -78,12 +78,12 @@ or `disabled`/`not_applicable` *with a reason* — rather than simply not have i
 |---|---|---|
 | `audit-writers` — every YAML-writing script declares dry-run/validate/history behaviour | 4/5 | Now shared as `kg-microbe-writers audit`, declared per Mech through the `writer_audit` capability. The four per-repo copies are still in place; removing them is #132 Phase 7's remaining work. |
 | ID↔label correspondence checking | 4/5 workflow; vendored script in 5/5 | |
-| `vendored-sync` — verify vendored artifacts against claw's pin | 4/5 | Absent in PTM, which also carries the most drift |
+| Dedicated `vendored-sync.yaml` | 4/5 | ProteinTraitsMech ran the same check in `history-and-vendored.yaml`. |
 | QC dashboard (`gen-qc-dashboard`) | 4/5 | |
 | Discussion export (`gen-discussions-data`) | 4/5 | |
 | Knowledge-gap scan | 4/5 | |
 | Research providers / Edison capture | 4/5 | `_edison_capture.py` vendored byte-identical where present |
-| A generated site published from the repository | 3/5 build in CI; 4/7 track HTML | |
+| Pages deployment with `actions/deploy-pages` | 4/5 | MediaIngredientMech and CommunityMech uploaded their tracked `docs/` directories. |
 | `mypy` | 2/5 | Genuinely optional today |
 | Declared source catalogue (`download.yaml`) | 2/5 enabled | |
 | Page size/count budgets | 1/5 | Only PTM; tracked as claw#230 |
@@ -130,7 +130,7 @@ the established five do, and should propagate **inward**:
 single `scripts/run_qc.py` — lint, docs statistics, provenance, tests,
 closed-schema validation, corpus reproduction, site, corpus report — so a
 passing local run and a passing CI run mean the same thing by construction. The
-established five spread the same work across 4–12 workflow files, where local
+established five spread the same work across 4–14 workflow files, where local
 and CI can and do diverge. This is the direction claw's Phase 5 thin-caller work
 is independently converging on.
 
@@ -190,13 +190,18 @@ In dependency order, because each step makes the next enforceable:
 ---
 
 *Derived 2026-08-30 from the five established Mechs at their then-current
-`main`, and re-checked 2026-08-31. The counts are reproducible: they come from
-each repository's tracked files, `justfile` recipes, `.github/workflows/`, and
-claw's `vendored_artifacts.json`.*
+`main`, and re-checked 2026-08-31.*
 
-*They are also prose, and prose about other repositories rots — the one-day
-re-check already moved two of them (workflow count 46 → 48, skill files 14–31 →
-14–27) because MediaIngredientMech gained workflows and lost a skill.*
+The [31 August survey](mech_standard_20260831.tsv) uses the last first-parent
+commit on each repository's `main` by the end of that day in UTC. It lists
+workflow filenames, skill file counts, shared schema digests and the two
+recipes checked. The deployment count includes each repository whose workflows
+call `actions/deploy-pages`, whether it builds HTML in CI or uploads files
+already in Git.
+
+The re-check changed the workflow total from 46 to 48 and the skill file
+range from 14–31 to 14–27. The tests compare the dated figures with the
+survey so later repository changes cannot invalidate that comparison.
 
 Run `uv run python -m scripts.check_mech_standard_counts` to print the five
 local `origin/main` revisions and their counts. Every named checkout must be

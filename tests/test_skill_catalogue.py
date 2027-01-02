@@ -238,6 +238,13 @@ def _rendered() -> list[tuple[str, str, str]]:
 _CASES = [pytest.param(*case, id=f"{case[0]}-{case[1]}") for case in _rendered()]
 
 
+@pytest.mark.parametrize("skill", ["review-open-issues", "evolve-mech-workflow"])
+def test_aimech_adapters_describe_both_record_families(skill):
+    adapter = render_adapter(canonical_text(skill), "aimech")
+    assert "`data/aio/*.yaml`, `data/curated/*.yaml`" in adapter
+    assert "`src/aimech/schema/aimech.yaml`, `src/aimech/schema/curated_concept.yaml`" in adapter
+
+
 def test_there_is_something_to_render():
     """Guards every parametrization below: an empty list would pass silently."""
     assert len(_rendered()) >= 5

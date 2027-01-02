@@ -1803,10 +1803,12 @@ mechs:
       knowledge_gap_scan:
         status: disabled
         reason: >-
-          Records carry Discussions. NaturalProductMech#1269 tracks the
-          read-only scan decision. Check record identifiers and saved results
-          against the native census and define the scan window before adding
-          this repository to the workflow.
+          The offline check for NaturalProductMech#1269 preserved record
+          identifiers and matched the native Discussion census. A shared
+          scan still needs conf/kgscan_config.yaml and a knowledge-gap-scan
+          recipe. Scheduling requires separate review.
+        reason_claims:
+          absent: ["conf/kgscan_config.yaml"]
       vendored_sync:
         status: enabled
       corpus_statistics:
@@ -2633,15 +2635,17 @@ mechs:
     package_path: src/aimech
     schema_paths:
       - src/aimech/schema/aimech.yaml
+      - src/aimech/schema/curated_concept.yaml
     record_globs:
       - data/aio/*.yaml
+      - data/curated/*.yaml
     vendored_role: consumer
     serialization:
       verified: false
       reason: >-
-        AIO records are generated from pinned OBO JSON. Preserve native seeding
-        and reproduction; shared round-trip serialization is not an authoring
-        contract for generated records.
+        Keep native seeding and reproduction for AIO records generated from
+        pinned OBO JSON. Curated concepts have their own native authoring
+        path. Shared serialization is unverified for both.
     capabilities:
       taxon_links:
         status: not_applicable
@@ -2689,10 +2693,13 @@ mechs:
       schema_sync:
         status: disabled
         reason: >-
-          src/aimech/schema/aimech.yaml defines AIConcept, but shared datamodel
-          generation and schema regeneration adapters have not been verified.
+          src/aimech/schema/aimech.yaml defines AIConcept and
+          src/aimech/schema/curated_concept.yaml defines CuratedAIConcept.
+          Shared generation adapters remain unverified for both schemas.
         reason_claims:
-          present: ["src/aimech/schema/aimech.yaml"]
+          present:
+            - "src/aimech/schema/aimech.yaml"
+            - "src/aimech/schema/curated_concept.yaml"
       # General eligibility does not assert installed local coordination hooks.
       release_management:
         status: enabled

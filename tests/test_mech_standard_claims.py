@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 import subprocess
@@ -22,18 +23,6 @@ EXCLUDED = ("AntibioticMech", "CellStructureMech")
 # adjacent to a dot on either side disqualifies the match -- found by this
 # guard's own first run, which read "so 1.3/1.4" as three-out-of-one.
 _FRACTION = re.compile(r"(?<![\d.])(\d+)/(\d+)(?![\d.])")
-
-# Counts deliberately taken over a set other than the derivation five, each
-# with the reason. A ledger rather than a widened rule: the entry records that
-# the number is unverified, where a permissive regex would just hide it.
-OTHER_SCOPE: dict[str, str] = {
-    "4/7": (
-        "counts repositories that commit HTML, over the seven Mechs that "
-        "existed when it was written. The document never names that set, and "
-        "HabitatMech has since begun publishing, so both parts are unverified "
-        "(#278)."
-    ),
-}
 
 
 def _text() -> str:
@@ -69,8 +58,7 @@ def test_every_fraction_is_out_of_the_derivation_size():
         for numerator, denominator in _FRACTION.findall(line):
             fraction = f"{numerator}/{denominator}"
             if int(denominator) != size:
-                if fraction not in OTHER_SCOPE:
-                    wrong.append(f"{line_number}: {fraction}")
+                wrong.append(f"{line_number}: {fraction}")
             elif int(numerator) > int(denominator):
                 wrong.append(f"{line_number}: {numerator}/{denominator} exceeds the set")
     assert not wrong, (
@@ -117,15 +105,56 @@ def test_the_standard_records_that_its_counts_rot():
     )
 
 
-def test_every_other_scope_entry_is_still_in_the_document():
-    """The ledger shrinks only. When a count is corrected or removed, this
-    fails and the entry comes out, rather than a stale exemption outliving the
-    claim it was written for."""
+def _survey():
+    # Compare dated prose with the recorded trees, never with a moving checkout.
+    with STANDARD.with_name("mech_standard_20260831.tsv").open(encoding="utf-8") as source:
+        rows = list(csv.DictReader(source, delimiter="\t"))
+    assert [row["repository"] for row in rows] == list(DERIVED_FROM)
+    assert all(re.fullmatch("[0-9a-f]{40}", row["revision"]) for row in rows)
+    return rows
+
+
+def test_dated_workflow_and_skill_counts():
+    rows = _survey()
+    body = " ".join(_text().split())
+    counts = [len(row["workflows"].split(",")) for row in rows]
+    disabled = sum(int(row["persist_false_workflows"]) for row in rows)
+    skills = [int(row["skill_files"]) for row in rows]
+    assert f"**{disabled} of {sum(counts)} workflows" in body
+    assert f", {min(skills)}–{max(skills)} skill files each" in body
+    assert f" {min(counts)}–{max(counts)} workflow files" in body
+
+
+def test_vendored_job_and_pages_counts():
+    rows = _survey()
     body = _text()
-    stale = [fraction for fraction in OTHER_SCOPE if fraction not in body]
-    assert not stale, (
-        f"these are exempted but no longer appear in the standard: {stale}"
-    )
+    dedicated = sum(row["vendored_job"] == "vendored-sync.yaml" for row in rows)
+    deployments = sum(bool(row["pages_deploy"]) for row in rows)
+    for row in rows:
+        assert row["vendored_job"] in row["workflows"].split(",")
+        if row["pages_deploy"]:
+            assert row["pages_deploy"] in row["workflows"].split(",")
+        if row["vendored_job"] != "vendored-sync.yaml":
+            assert f'`{row["vendored_job"]}`' in body
+    assert f"`vendored-sync.yaml` | {dedicated}/{len(rows)} |" in body
+    assert f"`actions/deploy-pages` | {deployments}/{len(rows)} |" in body
+
+
+def test_dated_schema_recipe_and_validation_claims():
+    rows = _survey()
+    body = _text()
+    workflows = [set(row["workflows"].split(",")) for row in rows]
+    common = set.intersection(*workflows)
+    assert common == {"validate-strict.yaml"}
+    assert "`validate-strict.yaml` is the **only** workflow filename" in body
+    for recipe, section in (("default", "1.6"), ("new-history", "1.5")):
+        count = sum(recipe in row["recipes"].split(",") for row in rows)
+        line = next(line for line in body.splitlines() if line.startswith(f"| {section} |"))
+        assert f"`{recipe}`" in line and f"| {count}/{len(rows)}" in line
+    for schema, key in (("mech_shared", "shared_md5"), ("history", "history_md5")):
+        (digest,) = {row[key] for row in rows}
+        line = next(line for line in body.splitlines() if f"`schema/{schema}.yaml`" in line)
+        assert f"{len(rows)}/{len(rows)}, md5 `{digest[:8]}…`" in line
 
 
 def _publish(root):

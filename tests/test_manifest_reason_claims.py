@@ -174,6 +174,7 @@ def test_the_reasons_that_make_checkable_claims_are_the_ones_declared():
         "mediaingredientmech.source_queue",
         "naturalproductmech.curation_history",
         "naturalproductmech.deep_research",
+        "naturalproductmech.knowledge_gap_scan",
         "naturalproductmech.metpo_proposal",
         "naturalproductmech.page_budgets",
         "naturalproductmech.source_catalogue",

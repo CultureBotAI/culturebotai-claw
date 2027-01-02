@@ -741,6 +741,7 @@ def render_html(title: str, points: list[dict], total: int) -> str:
 <style>body{{font:16px system-ui;margin:2rem;color:#17252e}}canvas{{width:100%;height:55vh;
 border:1px solid #bbc9cc}}a{{color:#165b80}}#detail{{min-height:3em}}
 #matches{{columns:2;padding-left:1.3rem}}#matches li{{padding:.2rem;break-inside:avoid}}
+#matches a, #detail a{{overflow-wrap:anywhere}}
 @media(max-width:600px){{body{{margin:1rem}}#matches{{columns:1}}}}</style>
 <h1>{html.escape(title)}</h1><p>Showing {len(points):,} of {total:,} input records.
 PaCMAP positions summarize similarity between record descriptions.</p>
@@ -805,6 +806,12 @@ c.addEventListener('click',event=>{{
 const nearest=nearestPoint(event);
 if(nearest){{detail.textContent='';const a=document.createElement('a');a.href='../'+nearest.page;
 a.textContent=nearest.label+' ('+nearest.identifier+')';detail.append(a);}}}});
+const selectionPrompt=detail.textContent;
+search.addEventListener('input',()=>{{detail.textContent=selectionPrompt;}});
+window.addEventListener('pageshow',()=>requestAnimationFrame(()=>{{
+  draw();
+  if(search.value&&document.activeElement===document.body)search.focus({{preventScroll:true}});
+}}));
 search.addEventListener('input',draw);window.addEventListener('resize',draw);draw();
 </script></html>"""
 
