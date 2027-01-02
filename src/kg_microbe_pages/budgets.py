@@ -33,6 +33,7 @@ from typing import Any, Mapping
 __all__ = [
     "BudgetError",
     "GroupBudget",
+    "NativeBudgetCheck",
     "SiteBudgets",
     "audit",
     "load_budgets",
@@ -44,6 +45,10 @@ _SCALAR_METRICS = ("site_total_bytes", "generated_file_count")
 
 class BudgetError(RuntimeError):
     """The budget declaration could not be read."""
+
+
+class NativeBudgetCheck(BudgetError):
+    """The repository owns this format and supplies its own size check."""
 
 
 @dataclass(frozen=True)
@@ -67,31 +72,53 @@ class SiteBudgets:
 
 def load_budgets(path: Path) -> SiteBudgets:
     """Read a budget file, refusing anything it cannot act on."""
+    path = Path(path)
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise BudgetError(f"cannot read budgets {path}: {exc}") from exc
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise BudgetError(f"{path} is not valid JSON: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise BudgetError(f"{path} must be a JSON object")
+    if not isinstance(raw, dict) or not raw:
+        raise BudgetError(f"{path} must be a non-empty JSON object")
+
+    # Recognise only the complete flat layout and an actual repository checker.
+    # A stray metric, missing limit or bad value must remain an error. Never run
+    # code from another checkout during a fleet status read.
+    native_keys = {"site_total_bytes", "site_file_count"}
+    for limits in _LEGACY_GROUPS.values():
+        native_keys.update(limits)
+    checker = Path("scripts/audit_pages_size.py")
+    if (
+        path.parts[-2:] == ("conf", "pages_budgets.json")
+        and set(raw) == native_keys
+        and (path.parent.parent / checker).is_file()
+    ):
+        for name, limit in raw.items():
+            if _optional_int(limit, path, name) is None:
+                raise BudgetError(f"{path}: {name} limit must be an integer")
+        raise NativeBudgetCheck(
+            f"This repository uses {checker} for its own limits. Claw has not measured the site."
+        )
 
     unknown = set(raw) - set(_SCALAR_METRICS) - {"min_files", "groups"}
     if unknown:
         raise BudgetError(
-            f"{path} has unknown keys: {', '.join(sorted(unknown))}. A budget "
-            f"nothing reads is a limit nobody is holding to."
+            f"{path} has unknown keys for the shared format: {', '.join(sorted(unknown))}."
             + _conversion_hint(unknown)
         )
 
     groups: list[GroupBudget] = []
-    for name, spec in (raw.get("groups") or {}).items():
+    specs = raw.get("groups", {})
+    if not isinstance(specs, dict):
+        raise BudgetError(f"{path}: groups must be an object")
+    for name, spec in specs.items():
         if not isinstance(spec, dict):
             raise BudgetError(f"{path}: group {name!r} must be an object")
         extra = set(spec) - {"glob", "total_bytes", "largest_bytes", "min_files"}
         if extra:
             raise BudgetError(f"{path}: group {name!r} has unknown keys {sorted(extra)}")
-        if not spec.get("glob"):
+        if not isinstance(spec.get("glob"), str) or not spec["glob"].strip():
             raise BudgetError(f"{path}: group {name!r} must name a glob")
         groups.append(
             GroupBudget(
@@ -116,11 +143,8 @@ def load_budgets(path: Path) -> SiteBudgets:
     )
 
 
-# The flat keys ProteinTraitsMech's own budget file uses. They named its two
-# groups in the metric name -- `largest_browse_shard_bytes` -- which is why no
-# other repository could use that file's schema. Recognising them is not
-# accepting them: two ways to say one thing is the duplication this phase
-# removes. It is so the migration reads as mechanical rather than as a rewrite.
+# ProteinTraitsMech writes each group into the metric name. Keep the same
+# definitions for recognising its complete file and explaining partial matches.
 _LEGACY_GROUPS = {
     "browse_index": ("browse_index_total_bytes", "largest_browse_shard_bytes"),
     "detail": ("detail_total_bytes", "largest_detail_bucket_bytes"),

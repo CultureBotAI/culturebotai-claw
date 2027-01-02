@@ -36,7 +36,7 @@ from pathlib import Path
 AA_NORMAL_TEXT = 4.5
 
 _HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
-_DECL = re.compile(r"(--[\w-]+)\s*:\s*([^;]+);")
+_DECL = re.compile(r"(--[\w-]+)\s*:\s*([^;]+)(?:;|$)")
 
 # The pairings that describe where text is actually painted. Each is
 # (foreground token, background token, what it describes).
@@ -102,6 +102,11 @@ class ContrastFinding:
     theme: str
     detail: str
 
+    @property
+    def is_note(self) -> bool:
+        """Only a measured failure establishes insufficient contrast."""
+        return self.code in {"NO_TOKEN_BLOCK", "UNEXAMINED_FOREGROUND", "UNJUDGEABLE_VALUE"}
+
     def __str__(self) -> str:
         return f"{self.stylesheet}: {self.theme}: {self.code}: {self.detail}"
 
@@ -157,6 +162,10 @@ def _block(css: str, pattern: str) -> dict[str, str] | None:
 
 _ALIAS = re.compile(r"^var\(\s*(--[\w-]+)\s*\)$")
 
+# Split the two arms without splitting commas inside a colour function.
+_ARM = r"((?:[^(),]|\([^()]*\))+)"
+_LIGHT_DARK = re.compile(rf"light-dark\({_ARM},{_ARM}\)", re.IGNORECASE)
+
 # A token may alias another rather than state a colour. CellStructureMech
 # declares `--fg: var(--ink)` and `--bg: var(--card)`, so a resolver that reads
 # only literals judged neither -- and reported the stylesheet clean by
@@ -164,7 +173,9 @@ _ALIAS = re.compile(r"^var\(\s*(--[\w-]+)\s*\)$")
 _MAX_ALIAS_DEPTH = 8
 
 
-def resolve(tokens: dict[str, str], name: str, base: dict[str, str]) -> str | None:
+def resolve(
+    tokens: dict[str, str], name: str, base: dict[str, str], *, dark: bool = False
+) -> str | None:
     """A token's literal colour, following aliases and falling back to light.
 
     A dark block redefines only what changes, so an unredefined token keeps its
@@ -186,6 +197,8 @@ def resolve(tokens: dict[str, str], name: str, base: dict[str, str]) -> str | No
         if value is None:
             return None
         value = value.strip()
+        if choice := _LIGHT_DARK.fullmatch(value):
+            value = choice.group(2 if dark else 1).strip()
         if _HEX.match(value):
             return value
         alias = _ALIAS.match(value)
@@ -202,9 +215,13 @@ def check_stylesheet(
     pairings: tuple[tuple[str, str, str], ...] = PAIRINGS,
 ) -> list[ContrastFinding]:
     """Every declared theme's text pairings, judged against `minimum`."""
-    css = path.read_text(encoding="utf-8")
+    css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
     light = _block(css, THEMES[0][1])
     if light is None:
+        # A layout sheet using currentColor shares the surrounding page's ink.
+        inks = re.findall(r"(?<![\w-])color\s*:\s*([^;}]+)", css, re.IGNORECASE)
+        if all(ink.strip().lower() in {"inherit", "currentcolor", "unset"} for ink in inks):
+            return []
         return [
             ContrastFinding(
                 "NO_TOKEN_BLOCK", path.name, "light",
@@ -231,34 +248,30 @@ def check_stylesheet(
         for token in unexamined
     )
 
-    for theme, pattern in THEMES:
-        tokens = light if theme == "light" else _block(css, pattern)
-        if tokens is None:
-            continue
+    themes = {"light": light}
+    for theme, pattern in THEMES[1:]:
+        if (tokens := _block(css, pattern)) is not None:
+            themes[theme] = tokens
+    # light-dark() can supply the whole dark palette without a second :root.
+    if len(themes) == 1 and any(_LIGHT_DARK.fullmatch(v) for v in light.values()):
+        themes["dark (light-dark)"] = light
+
+    for theme, tokens in themes.items():
+        dark = theme != "light"
         for fg_name, bg_name, description in pairings:
-            fg = resolve(tokens, fg_name, light)
-            bg = resolve(tokens, bg_name, light)
+            if any(name not in tokens and name not in light for name in (fg_name, bg_name)):
+                continue
+            fg = resolve(tokens, fg_name, light, dark=dark)
+            bg = resolve(tokens, bg_name, light, dark=dark)
             if fg is None or bg is None:
-                # Declared in the table and skipped anyway, because a value is
-                # absent or is not a literal colour -- `rgb(23 32 42 / .94)`
-                # cannot be judged without the backdrop it is composited over.
-                # Silently continuing here would let a named pairing look
-                # examined while never running, which is the same silence
-                # UNEXAMINED_FOREGROUND exists to break.
-                declared = [
-                    name
-                    for name, value in ((fg_name, fg), (bg_name, bg))
-                    if value is None and (tokens.get(name) or light.get(name))
-                ]
-                if declared:
-                    findings.append(
-                        ContrastFinding(
-                            "UNJUDGEABLE_VALUE", path.name, theme,
-                            f"{description}: {', '.join(declared)} is declared "
-                            f"but is not a literal colour, so this pairing is "
-                            f"never judged",
-                        )
+                unresolved = [name for name, value in ((fg_name, fg), (bg_name, bg)) if value is None]
+                findings.append(
+                    ContrastFinding(
+                        "UNJUDGEABLE_VALUE", path.name, theme,
+                        f"{description}: cannot resolve {', '.join(unresolved)} "
+                        f"for {fg_name} on {bg_name}",
                     )
+                )
                 continue
             ratio = contrast_ratio(fg, bg)
             if ratio < minimum:
