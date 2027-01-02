@@ -387,6 +387,74 @@ def test_stage1_inventory_pending_freshness_and_parent_2_0_prs(tmp_path):
     assert row(document)["stage1_budget_state"]["state"] == "not_started"
 
 
+@pytest.mark.parametrize("version", ["2.0.0", "2.1.0"])
+def test_live_triage_clock_survives_restart_without_reset_or_private_group_names(tmp_path, monkeypatch, version):
+    from kg_microbe_workflows.issue_triage import POLICY
+
+    root = make_runtime(tmp_path)
+    ledger = make_ledger(tmp_path, root, version=version, stage=1, actions={},
+                         issue_scope=issue_scope(), pr_scope=pr_scope() if version == "2.1.0" else None)
+    ledger["workflow"]["effective"]["issue_triage_policy"] = POLICY
+    repin(ledger)
+    save(root, KEY, ledger)
+    config = json.loads((root / "config.json").read_text())
+    config.update(runtime_dir=str(root), port_pressure={"mode": "off"})
+    config["targets"][0]["default_branch"] = "main"
+    monkeypatch.setattr(supervisor.time, "time", lambda: datetime.fromisoformat(SEEN).timestamp())
+    monkeypatch.setattr(supervisor, "now", lambda: SEEN)
+    path = root / KEY / "ledger.json"
+
+    def tick(selection, **changes):
+        # Each observer starts with only the previous sweep's files.
+        instance = supervisor.Supervisor(config, native=SimpleNamespace(), notifier=SimpleNamespace(),
+                                         runner=lambda *_a, **_kw: pytest.fail("no external commands"))
+        monkeypatch.setattr(instance, "observe", lambda *_a, **_kw: {"ready": False, "observed_at": SEEN})
+        monkeypatch.setattr(instance, "baseline", lambda *_: None)
+        monkeypatch.setattr(instance, "durability", lambda *_: durability())
+        progress = {key: ledger[key] for key in ("run_id", "repository_key", "stage", "cycle")}
+        progress.update(goal_identity=ledger["adopted_goal"], updated_at=SEEN, phase="working")
+        if selection is not None:
+            progress["deferred_budget"] = selection
+        progress.update(changes)
+        write(root / KEY / "progress.json", progress)
+        instance.sweep(apply=False)
+        assert "private-group" not in (root / "dashboard.json").read_text()
+        before = path.read_bytes()
+        document, _ = export(root)
+        assert path.read_bytes() == before and "private-group" not in json.dumps(document)
+        return row(document)["stage1_budget_state"]
+
+    start = "2026-11-30T05:00:00Z"
+    one = {"started_at": start, "selected_group_ids": ["private-group-a"]}
+    assert tick(one, cycle=99)["state"] == "unobservable"
+    assert tick(one, updated_at=OLD.replace("2026-11-30", "2026-11-27"))["state"] == "unobservable"
+    assert tick(dict(one, started_at="2026-11-30T05:06:00Z"))["state"] == "unobservable"
+    empty = tick({"selected_group_ids": []})
+    first = tick(one)
+    assert first == {"state": "active", "selected_group_count": 1, "limit_seconds": 14400,
+                     "started_at": "2026-11-30T05:00:00+00:00", "ended_at": None,
+                     "elapsed_seconds": 600, "remaining_seconds": 13800}
+    assert empty["state"] == "not_started" and empty["started_at"] is None
+    assert tick(None) == first
+    assert tick(dict(one, started_at="2026-11-30T05:04:00Z")) == first
+    assert tick(dict(one, selected_group_ids=["changed"])) == first
+    two = dict(one, selected_group_ids=["private-group-a", "private-group-b"])
+    assert tick(two) == dict(first, selected_group_count=2)
+    assert tick(dict(two, selected_group_ids=["a", "b", "c"])) == dict(first, selected_group_count=2)
+    saved = json.loads(path.read_text())
+    assert saved["deferred_budget"]["selected_group_ids"] == two["selected_group_ids"]
+    later, _ = export(root, now="2026-11-30T09:01:00+00:00")
+    expired = row(later)["stage1_budget_state"]
+    assert expired["elapsed_seconds"] == 14460 and expired["remaining_seconds"] == 0
+    saved["adopted_goal"] = {"conversation_id": "other"}
+    save(root, KEY, saved)
+    assert row(export(root)[0])["stage1_budget_state"]["state"] == "unobservable"
+    saved["adopted_goal"] = ledger["adopted_goal"]
+    saved["deferred_budget"] = {"malformed": True}
+    save(root, KEY, saved)
+    assert tick(two)["state"] == "unobservable"
+
+
 def test_budget_comes_from_verified_closure_never_completion_json(tmp_path):
     root = make_runtime(tmp_path, keys=(KEY, OTHER))
     make_ledger(tmp_path, root, KEY, stage=2, cycle=2, completed_stages=[

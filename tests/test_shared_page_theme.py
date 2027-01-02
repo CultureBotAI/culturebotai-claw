@@ -149,10 +149,20 @@ def test_the_page_follows_a_saved_choice_and_the_toggle_persists_it(tmp_path, pa
 
 
 @pytest.mark.parametrize("page", PAGES)
-def test_without_options_the_light_page_draws_what_it_drew_before(tmp_path, page):
+def test_without_options_the_light_page_keeps_the_default_palette(tmp_path, page):
     text = PAGES[page](tmp_path).read_text()
-    assert _block(text, LIGHT) == BEFORE_668[page]
+    expected = BEFORE_668[page]
+    if page == "discussions":
+        expected = {**expected, "--accent": "#187b49"}  # #674 darkens links on white.
+    assert _block(text, LIGHT) == expected
     assert "<footer" not in text
+
+
+def test_default_discussion_links_meet_aa_on_the_page_and_cards(tmp_path):
+    path = _discussions(tmp_path)
+    for tokens in _tokens(path.read_text()):
+        assert {"--accent", "--page", "--card"} <= tokens.keys()
+    assert check_stylesheet(path, pairings=PAIRINGS["discussions"]) == []
 
 
 @pytest.mark.parametrize("page", PAGES)

@@ -261,6 +261,16 @@ verification can lengthen a sweep. `heartbeat.json` includes sweep progress;
 `dashboard.md` summarizes all targets. Per-repository directories contain
 `status.json`, `ledger.json`, receipts, and optional agent progress.
 
+Every supervisor writes `claw-session.json` beside its own `dashboard.json`.
+Set `claw_session` in that run's config to supply a role, host label and task,
+for example `{"role": "review", "host_label": "example-host", "task": "Review queue"}`.
+Defaults are `supervisor`, `unknown` and `Supervise configured goals`. The
+repository keys come from the configured targets. The report path is relative
+to the runtime. Local readers can call `read_claw_session(runtime)`. Missing,
+invalid, stopped, future or stale observations return `None` (unknown). The
+default freshness window is 300 seconds for both file and heartbeat. This
+local summary grants no permission to send input or take over a session.
+
 Stop with SIGTERM or create `STOP` inside `runtime_dir`. Remove `STOP` only when
 intentionally resuming. Restart the same run with the same config and ledger:
 durable reserved/sent/uncertain actions suppress duplicate sends. Do not delete
@@ -358,9 +368,11 @@ pressure scan remains a fallback; both paths share their limits and failure
 latch. A report-mode boundary reports and holds instead of sending input.
 Existing configurations keep this guard off.
 
-Blocked progress requires operator assessment. At most three closure-repair
-messages are allowed per stage, each after new native progress and the minimum
-delay. An explicit current agent `blocked`/`prerequisite_blocked`/
+Blocked progress requires operator assessment. Each cycle and stage allows
+three missing-receipt reminders separately from three verifier corrections.
+A previously unsent reason can receive one final correction after those three.
+The same receipt hash and reason never earn another correction. Each delivery
+requires new native progress and the minimum delay. An explicit current agent `blocked`/`prerequisite_blocked`/
 `requires_intervention` progress report stops these repairs.
 
 ## Exporting cycle status
@@ -413,8 +425,8 @@ stage is mandatory (derived from its key, never its number), applicability, the
 supervisor and latest-tick phase with hold reasons, the portable
 `effective_profile_hash` beside the host-dependent `workflow_sha256` pin, the
 open-PR limit (a frozen stage-1 value wins over the manifest), stage-1
-inventory counts, the stage-1 budget (`unobservable` while stage 1 is active,
-since no runtime owner records it), closure obligations split into remote and
+inventory counts, the stage-1 budget (elapsed and remaining seconds when
+`active`, `unobservable` without a current selection report), closure obligations split into remote and
 per-host local steps, revision heads and `observed_at`. Local steps are
 `unknown`/`host_unobserved` whenever the supervisor heartbeat is missing, older
 than `--max-age-seconds` or dated more than 60 seconds in the future; whenever
@@ -437,7 +449,7 @@ only the code. A code of `none` does not establish readiness.
 |---|---|---|
 | `decide()` | `native execution is busy` | `agent_busy` |
 | `decide()` | `busy, background, or queued terminal state` | `agent_busy` |
-| `repair_decision()` | `review incomplete, has findings, or does not cover final head` | `none` |
+| `repair_decision()` | `review.remaining_findings must be 0 (found 1)` | `none` |
 
 `latest_tick` is the supervisor's `status.json` tick. Each sweep saves the ledger
 with a new `last_observed_at`, scans session durability and only then rewrites
@@ -551,7 +563,10 @@ at the verified final head and bound in `goal_outputs`.
 `status.json` includes a scope-bound `receipt_template` and the paths to the
 effective workflow and evidence schema. Start from that template rather than
 copying cycle or workflow hashes from an older receipt. Its placeholders are
-not completion claims.
+not completion claims. The adjacent `receipt_contract` lists accepted literals and
+an issue example. Replace its number and fix SHA with verified values. Relative
+artifact paths resolve from the repository root. Use absolute paths for files
+in this repository's runtime directory.
 
 ```json
 {
@@ -607,7 +622,17 @@ save reviewed severity/reasons, stable groups, plans, dispositions and the
 shared four-hour budget in the structured issue_triage evidence. A critical or
 high blocker retains its prerequisite and prevents goal closure. The budget
 starts only after critical/high work is resolved, is shared across both
-workers, and cannot reset for a second group or another worker. Stage-1 work
+workers, and cannot reset for a second group or another worker.
+
+At first selection include `"deferred_budget": {"selected_group_ids": ["group-a"],
+"started_at": "2026-11-30T05:00:00Z"}` in the matching `progress.json`. Use the
+actual selection time and append any second group without changing the start.
+An explicit empty list without a start means no group yet. The supervisor saves
+this observation across restarts. Only counts and times reach cycle status.
+Remaining time stops at zero. Verified closure evidence still determines the
+final budget independently of progress.
+
+Stage-1 work
 does not alter the current cycle's later review-findings or infrastructure
 policy. See the [contract](MECH_WORKFLOW_CONTRACT.md) and the stage's
 triage-and-resolve-issues skill for selection and label rules.

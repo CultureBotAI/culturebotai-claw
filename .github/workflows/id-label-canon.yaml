@@ -30,17 +30,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
         with:
           python-version: "3.13"
-      - name: Install test dependencies
-        run: python -m pip install --upgrade pip pytest oaklib
+      - name: Install locked test dependencies
+        run: uv sync --locked --extra dev
       - name: Smoke-test real OAK import
-        run: python -c "from oaklib import get_adapter; assert callable(get_adapter)"
+        run: uv run --locked --extra dev python -c "from oaklib import get_adapter; assert callable(get_adapter)"
       - name: Run canonical ID-label behavioral tests
         working-directory: src/kg_microbe_governance/artifacts
         run: |
-          python -m pytest -q \
+          uv run --locked --extra dev python -m pytest -q \
             tests/test_id_label_empty_adapter.py \
             tests/test_id_label_unknown_prefix.py \
             tests/test_id_label_plausibility.py

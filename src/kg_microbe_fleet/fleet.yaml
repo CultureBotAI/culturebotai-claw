@@ -236,6 +236,9 @@ capability_catalogue:
       # of what it publishes (#238).
       published_root:
         type: string
+      # Project URL prefix, default /<GitHub repository name>/. Use / for a root site.
+      base_path:
+        type: string
       allowed_hosts:
         type: string_list
 
@@ -260,7 +263,7 @@ mechs:
     schema_paths:
       - src/culturemech/schema/culturemech.yaml
     record_globs:
-      - data/merge_yaml/merged/*.yaml
+      - data/normalized_yaml/**/*.yaml
     vendored_role: consumer
     capabilities:
       taxon_links:
@@ -271,12 +274,9 @@ mechs:
       evidence_reference_validation:
         status: disabled
         reason: >-
-          Measured 2026-11-04 (claw#729): the record_globs name the derived
-          merged layer, whose 91 quote-bearing items are stale, while the
-          authoritative normalized corpus holds 38,580, of which 37,626 (97.5%)
-          cite neither a PMID nor a DOI. Adoption needs the gate to read the
-          authoritative layer (claw#779) and a source adapter for web and
-          database citations.
+          Measured 2026-11-04 (claw#729): 37,626 of the normalized corpus's
+          38,580 quote-bearing items (97.5%) cite neither a PMID nor a DOI.
+          Adoption needs a source adapter for web and database citations.
       id_label_validation:
         status: enabled
       record_review:
@@ -307,7 +307,7 @@ mechs:
         status: enabled
         settings:
           record_globs:
-            - data/merge_yaml/merged/*.yaml
+            - data/normalized_yaml/**/*.yaml
       knowledge_gap_scan:
         status: enabled
         settings:
@@ -371,10 +371,8 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -488,10 +486,11 @@ mechs:
       causal_graph_coverage:
         status: disabled
         reason: >-
-          IngredientRecord has no causal-graph slot. Its role facets and
-          components are typed assertions around one ingredient, a star with
-          nothing to connect, and scripts/score_causal_graph_readiness.py ranks
-          their readiness to seed a graph. Enable once records carry graphs.
+          IngredientRecord declares causal_graphs. The mapped and unmapped
+          records have no populated graphs yet. The readiness scorer
+          scripts/score_causal_graph_readiness.py ranks candidates. Before
+          enabling coverage, exclude backups, define eligible records and
+          map ingredient anchors and edge evidence to the shared reader.
         reason_claims:
           present: ["scripts/score_causal_graph_readiness.py"]
       page_budgets:
@@ -523,22 +522,18 @@ mechs:
       kgx_export:
         status: disabled
         reason: >-
-          Builds a KGX ingredient graph with
-          src/mediaingredientmech/export/kgx.py. Its one KGX release,
-          mim-supported-2026-09-21, is a snapshot its own notes mark superseded,
-          with a new KGX publication pending, and it declares no nodes and
-          edges for this contract to judge. KGX export applies here, as to
-          every Mech (#503); adoption is pending (MediaIngredientMech#778).
+          MediaIngredientMech builds KGX with src/mediaingredientmech/export/kgx.py
+          and published nodes and edges for a reviewed subset in
+          mim-supported-2026-09-21. The shared check still needs the supported
+          output paths and a check of that bundle (MediaIngredientMech#778).
         reason_claims:
           present:
             - src/mediaingredientmech/export/kgx.py
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -709,10 +704,8 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -869,10 +862,8 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -1057,10 +1048,8 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv. AntibioticMech wrote the pattern and
-          CellStructureMech adapted it; adopting it here means ranking this
-          corpus's own candidate sources and verifying their licences, which is
-          curation work rather than a file copy.
+          Has no curation/source_queue.tsv. Adoption requires ranking candidate
+          sources by the gaps they fill in this corpus and verifying their licences.
         reason_claims:
           absent:
             - curation/source_queue.tsv
@@ -1420,9 +1409,8 @@ mechs:
       writer_audit:
         status: disabled
         reason: >-
-          Has no scripts/audit_writers.py, so there is no drift to remove yet.
-          Adopting it applies here once the corpus grows; the settings are the
-          repository's to declare.
+          CellStructureMech has no scripts/audit_writers.py. Writer audit
+          adoption is pending (CellStructureMech#1642).
         reason_claims:
           absent:
             - scripts/audit_writers.py
@@ -1669,12 +1657,9 @@ mechs:
       source_queue:
         status: disabled
         reason: >-
-          Has no curation/source_queue.tsv; its sources are declared in
-          conf/sources.yaml and the raw payloads in data/raw/MANIFEST.yaml.
-          AntibioticMech wrote the pattern and CellStructureMech adapted it;
-          adopting it here means ranking candidate habitat sources and
-          verifying their licences, which is curation work rather than a
-          file copy.
+          HabitatMech lists sources in conf/sources.yaml and raw payloads in
+          data/raw/MANIFEST.yaml. It has no curation/source_queue.tsv ranking
+          candidate habitat sources and recording licence checks.
         reason_claims:
           present:
             - conf/sources.yaml
@@ -1818,9 +1803,10 @@ mechs:
       knowledge_gap_scan:
         status: disabled
         reason: >-
-          Records do not carry the shared Discussion section the scan reads,
-          and this repository is not in the knowledge-gap-scan workflow
-          matrix. Enable once records carry it.
+          Records carry Discussions. NaturalProductMech#1269 tracks the
+          read-only scan decision. Check record identifiers and saved results
+          against the native census and define the scan window before adding
+          this repository to the workflow.
       vendored_sync:
         status: enabled
       corpus_statistics:
@@ -2027,9 +2013,9 @@ mechs:
       page_budgets:
         status: disabled
         reason: >-
-          Publishes tracked pages under pages/ but has no
-          conf/pages_budgets.json. Enable once explicit size and file-count
-          budgets are configured and measured.
+          The native Pages build caps the artifact at 950 MB (decimal).
+          Measure what ships from pages/ and declare shared byte and file
+          limits in conf/pages_budgets.json before enabling this check.
         reason_claims:
           present: ["pages"]
           absent: ["conf/pages_budgets.json"]
@@ -2132,14 +2118,10 @@ mechs:
       id_label_validation:
         status: disabled
         reason: >-
-          Every taxon, participant and reaction pairs a CURIE with a label
-          (CHEBI, NCBITaxon, RHEA, EC, SGD and others), so the check applies.
-          The vendored scripts/validate_id_label_correspondence.py is present,
-          but nothing runs it over the records: there is no
-          conf/id_label_targets.yaml telling it which id and label slots to
-          read, and its only callers are the vendored tests, on synthetic
-          fixtures. Enable once it runs over data/pathways/ on every pull
-          request.
+          Native QC checks identifiers and labels against its policy. The
+          shared scripts/validate_id_label_correspondence.py still needs
+          conf/id_label_targets.yaml to select the paired fields and apply
+          the appropriate policies across data/pathways/ on pull requests.
         reason_claims:
           present:
             - "data/pathways"
@@ -2465,9 +2447,11 @@ mechs:
       causal_graph_coverage:
         status: disabled
         reason: >-
-          The schema supports scientific assertions, but the seeded corpus has
-          no curated mechanistic assertions or adopted causal-graph projection
-          in a supported shared coverage shape.
+          DUFMech checks its full family inventory with just causal-graphs --check.
+          The shared graph_list reader matches its family, graph and edge totals.
+          Review scope handling and disconnected graphs before enabling coverage.
+          These totals measure structure, separate from scientific review and
+          the diagrams selected for display.
 
   cmmmech:
     # Inspected main c32d78e26a15bb67a737700668badaed7da10597 on admission.
@@ -2591,7 +2575,11 @@ mechs:
           the shared corpus-statistics adapter.
       causal_graph_coverage:
         status: disabled
-        reason: Mechanism evidence is modeled without nodes or directed causal edges.
+        reason: >-
+          Records such as data/records/glushinskite.yaml contain directed graphs.
+          The shared coverage report has no field mapping for CMMMech.
+        reason_claims:
+          present: ["data/records/glushinskite.yaml"]
       page_budgets:
         status: disabled
         reason: A pages/ tree exists, but no conf/pages_budgets.json declares its budgets.
@@ -2752,8 +2740,10 @@ mechs:
       causal_graph_coverage:
         status: disabled
         reason: >-
-          Ontology hierarchy edges alone do not establish mechanistic causal
-          graphs in a supported shared coverage shape.
+          AIMech marks biological causal graphs inapplicable to its catalogue.
+          Its ontology hierarchy and computational coordination mechanisms
+          fall outside that scope. Fleet applicability awaits alignment with
+          the native decision.
       page_budgets:
         status: disabled
         reason: No conf/pages_budgets.json declares budgets for a built site.
@@ -2902,9 +2892,10 @@ mechs:
         status: disabled
         reason: Initial integration scaffold; this fleet capability has not been verified.
 
-  # CofactorMech admission main 3cb9d7a6ce527c84277daf6ddfd5cd56decbb4d1 is intentionally empty.
-  # Paths are the planned scaffold contract; enabled vendored_sync is the
-  # authoritative-consumer obligation, not a deployment claim.
+  # CofactorMech at admission: the verifier seals the original reasons below.
+  # Main (2027-01-01) has cofactor records, a schema, native validation, structured
+  # reviews and a Pages build. See docs/guides/COFACTORMECH_ADMISSION.md for
+  # the current assessment. Shared capability changes need a successor review.
   cofactormech:
     display_name: CofactorMech
     github: CultureBotAI/CofactorMech
@@ -3001,14 +2992,18 @@ mechs:
         reason: The native writing path and shared writer audit remain to be verified after scaffold adoption.
       taxon_links:
         status: disabled
-        reason: The empty admission main has no cofactor records or schema; enable once records or the schema declare organism links.
+        reason: >-
+          CofactorCausalGraph.organism holds the reported organism and strain
+          as text. The shared taxon check needs a structured NCBITaxon
+          identifier and a verified selector for it.
       site_contract:
         status: disabled
         reason: No built site has been verified against the shared HTML contract.
 
-  # AssayMech admission main a85aea616168160ec7e5dc08e71f15b361455924 is intentionally empty.
-  # Paths are the planned scaffold contract; enabled vendored_sync is the
-  # authoritative-consumer obligation, not a deployment claim.
+  # AssayMech at admission: the verifier seals the original reasons below.
+  # Main (2027-01-01) has assay records, a schema, native validation, structured
+  # reviews and a Pages build. See docs/guides/ASSAYMECH_ADMISSION.md for
+  # the current assessment. Shared capability changes need a successor review.
   assaymech:
     display_name: AssayMech
     github: CultureBotAI/AssayMech
@@ -3105,7 +3100,9 @@ mechs:
         reason: The native writing path and shared writer audit remain to be verified after scaffold adoption.
       taxon_links:
         status: disabled
-        reason: The empty admission main has no assay records or schema; enable once records or the schema declare organism links.
+        reason: >-
+          The assay schema describes methods and signals. It has no organism
+          identifier slot for the shared NCBITaxon check.
       site_contract:
         status: disabled
         reason: No built site has been verified against the shared HTML contract.

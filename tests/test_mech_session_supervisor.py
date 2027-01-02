@@ -301,6 +301,52 @@ def test_legacy_four_stage_pipeline_requires_migration_instead_of_completion(set
     assert supervisor.decide(setup.ledger, setup.observation)["phase"] == "requires_migration"
 
 
+def test_receipt_from_status_template_and_contract_validates(setup, monkeypatch):
+    instance = make_instance(setup, monkeypatch, lambda *_: pytest.fail("no delivery"))
+    instance.save(setup.target, setup.ledger)
+    instance.sweep(apply=False)
+    directory = instance.directory(setup.target)
+    status = json.loads((directory / "status.json").read_text())
+    contract, receipt = status["receipt_contract"], status["receipt_template"]
+    assert not receipt["goal_complete"] and not receipt["issues"]
+    assert "repository" in contract["artifact_paths"] and "absolute" in contract["artifact_paths"]
+    receipt.update(goal_complete=True, coverage=setup.receipt["coverage"], cleanup=setup.receipt["cleanup"],
+                   pr=setup.receipt["pr"], deliverable_commits=[HEAD, FIX])
+    receipt["review"].update(receipt["coverage"], status=contract["review.status"], head_sha=HEAD,
+                             remaining_findings=contract["review.remaining_findings"])
+    receipt["validation"][0].update(receipt["coverage"], command="check", head_sha=HEAD,
+                                    status=contract["validation[].status"])
+    receipt["issues"] = [dict(contract["issue_example"], number=23, fix_commit_sha=FIX)]
+    assert contract["issue_example"]["disposition"] == contract["issues[].disposition"]
+    assert not supervisor.validate_receipt(receipt, setup.ledger, setup.target, directory)
+    prompt = supervisor.message_for(setup.target, setup.ledger, status["decision"], directory)
+    assert "receipt_contract" in prompt and "MECH_SESSION_WORKFLOWS.md#closure-receipts-and-verification" in prompt
+
+
+def test_receipt_reports_independent_fields_and_values(setup):
+    setup.receipt["review"].update(status="approved", remaining_findings=2, head_sha=FIX)
+    setup.receipt["validation"][0].update(status="failed", head_sha=FIX, command="")
+    setup.receipt["issues"] = ["https://example.invalid/issues/1", {"number": 0, "disposition": "open"}]
+    errors = supervisor.validate_receipt(setup.receipt, setup.ledger, setup.target, setup.runtime)
+    assert 'review.status must be "complete" (found "approved")' in errors
+    assert 'validation[0].status must be "passed" (found "failed")' in errors
+    for field in ("review.remaining_findings", "review.head_sha", "validation[0].command",
+                  "validation[0].head_sha", "issues[1].number", "issues[1].disposition", "issues[1].fix_commit_sha"):
+        assert any(error.startswith(field) and "found" in error for error in errors), (field, errors)
+    assert any(error.startswith("issues[0]") and "object" in error and "string" in error for error in errors)
+
+
+def test_receipt_artifact_suggests_absolute_runtime_path_without_accepting_it(setup):
+    runtime_file = setup.runtime / "only-here.txt"
+    runtime_file.write_text("fixture")
+    setup.receipt["review"].update(artifact=runtime_file.name, sha256=hashlib.sha256(runtime_file.read_bytes()).hexdigest())
+    errors = supervisor.validate_receipt(setup.receipt, setup.ledger, setup.target, setup.runtime)
+    assert len(errors) == 1
+    assert all(word in errors[0] for word in ("review.artifact", "repository", "runtime", "absolute"))
+    setup.receipt["review"]["artifact"] = str(runtime_file)
+    assert not supervisor.validate_receipt(setup.receipt, setup.ledger, setup.target, setup.runtime)
+
+
 def test_matching_receipt_and_independent_remote_proof_pass(setup):
     assert not supervisor.validate_receipt(setup.receipt, setup.ledger, setup.target, setup.runtime)
     proof = supervisor.verify_remote_receipt(setup.receipt, setup.ledger, setup.target, GitHubFixture())
@@ -474,7 +520,7 @@ def test_waiting_blocker_guide_matches_busy_sweep_with_invalid_review(setup, mon
     ordinary = waiting_code(busy)
     setup.receipt["review"]["remaining_findings"] = 1
     supervisor.atomic_json(directory / "completion.json", setup.receipt)
-    review_error = "review incomplete, has findings, or does not cover final head"
+    review_error = "review.remaining_findings must be 0 (found 1)"
     repaired = waiting_code(review_error)
     assert (ordinary, repaired) == ("agent_busy", "none")
 
@@ -517,6 +563,67 @@ def test_new_goal_marker_adoption_preserves_pre_goal_clean_baseline(setup, monke
     assert not setup.ledger["awaiting_goal"]
     assert setup.ledger["adopted_goal"]["start_step_index"] == 40
     assert setup.ledger["baseline_head"] == HEAD and setup.ledger["baseline_status"] == ""
+
+
+def test_claw_session_status_distinguishes_local_supervisors(setup, monkeypatch):
+    at = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr(supervisor, "now", lambda: at.isoformat())
+    paths = []
+    for role, keys in [("review", ["amber", "violet"]), ("queue", ["green"])]:
+        state = copy.deepcopy(setup)
+        runtime = setup.runtime.parent / role
+        runtime.mkdir()
+        state.config.update(runtime_dir=str(runtime), run_id=f"run-{role}",
+                            claw_session={"role": role, "host_label": "example-host", "task": f"Check {role}"},
+                            targets=[dict(setup.target, repository_key=key) for key in keys])
+        instance = make_instance(state, monkeypatch, lambda *_: pytest.fail("no delivery"))
+        monkeypatch.setattr(instance, "durability", lambda *_: {
+            "schema_version": "1.0.0", "observed_at": at.isoformat(), "status": "healthy",
+            "alert": False, "complete": True, "repository_count": 1, "unpushed_commits": 0,
+            "at_risk_files": 0, "overdue_files": 0,
+        })
+        monkeypatch.setattr(instance, "baseline", lambda *_: None)
+        state.observation["ready"] = False
+        instance.sweep(apply=False)
+        paths.append(runtime / "claw-session.json")
+        assert paths[-1].is_file()
+
+    for path, role, keys in zip(paths, ["review", "queue"], [["amber", "violet"], ["green"]]):
+        status = supervisor.read_claw_session(path.parent, at=at)
+        assert status == json.loads(path.read_text()) == {
+            "run_id": f"run-{role}", "role": role, "host_label": "example-host",
+            "task": f"Check {role}", "supervised_mechs": keys, "mode": "observe",
+            "last_report_path": "dashboard.json", "updated_at": at.isoformat(),
+        }
+        assert (path.parent / status["last_report_path"]).is_file()
+        assert supervisor.read_claw_session(path.parent, at=at.replace(minute=6)) is None
+        assert supervisor.read_claw_session(path.parent, at=at.replace(hour=11)) is None
+        supervisor.atomic_json(path.parent / "heartbeat.json", {"running": False, "updated_at": at.isoformat()})
+        assert supervisor.read_claw_session(path.parent, at=at) is None
+    assert supervisor.read_claw_session(setup.runtime, at=at) is None
+
+
+def test_claw_session_reader_refuses_missing_or_malformed_status(setup):
+    at = datetime.now(timezone.utc)
+    supervisor.atomic_json(setup.runtime / "heartbeat.json", {"running": True, "updated_at": at.isoformat()})
+    path = setup.runtime / "claw-session.json"
+    assert supervisor.read_claw_session(setup.runtime, at=at) is None
+    path.write_text("bad json")
+    assert supervisor.read_claw_session(setup.runtime, at=at) is None
+
+
+def test_claw_session_defaults_are_local_and_never_infer_a_host(setup, monkeypatch):
+    instance = make_instance(setup, monkeypatch, lambda *_: pytest.fail("no delivery"))
+    instance.save(setup.target, setup.ledger)
+    instance.sweep(apply=False)
+    status = supervisor.read_claw_session(setup.runtime)
+    assert status["host_label"] == "unknown" and status["role"] == "supervisor"
+    assert status["supervised_mechs"] == [setup.target["repository_key"]]
+    assert setup.target["native_session_id"] not in json.dumps(status)
+    path = setup.runtime / "claw-session.json"
+    original = path.rename(setup.runtime / "original.json")
+    path.symlink_to(original)
+    assert supervisor.read_claw_session(setup.runtime) is None
 
 
 def test_config_refuses_duplicate_targets_and_unverified_skill_locations(setup, monkeypatch):
@@ -580,6 +687,146 @@ def test_stalled_instruction_repairs_are_progress_bound_deduplicated_and_capped(
             "state": "accepted", "reserved_epoch_ms": number + 2, "native_step_index": 99}
     decision = supervisor.decide(setup.ledger, setup.observation)
     assert decision["phase"] == "requires_intervention" and "action" not in decision
+
+
+def test_three_reminders_leave_room_for_a_specific_receipt_repair(setup, monkeypatch):
+    clock = [1000]
+    monkeypatch.setattr(supervisor.time, "time", lambda: clock[0])
+    instance = make_instance(setup, monkeypatch, lambda *_: "sent")
+    ledger = setup.ledger
+    ledger["actions"]["initial"] = {"kind": "finalize", "stage": 1, "state": "accepted",
+                                    "reserved_epoch_ms": 1, "native_step_index": 1}
+    instance.save(setup.target, ledger)
+    directory = instance.directory(setup.target)
+
+    def deliver(decision):
+        assert decision["action"] == "repair_closure"
+        action = instance.dispatch(setup.target, ledger, decision)
+        assert action["state"] == "uncertain"
+        ledger["actions"][decision["action_id"]]["state"] = "accepted"  # Simulated acceptance.
+        instance.save(setup.target, ledger)
+        clock[0] += 61
+        setup.observation["native"]["last_step"]["index"] += 1
+
+    for _ in range(3):
+        deliver(supervisor.decide(ledger, setup.observation))
+    assert "action" not in supervisor.decide(ledger, setup.observation)
+    path = directory / "completion.json"
+    path.write_text('{"status":"incomplete"}')
+    receipt_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    reason = "test verifier found missing validation"
+    decision = supervisor.repair_decision(ledger, setup.observation, reason, receipt_hash)
+    deliver(decision)
+    saved = json.loads((directory / "ledger.json").read_text())
+    action = saved["actions"][decision["action_id"]]
+    assert reason in json.loads(Path(action["instruction_artifact"]["path"]).read_text())["instruction"]
+    assert "action" not in supervisor.repair_decision(saved, setup.observation, reason, receipt_hash)
+    assert supervisor.repair_decision(saved, setup.observation, "changed reason", receipt_hash)["action"]
+    assert supervisor.repair_decision(saved, setup.observation, reason, "b" * 64)["action"]
+
+
+def test_identical_receipt_error_does_not_spend_a_slot_after_new_work(setup, monkeypatch):
+    monkeypatch.setattr(supervisor.time, "time", lambda: 1000)
+    setup.ledger["actions"]["earlier"] = {
+        "kind": "repair_closure", "stage": 1, "state": "accepted", "reserved_epoch_ms": 1,
+        "native_step_index": 1, "receipt_hash": "a" * 64, "repair_reason": "invalid evidence",
+    }
+    decision = supervisor.repair_decision(setup.ledger, setup.observation, "invalid evidence", "a" * 64)
+    assert "action" not in decision
+
+
+@pytest.mark.parametrize("delivery", ["artifact", "inline", "changed"])
+def test_upgrade_keeps_old_reminders_out_of_correction_budget(setup, monkeypatch, delivery):
+    from kg_microbe_workflows.instructions import prepare_instruction
+
+    clock = [1000]
+    monkeypatch.setattr(supervisor.time, "time", lambda: clock[0])
+    instance = make_instance(setup, monkeypatch, lambda *_: "sent")
+    directory = instance.directory(setup.target)
+    path = directory / "completion.json"
+    supervisor.atomic_json(path, setup.receipt)
+    ledger = setup.ledger
+    ledger.update(stage=2, completed_stages=[{"stage": 1, "receipt_sha256": supervisor.digest(setup.receipt)}])
+    # The old supervisor hashed the previous stage's file even for reminders.
+    archived_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    for step in range(1, 4):
+        context = supervisor.digest([supervisor.MISSING_RECEIPT, step, archived_hash])
+        key = supervisor.action_id(ledger, "repair_closure:" + context)
+        message = (f"[MECH-WORKFLOW-{key}] The independent verifier reports: "
+                   "accepted instruction finished or stalled without a valid closure receipt. "
+                   "Re-read current status and existing PR/review/issues before acting; reuse proven completed steps.")
+        if delivery == "inline":
+            recorded = {"message": message, "message_sha256": hashlib.sha256(message.encode()).hexdigest()}
+        else:
+            recorded = prepare_instruction(directory, {"action_id": key, "kind": "repair_closure"}, message)
+            if delivery == "changed":
+                with Path(recorded["instruction_artifact"]["path"]).open("ab") as stream:
+                    stream.write(b" ")  # Still valid JSON, but no longer verified.
+        ledger["actions"][key] = {
+            "id": key, "kind": "repair_closure", "stage": 2, "state": "accepted",
+            "reserved_epoch_ms": step, "native_step_index": step, **recorded,
+        }
+    instance.save(setup.target, ledger)
+
+    def next_decision():
+        instance.sweep(apply=False)
+        return supervisor.read_json(directory / "status.json")["decision"]
+
+    exhausted = next_decision()
+    assert exhausted["phase"] == "requires_intervention"
+    for field, value in [("status", "pending"), ("remaining_findings", 1), ("head_sha", FIX)]:
+        receipt = copy.deepcopy(setup.receipt)
+        receipt["stage"] = 2
+        receipt["review"][field] = value
+        supervisor.atomic_json(path, receipt)
+        decision = next_decision()
+        if delivery == "changed" and field == "remaining_findings":
+            assert decision["phase"] == "requires_intervention"
+            assert [row["classification"] for row in decision["repair_history"][:3]] == ["unknown_legacy_counted"] * 3
+            return
+        assert decision.get("action") == "repair_closure", (field, decision)
+        assert f"review.{field}" in decision["repair_reason"]
+        assert instance.dispatch(setup.target, ledger, decision)["state"] == "uncertain"
+        ledger["actions"][decision["action_id"]]["state"] = "accepted"
+        instance.save(setup.target, ledger)
+        clock[0] += 61
+        setup.observation["native"]["last_step"]["index"] += 1
+    assert [row["repair_reason"] for row in exhausted["repair_history"]] == [supervisor.MISSING_RECEIPT] * 3
+    # The extra slot for a previously unseen error is still available.
+    receipt["review"]["head_sha"] = MERGE
+    supervisor.atomic_json(path, receipt)
+    assert next_decision()["action"] == "repair_closure"
+
+
+def test_old_repair_id_still_suppresses_identical_error(setup, monkeypatch):
+    monkeypatch.setattr(supervisor.time, "time", lambda: 1000)
+    # Pre-upgrade ledgers recorded the reason and receipt only in the action ID.
+    context = supervisor.digest(["same error", 1, "a" * 64])
+    key = supervisor.action_id(setup.ledger, "repair_closure:" + context)
+    setup.ledger["actions"][key] = {
+        "id": key, "kind": "repair_closure", "stage": 1, "state": "accepted",
+        "reserved_epoch_ms": 1, "native_step_index": 1,
+    }
+    assert "action" not in supervisor.repair_decision(setup.ledger, setup.observation, "same error", "a" * 64)
+
+
+def test_receipt_budget_records_history_and_allows_only_one_unseen_error(setup, monkeypatch):
+    monkeypatch.setattr(supervisor.time, "time", lambda: 1000)
+    for n in range(4):
+        if n == 3:
+            retry = supervisor.repair_decision(setup.ledger, setup.observation, "reason 3", "f" * 64)
+            assert retry["action"] == "repair_closure"
+        setup.ledger["actions"][str(n)] = {
+            "kind": "repair_closure", "stage": 1, "state": "accepted", "reserved_epoch_ms": n,
+            "native_step_index": n, "receipt_hash": str(n) * 64, "repair_reason": f"reason {n}",
+        }
+    for reason, known in [("reason 2", True), ("another error", False)]:
+        result = supervisor.repair_decision(setup.ledger, setup.observation, reason, "e" * 64)
+        assert result["phase"] == "requires_intervention" and "action" not in result
+        assert result["current_reason_dispatched"] is known
+        assert [(a["repair_reason"], a["reserved_epoch_ms"]) for a in result["repair_history"]] == [
+            (f"reason {n}", n) for n in range(4)
+        ]
 
 
 def test_busy_or_uncertain_stall_never_triggers_repair(setup):
@@ -1097,6 +1344,33 @@ def test_old_cycle_actions_cannot_authorize_acceptance_repair_or_completion(cycl
     setup.observation["native"]["current_goal"]["goal_text"] = "old-marker"
     instance.reconcile(setup.target, ledger, setup.observation)
     assert ledger["awaiting_goal"] and ledger["actions"][before]["state"] == "uncertain"
+
+
+@pytest.mark.parametrize("cycle,stage", [(1, 5), (2, 2)])
+def test_earlier_progress_is_stale_even_when_the_goal_changed(cycle_setup, monkeypatch, cycle, stage):
+    setup = cycle_setup
+    instance = cycle_instance(setup, monkeypatch)
+    setup.ledger.update(cycle=2, stage=3)
+    progress = {key: setup.receipt[key] for key in ("run_id", "repository_key")}
+    progress.update(cycle=cycle, stage=stage, goal_identity={"start_step_index": 99})
+    supervisor.atomic_json(instance.directory(setup.target) / "progress.json", progress)
+    assert instance.progress(setup.target, setup.ledger) == {
+        "authority": "ignored", "stale": True, "error": f"progress.json is from cycle {cycle} stage {stage}",
+    }
+
+
+@pytest.mark.parametrize("changes", [
+    {"run_id": "foreign"}, {"repository_key": "foreign"}, {"cycle": 3}, {"cycle": 2, "stage": 4},
+    {"cycle": True}, {"stage": "1"}, {"cycle": 0}, {"stage": -1},
+])
+def test_foreign_future_or_invalid_progress_is_a_mismatch(cycle_setup, monkeypatch, changes):
+    setup = cycle_setup
+    instance = cycle_instance(setup, monkeypatch)
+    setup.ledger.update(cycle=2, stage=3)
+    progress = {key: setup.receipt[key] for key in ("run_id", "repository_key", "cycle", "stage")}
+    progress.update(changes)
+    supervisor.atomic_json(instance.directory(setup.target) / "progress.json", progress)
+    assert instance.progress(setup.target, setup.ledger) == {"authority": "ignored", "error": "progress identity mismatch"}
 
 
 def test_old_cycle_receipt_and_progress_are_rejected(cycle_setup, monkeypatch):
