@@ -2,7 +2,8 @@
 
 The exit code is the half of this tool's contract a wrapper script actually
 reads, and `--no-paid` is the half a Mech tool passes without looking. Both had
-drifted from what docs/agents/research-provider-safety.md documents (#152, #153).
+drifted from what CLAUDE.md documented (#152, #153). The exit codes are now
+in docs/agents/research-provider-safety.md.
 """
 
 from __future__ import annotations
