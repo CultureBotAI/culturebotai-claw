@@ -1115,12 +1115,13 @@ mechs:
           or web source, 205 a DOI and 5 a PMID. A reviewed
           quote-versus-database-assertion adapter, and a measurement of the
           DOI-cited quotes, come before adoption.
-      # These arrive with the vendoring PR this declaration obliges
-      # (AntibioticMech#29). Enabled rather than disabled-with-an-absent-claim
-      # (#255): a claim that the files are absent is true only until that lands,
-      # and the fleet audit reports the real gap either way.
       id_label_validation:
         status: enabled
+        reason: >-
+          QC uses conf/id_label_targets.yaml to check source labels and
+          structural classes against the ChEBI and ARO inventories.
+        reason_claims:
+          present: ["conf/id_label_targets.yaml"]
       record_review:
         status: enabled
       curation_history:

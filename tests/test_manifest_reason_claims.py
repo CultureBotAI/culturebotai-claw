@@ -120,6 +120,7 @@ def test_the_reasons_that_make_checkable_claims_are_the_ones_declared():
         "aimech.source_queue",
         "aimech.strict_validation",
         "antibioticmech.deep_research",
+        "antibioticmech.id_label_validation",
         "antibioticmech.metpo_proposal",
         "antibioticmech.page_budgets",
         "antibioticmech.writer_audit",
@@ -417,6 +418,27 @@ def test_pathway_history_adoption_matches_the_guide():
     row = next(line for line in guide.splitlines() if line.startswith("| PathwayMech |"))
     for command in ("new-history", "validate-history", "pathwaymech-run-qc"):
         assert command in row
+
+
+
+def test_antibiotic_label_check_requires_its_target_file_on_main(tmp_path, monkeypatch):
+    mech = MANIFEST.mechs["antibioticmech"]
+    check = mech.capabilities["id_label_validation"]
+    target = "conf/id_label_targets.yaml"
+    assert check.status == "enabled"
+    assert target in check.reason_claims.present
+
+    _git(tmp_path, "init", "-b", "main")
+    monkeypatch.setenv(mech.environment_variable, str(tmp_path))
+    # A local file cannot rescue a missing target on the published branch.
+    (tmp_path / "conf").mkdir()
+    (tmp_path / target).touch()
+    tree = subprocess.check_output(["git", "-C", tmp_path, "write-tree"], text=True).strip()
+    _git(tmp_path, "update-ref", "refs/remotes/origin/main", tree)
+    with pytest.raises(AssertionError, match="id_label_targets.yaml.*and it does not"):
+        test_a_declared_claim_holds_against_the_repository(
+            "antibioticmech", "id_label_validation", check.reason, check
+        )
 
 
 @pytest.mark.parametrize("size", [4, 39])
