@@ -1,4 +1,4 @@
-"""Bind optional, reviewed MIM primary-row method corrections to stable generation."""
+"""Bind reviewed MIM primary-row corrections to their captured subject and scope."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ INDEX = "mappings/reviewed_primary_mapping_methods.json"
 CONTRACT = "src/mediaingredientmech/primary_mapping_methods.py"
 MARKER = "# # claw-reviewed-primary-method-rows-v1 "
 ALLOWED = {"mapping_justification", "confidence"}
+METHOD_SCOPE = "mapping_method"
+COMMENT_SCOPE = "chemical_scope_comment"
 NATIVE_COLUMNS = (
     "subject_id", "subject_label", "predicate_id", "object_id", "object_label",
     "object_source", "mapping_justification", "source", "mapping_date", "confidence",
@@ -28,6 +30,54 @@ def control_paths(root):
 
 def _digest(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def _index_scopes(index, entries):
+    """Read v2 authority independently from the same Git-verified input as MIM."""
+    if index is None:
+        return {}
+
+    def unique(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError(f"Duplicate reviewed primary index key: {key}")
+            obj[key] = value
+        return obj
+
+    document = json.loads(index, object_pairs_hook=unique)
+    if not isinstance(document, dict):
+        raise ValueError("Invalid reviewed primary index")
+    version = document.get("schema_version", 1)
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("Unknown reviewed primary index version")
+    if version == 1:
+        if any(getattr(entry, "correction_scope", METHOD_SCOPE) != METHOD_SCOPE
+               for entry in entries.values()):
+            raise ValueError("Legacy reviewed primary index permits only mapping methods")
+        return {}
+
+    scopes = {}
+    if not isinstance(document.get("entries"), list):
+        raise ValueError("Missing reviewed primary scope roster")
+    for item in document["entries"]:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid reviewed primary scope entry")
+        subject = item.get("subject_id")
+        scope = item.get("correction_scope")
+        owner = item.get("owner")
+        if (not isinstance(subject, str) or subject not in entries or subject in scopes
+                or scope not in (METHOD_SCOPE, COMMENT_SCOPE) or not isinstance(owner, dict)):
+            raise ValueError("Invalid reviewed primary scope roster")
+        entry = entries[subject]
+        if (getattr(entry, "correction_scope", None) != scope
+                or entry.owner_path != owner.get("path")
+                or entry.generated_sha256 != item.get("generated_row_sha256")):
+            raise ValueError(f"Captured reviewed primary scope, owner or preimage differs for {subject}")
+        scopes[subject] = scope
+    if set(scopes) != set(entries):
+        raise ValueError("Native reviewed primary roster differs from the captured v2 index")
+    return scopes
 
 
 def _verify_git_controls(root, controls):
@@ -118,13 +168,15 @@ class Selection:
             for subject in entries
         ):
             raise ValueError("Invalid native reviewed primary owner roster")
-        return Enrollment(self, entries, {})
+        scopes = _index_scopes(self.controls[self.root / INDEX], entries)
+        return Enrollment(self, entries, scopes, {})
 
 
 @dataclass
 class Enrollment:
     selection: Selection
     entries: dict
+    scopes: dict
     applied: dict
 
     def apply_owner(self, subject, path, record_rows):
@@ -145,8 +197,13 @@ class Enrollment:
         reviewed = self.selection.module.apply_reviewed(entry, dict(original), relative)
         if (not isinstance(reviewed, dict) or set(reviewed) != set(original)
                 or reviewed != entry.reviewed_row
-                or any(reviewed[key] != original[key] for key in original.keys() - ALLOWED)
                 or not all(isinstance(value, str) for value in reviewed.values())):
+            raise ValueError(f"Reviewed primary output differs from its complete approved row for {subject}")
+        changed = {key for key in original if reviewed[key] != original[key]}
+        if self.scopes.get(subject) == COMMENT_SCOPE:
+            if changed != {"comment"} or original["comment"] != "" or not reviewed["comment"].strip():
+                raise ValueError(f"Reviewed primary scope requires only a newly supplied comment for {subject}")
+        elif changed - ALLOWED:
             raise ValueError(f"Reviewed primary correction exceeds its approved two fields for {subject}")
         self.applied[subject] = dict(reviewed)
         record_rows[0] = dict(reviewed)
@@ -154,7 +211,8 @@ class Enrollment:
     def proof(self):
         if set(self.applied) != set(self.entries):
             raise ValueError("Some enrolled primary owners were missing from generation")
-        return {subject: {"owner_path": self.entries[subject].owner_path,
+        return {subject: {**({"correction_scope": self.scopes[subject]} if subject in self.scopes else {}),
+                          "owner_path": self.entries[subject].owner_path,
                           "generated_sha256": self.entries[subject].generated_sha256,
                           "reviewed_row": row} for subject, row in sorted(self.applied.items())}
 
