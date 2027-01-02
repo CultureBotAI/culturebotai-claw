@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 KEY = re.compile(r"[a-z][a-z0-9_-]*\Z")
+MISSING_RECEIPT = "accepted instruction finished or stalled without a valid closure receipt"
 BLOCKING_RECEIPTS = {"reserved", "sent", "accepted", "uncertain"}
 
 
@@ -391,6 +392,12 @@ def migrate_ledger(ledger: dict, target: dict, effective: dict) -> dict:
 def validate_config(config: dict, *, resolve_repositories: bool = True) -> dict:
     from kg_microbe_workflows.port_pressure import normalize_config
 
+    session = config.get("claw_session", {})
+    if not isinstance(session, dict) or any(
+        key not in {"role", "host_label", "task"} or not isinstance(value, str) or not value.strip()
+        for key, value in session.items()
+    ):
+        raise SupervisorError("claw_session accepts nonempty role, host_label and task strings")
     pressure = config.get("port_pressure", {"mode": "off"})
     if not isinstance(pressure, dict):
         raise SupervisorError("port_pressure must be an object")
@@ -552,8 +559,8 @@ def action_id(ledger: dict, kind: str) -> str:
                    ledger["adopted_goal"], kind])[:24]
 
 
-def decide(ledger: dict, observation: dict) -> dict:
-    """Pure next-action reducer. A send is never evidence of completion."""
+def decide(ledger: dict, observation: dict, *, session: Path | None = None) -> dict:
+    """Next-action reducer. A send is never evidence of completion."""
     if observation.get("error"):
         return {"phase": "unavailable", "reason": observation["error"]}
     if ledger.get("schema_version") == 1 and ledger["stage"] > 4:
@@ -601,7 +608,7 @@ def decide(ledger: dict, observation: dict) -> dict:
                  if scoped(a, ledger) and a["kind"] in {"assess_and_finalize", "finalize", "repair_closure"}
                  and a["state"] in BLOCKING_RECEIPTS]
         if prior:
-            return repair_decision(ledger, observation, "accepted instruction finished or stalled without a valid closure receipt")
+            return repair_decision(ledger, observation, MISSING_RECEIPT, session=session)
         state = observation.get("goal_state")
         if state == "completed":
             kind = "finalize"
@@ -616,8 +623,44 @@ def decide(ledger: dict, observation: dict) -> dict:
     return {"phase": "ready_to_dispatch", "action": kind, "action_id": identifier}
 
 
-def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=None) -> dict:
-    """At most three repairs per stage, each tied to newly observed progress."""
+def legacy_repair(action: dict, ledger: dict, reason: str, receipt_hash: str | None,
+                  session: Path | None) -> dict:
+    """Recover pre-upgrade feedback for accounting only. Leave unknown actions intact."""
+    from kg_microbe_workflows.instructions import verify_instruction
+
+    for message, sha in ((MISSING_RECEIPT, None), (reason, receipt_hash)):
+        context = digest([message, action.get("native_step_index"), sha])
+        if action.get("id") == action_id(ledger, "repair_closure:" + context):
+            return dict(action, repair_reason=message, receipt_hash=sha)
+
+    # A reminder could hash the previous stage's file. Its bytes may be gone.
+    text = action.get("message")
+    if "instruction_artifact" in action:
+        artifact = action["instruction_artifact"]
+        if session is None or not isinstance(artifact, dict):
+            return action
+        try:
+            payload = json.loads(verify_instruction(session, artifact))
+        except (OSError, ValueError):
+            return action
+        if (not isinstance(payload, dict) or payload.get("kind") != "repair_closure"
+                or payload.get("action_id") != action.get("id")):
+            return action
+        text = payload.get("instruction")
+    elif isinstance(text, str) and "message_sha256" in action:
+        if hashlib.sha256(text.encode()).hexdigest() != action["message_sha256"]:
+            return action
+    if isinstance(text, str):
+        _, _, report = text.partition("The independent verifier reports: ")
+        message, end, _ = report.partition(". Re-read current status and existing PR/review/issues before acting;")
+        if message and end:
+            return dict(action, repair_reason=message)
+    return action
+
+
+def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=None,
+                    *, session: Path | None = None) -> dict:
+    """Rate-limit missing-receipt reminders separately from verifier feedback."""
     fallback = {"phase": "requires_intervention", "reason": reason}
     progress = observation.get("agent_progress") or {}
     if (progress.get("authority") == "informational_only" and progress.get("current") is True
@@ -642,8 +685,36 @@ def repair_decision(ledger: dict, observation: dict, reason: str, receipt_hash=N
     if (not isinstance(step, int) or not isinstance(previous_step, int) or step <= previous_step
             or time.time() * 1000 - last.get("reserved_epoch_ms", 0) < 60000):
         return {"phase": "awaiting_closure_receipt", "reason": "no new completed execution after the accepted instruction"}
-    if len([action for action in actions if action["kind"] == "repair_closure"]) >= 3:
-        fallback["reason"] = "three bounded closure repairs exhausted: " + reason
+    # An archived completion.json can still be on disk during a reminder.
+    # Keep its hash for the pre-send race check, but it is not a failed receipt.
+    def correction(message, sha):
+        return bool(sha and message and message != MISSING_RECEIPT)
+
+    specific = correction(reason, receipt_hash)
+    history = []
+    for action in actions:
+        if action["kind"] != "repair_closure":
+            continue
+        if "repair_reason" in action:
+            if correction(action["repair_reason"], action.get("receipt_hash")) == specific:
+                history.append(action)
+            continue
+        old = legacy_repair(action, ledger, reason, receipt_hash, session)
+        if "repair_reason" not in old or (old["repair_reason"] != MISSING_RECEIPT) == specific:
+            history.append(old)
+    known = any(a.get("repair_reason") == reason for a in history)
+    if len(history) >= 3 and (not specific or known or len(history) >= 4):
+        limit = "three bounded closure repairs exhausted" if specific else "three receipt reminders exhausted"
+        fallback["reason"] = limit + ": " + reason
+        fallback["current_reason_dispatched"] = known
+        fallback["repair_history"] = [
+            {key: a.get(key) for key in ("repair_reason", "receipt_hash", "reserved_epoch_ms")}
+            | ({"classification": "unknown_legacy_counted"} if "repair_reason" not in a else {})
+            for a in sorted(history, key=lambda a: a.get("reserved_epoch_ms", 0))
+        ]
+        return fallback
+    if specific and any(a.get("receipt_hash") == receipt_hash and a.get("repair_reason") == reason
+                        for a in history):
         return fallback
     context = digest([reason, step, receipt_hash])
     identifier = action_id(ledger, "repair_closure:" + context)
@@ -685,13 +756,16 @@ def message_for(target: dict, ledger: dict, decision: dict, repository_runtime: 
                "Push each committed batch the same day even without a PR, within existing publication authorization. "
                "Report all owned clone/state paths for the supervisor inventory and record every deliverable commit in the receipt. "
                f"This is run {ledger['run_id']}, cycle {ledger.get('cycle', 1)}, stage {ledger['stage']}. "
-               f"Fill status.json receipt_template with verified facts and write it to {repository_runtime / 'completion.json'}. "
+               f"See {ROOT / 'docs/guides/MECH_SESSION_WORKFLOWS.md'}#closure-receipts-and-verification. "
+               f"Use receipt_contract to fill status.json receipt_template with verified facts and write it to {repository_runtime / 'completion.json'}. "
                "Follow the pinned workflow stage, evidence requirements, infrastructure-note policy, and closure policy. "
                f"After prior closure is verified, update the tracked review latest index from {repository_runtime / 'verified-evidence-index.json'} in this goal. "
                "Record-review goal findings are separate from the PR adversarial review; resolve_review_findings resolves the former. "
                "For infrastructure, use the exact supervisor-frozen infra_scope content/hash/time in status.json. "
                "For open_issue_triage, use the exact supervisor-frozen issue_scope and its prior-cycle carry-forward evidence; "
                "new issues outside that inventory belong to the next cycle. "
+               "At first deferred selection report deferred_budget in progress.json with selected_group_ids "
+               "and the UTC started_at (Z). Retain that start when adding a group. "
                "Under parent 2.1, also consume the exact supervisor-frozen pr_scope and preserve pr_inventory/pr_dispositions. "
                "Maintain stale/superseded/conflicting PRs, repair majority check failures at source and finish every green PR's "
                "exact-head closure_policy. Read the manifest open_pr_limit before opening or readying another PR (default25). "
@@ -719,6 +793,18 @@ def message_for(target: dict, ledger: dict, decision: dict, repository_runtime: 
     return (context + "First assess the last running goal recorded in status.json. If incomplete, continue "
             "that same objective using its applicable skill; do not replace or reset it. Once complete, "
             "finish the configured closure sequence.")
+
+
+RECEIPT_CONTRACT = {
+    "review.status": "complete",
+    "review.remaining_findings": 0,
+    "validation[].status": "passed",
+    "issues[].disposition": "addressed",
+    "issue_example": {"number": 1, "disposition": "addressed", "fix_commit_sha": "<40 lowercase hex>"},
+    "issues[].number": "unique positive integer",
+    "artifact_paths": ("For coverage, review and validation use a file relative to the repository root "
+                       "or an absolute path inside the repository or this repository's runtime directory."),
+}
 
 
 def receipt_template(ledger: dict, target: dict) -> dict:
@@ -765,8 +851,17 @@ def artifact_errors(item: dict, allowed_roots: list[Path], label: str) -> list[s
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 return [f"{label}: artifact must be a regular file"]
             actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    except FileNotFoundError as error:
+        relative = Path(item["artifact"])
+        if not relative.is_absolute() and len(allowed_roots) == 2:
+            runtime = allowed_roots[1].resolve()
+            candidate = (runtime / relative).resolve()
+            if candidate.is_relative_to(runtime) and candidate.is_file():
+                return [f"{label}.artifact missing under repository root but present in runtime. "
+                        "Use its absolute runtime path."]
+        return [f"{label}.artifact unreadable ({error})"]
     except (OSError, ValueError) as error:
-        return [f"{label}: artifact unreadable ({error})"]
+        return [f"{label}.artifact unreadable ({error})"]
     return [] if actual == expected else [f"{label}: artifact hash mismatch"]
 
 
@@ -1256,39 +1351,62 @@ def validate_receipt(receipt: dict, ledger: dict, target: dict, runtime: Path,
                 errors.append("no-change closure cannot contain deliverable commits")
         except PublicationError as error:
             errors.append(str(error))
-    review = receipt.get("review") or {}
-    if review.get("status") != "complete" or review.get("remaining_findings") != 0 or review.get("head_sha") != head:
-        errors.append("review incomplete, has findings, or does not cover final head")
-    errors += artifact_errors(review, roots, "review")
+    def mismatch(field, expected, found):
+        # Diagnostics can become instructions. Bound and quote scalar values.
+        value = type(found).__name__ if isinstance(found, (dict, list)) else json.dumps(found)[:100]
+        errors.append(f"{field} must be {expected} (found {value})")
+
+    def check_value(item, key, expected, prefix):
+        actual = item.get(key)
+        if type(actual) is not type(expected) or actual != expected:
+            mismatch(f"{prefix}.{key}", json.dumps(expected), actual)
+
+    review = receipt.get("review")
+    if not isinstance(review, dict):
+        mismatch("review", "an object", review)
+    else:
+        check_value(review, "status", RECEIPT_CONTRACT["review.status"], "review")
+        check_value(review, "remaining_findings", RECEIPT_CONTRACT["review.remaining_findings"], "review")
+        check_value(review, "head_sha", head, "review")
+        errors += artifact_errors(review, roots, "review")
     validations = receipt.get("validation")
     if not isinstance(validations, list) or not validations:
         errors.append("validation evidence required")
     else:
         for index, validation in enumerate(validations):
-            if (not isinstance(validation, dict) or not validation.get("command")
-                    or validation.get("status") != "passed" or validation.get("head_sha") != head):
-                errors.append(f"validation {index}: must pass at final head")
-            errors += artifact_errors(validation, roots, f"validation {index}")
+            label = f"validation[{index}]"
+            if not isinstance(validation, dict):
+                mismatch(label, "an object", validation)
+                continue
+            if not validation.get("command"):
+                mismatch(f"{label}.command", "nonempty", validation.get("command"))
+            check_value(validation, "status", RECEIPT_CONTRACT["validation[].status"], label)
+            check_value(validation, "head_sha", head, label)
+            errors += artifact_errors(validation, roots, label)
     issues = receipt.get("issues")
     if not isinstance(issues, list):
         errors.append("issues must be an explicit list")
     else:
         numbers = set()
-        for issue in issues:
+        for index, issue in enumerate(issues):
+            label = f"issues[{index}]"
             if not isinstance(issue, dict):
-                errors.append("invalid issue disposition")
+                kind = "string" if isinstance(issue, str) else type(issue).__name__
+                errors.append(f"{label}: expected object with number, disposition and fix_commit_sha (found {kind})")
                 continue
             number = issue.get("number")
-            if (type(number) is not int or number <= 0 or number in numbers
-                    or issue.get("disposition") != "addressed"
-                    or not SHA.fullmatch(str(issue.get("fix_commit_sha", "")))):
-                errors.append("each issue needs unique number and addressed fix commit")
+            if type(number) is not int or number <= 0 or number in numbers:
+                mismatch(f"{label}.number", "a unique positive integer", number)
+            check_value(issue, "disposition", RECEIPT_CONTRACT["issues[].disposition"], label)
+            fix = issue.get("fix_commit_sha")
+            if not isinstance(fix, str) or not SHA.fullmatch(fix):
+                mismatch(f"{label}.fix_commit_sha", "a full lowercase commit SHA", fix)
             if "historical_resolution" in issue:
                 try:
                     historical_resolution_record(issue, receipt, ledger, target)
                 except SupervisorError as error:
                     errors.append(str(error))
-            if isinstance(number, int):
+            if type(number) is int:
                 numbers.add(number)
     if status == "no_changes":
         if (receipt.get("pr") is not None or issues != [] or not no_changes.get("explanation")
@@ -2035,6 +2153,35 @@ def heartbeat(config: dict, *, apply: bool, running: bool, **progress) -> dict:
     return value
 
 
+def read_claw_session(runtime: Path, *, at: datetime | None = None, max_age_seconds: int = 300) -> dict | None:
+    """Return fresh local role metadata, or None when a supervisor cannot be identified."""
+    current = at or datetime.now(timezone.utc)
+    try:
+        if (runtime / "STOP").exists():
+            return None
+        session = read_json(runtime / "claw-session.json")
+        pulse = read_json(runtime / "heartbeat.json")
+        if not isinstance(session, dict) or not isinstance(pulse, dict) or pulse.get("running") is not True:
+            return None
+        for record in (session, pulse):
+            stamp = datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00"))
+            if not 0 <= (current - stamp).total_seconds() <= max_age_seconds:
+                return None
+        if (any(not isinstance(session.get(k), str) or not session[k].strip()
+                for k in ("role", "host_label", "task", "run_id"))
+                or session["mode"] not in ("observe", "apply") or session["mode"] != pulse["mode"]
+                or pulse.get("run_id", session["run_id"]) != session["run_id"]
+                or session["last_report_path"] != "dashboard.json"):
+            return None
+        keys = session["supervised_mechs"]
+        if (not isinstance(keys, list) or not keys or not all(isinstance(k, str) and KEY.fullmatch(k) for k in keys)
+                or len(keys) != len(set(keys))):
+            return None
+        return session
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, SupervisorError):
+        return None
+
+
 class Supervisor:
     def __init__(self, config: dict, *, native=None, notifier=None, runner=command, stop_requested=None,
                  freshness_runner=None):
@@ -2085,6 +2232,18 @@ class Supervisor:
         if self.runtime.resolve() != self.runtime or directory.resolve().parent != self.runtime:
             raise SupervisorError("runtime path or repository directory is a symlink/escape")
         return directory
+
+    def save_dashboard(self, dashboard: dict) -> None:
+        """Write a separate local summary per run, with no terminal or native goal text."""
+        self.write(self.runtime / "dashboard.json", dashboard)
+        labels = self.config.get("claw_session", {})
+        self.write(self.runtime / "claw-session.json", {
+            "run_id": dashboard["run_id"], "mode": dashboard["mode"],
+            "role": labels.get("role", "supervisor"), "host_label": labels.get("host_label", "unknown"),
+            "task": labels.get("task", "Supervise configured goals"),
+            "supervised_mechs": [target["repository_key"] for target in self.config["targets"]],
+            "last_report_path": "dashboard.json", "updated_at": dashboard["updated_at"],
+        })
 
     def save(self, target: dict, ledger: dict) -> None:
         self.write(self.directory(target) / "ledger.json", ledger)
@@ -2472,7 +2631,7 @@ class Supervisor:
                 errors.append(f"required canonical skill missing: {path}")
         return errors
 
-    def progress(self, target: dict, ledger: dict) -> dict | None:
+    def progress(self, target: dict, ledger: dict, *, retain_budget: bool = False) -> dict | None:
         """Informational agent phase; this can never authorize a transition."""
         directory = self.directory(target)
         path = directory / "progress.json"
@@ -2502,9 +2661,27 @@ class Supervisor:
                 current = stamp.tzinfo is not None and last_dispatch <= stamp.timestamp() <= time.time() + 60 and time.time() - stamp.timestamp() < 86400
             except (TypeError, ValueError):
                 pass
-            return {"authority": "informational_only", "stage": reported["stage"], "cycle": reported.get("cycle", 1), "current": current,
-                    **{key: str(reported[key])[:500]
-                    for key in ("phase", "summary", "updated_at", "pr_url") if key in reported}}
+            result = {"authority": "informational_only", "stage": reported["stage"],
+                      "cycle": reported.get("cycle", 1), "current": current,
+                      **{key: str(reported[key])[:500]
+                         for key in ("phase", "summary", "updated_at", "pr_url") if key in reported}}
+            if (retain_budget and current and workflow_stage_key(ledger) == "open_issue_triage"
+                    and type(reported["stage"]) is int and type(reported.get("cycle")) is int
+                    and "deferred_budget" in reported):
+                from kg_microbe_workflows.issue_triage import live_deferred_budget
+                budget = live_deferred_budget(ledger, reported["deferred_budget"], stamp)
+                previous = ledger.get("deferred_budget")
+                if previous is not None:
+                    # Only append groups to a valid clock from this same goal.
+                    if live_deferred_budget(ledger, previous, stamp) != previous:
+                        return result
+                    groups = previous["selected_group_ids"]
+                    if groups and (budget is None or previous["started_at"] != budget["started_at"]
+                                   or groups != budget["selected_group_ids"][:len(groups)]):
+                        return result
+                if budget is not None and stamp.timestamp() <= time.time():
+                    ledger["deferred_budget"] = budget  # Private to the ledger, never in the dashboard.
+            return result
         except Exception as error:
             return {"authority": "ignored", "error": str(error)[:300]}
 
@@ -2544,7 +2721,7 @@ class Supervisor:
         fresh = self.observe(target, fresh=True, allow_redraw=False)
         fresh["agent_progress"] = self.progress(target, ledger)
         reason = None
-        if decide(ledger, fresh).get("action_id") != decision.get("action_id"):
+        if decide(ledger, fresh, session=self.directory(target)).get("action_id") != decision.get("action_id"):
             reason = "goal prerequisite changed before boundary maintenance"
         else:
             errors = self.skill_errors(target, ledger["stage"], ledger)
@@ -2604,9 +2781,10 @@ class Supervisor:
                 current_hash = hashlib.sha256(receipt_path.read_bytes()).hexdigest() if receipt_path.is_file() else None
                 if current_hash != decision.get("receipt_hash"):
                     return {"state": "not-sent", "reason": "receipt changed before repair instruction"}
-                current = repair_decision(ledger, observation, decision["repair_reason"], current_hash)
+                current = repair_decision(ledger, observation, decision["repair_reason"], current_hash,
+                                          session=receipt_path.parent)
             else:
-                current = decide(ledger, observation)
+                current = decide(ledger, observation, session=self.directory(target))
             if current.get("action_id") != decision.get("action_id"):
                 return {"state": "not-sent", "reason": "prerequisite changed before send"}
             errors = self.skill_errors(target, ledger["stage"], ledger)
@@ -2650,6 +2828,8 @@ class Supervisor:
                       "goal_identity": ledger["adopted_goal"], **delivery,
                       "native_step_index": ((observation.get("native") or {}).get("last_step") or {}).get("index"),
                       "instruction_sha256": instruction_hash}
+            if decision["action"] == "repair_closure":
+                action.update(repair_reason=decision["repair_reason"], receipt_hash=decision["receipt_hash"])
             ledger["actions"][identifier] = action
             self.save(target, ledger)  # durable intent before any terminal input
             try:
@@ -2727,6 +2907,7 @@ class Supervisor:
     def advance(self, target: dict, ledger: dict, receipt: dict, verification: dict, authority: str, *, apply: bool = False) -> dict:
         closed_stage = ledger["stage"]
         advanced = copy.deepcopy(ledger)
+        advanced.pop("deferred_budget", None)
         record = {"stage": closed_stage, "cycle": ledger.get("cycle", 1), "goal_identity": ledger["adopted_goal"],
                   "receipt_sha256": digest(receipt), "verification": verification, "completion_authority": authority}
         if ledger.get("schema_version") == 2:
@@ -2839,7 +3020,7 @@ class Supervisor:
             result = {"run_id": self.config["run_id"], "updated_at": now(),
                       "mode": "apply" if apply else "observe", "sessions": [],
                       "port_pressure": pressure}
-            self.write(self.runtime / "dashboard.json", result)
+            self.save_dashboard(result)
             return result
         rows = []
         deliveries = []
@@ -2881,7 +3062,9 @@ class Supervisor:
                 self.baseline(target, ledger)
             except Exception as error:
                 observation.update(error=str(error)[:700], ready=False)
-            observation["agent_progress"] = self.progress(target, ledger)
+            observation["agent_progress"] = self.progress(
+                target, ledger, retain_budget=not workflow_error and not freshness_error,
+            )
             receipt_path = directory / "completion.json"
             verification = None
             receipt_errors = []
@@ -2909,14 +3092,16 @@ class Supervisor:
                     freshness_error = str(error)
                 except Exception as error:
                     receipt_errors.append(str(error)[:700])
-            decision = decide(ledger, observation)
+            decision = decide(ledger, observation, session=directory)
             if freshness_error:
                 decision = {"phase": "blocked", "blocker": "repository_freshness", "reason": freshness_error}
             elif receipt_errors:
                 receipt_hash = hashlib.sha256(receipt_path.read_bytes()).hexdigest() if receipt_path.is_file() and not receipt_path.is_symlink() and receipt_path.resolve().parent == directory.resolve() else None
-                decision = repair_decision(ledger, observation, "; ".join(receipt_errors), receipt_hash)
+                decision = repair_decision(ledger, observation, "; ".join(receipt_errors), receipt_hash,
+                                           session=directory)
             elif decision.get("action") == "repair_closure" and receipt_path.is_file():
-                decision = repair_decision(ledger, observation, decision["repair_reason"], hashlib.sha256(receipt_path.read_bytes()).hexdigest())
+                decision = repair_decision(ledger, observation, decision["repair_reason"],
+                                           hashlib.sha256(receipt_path.read_bytes()).hexdigest(), session=directory)
             if decision.get("action"):
                 errors = self.skill_errors(target, ledger["stage"], ledger)
                 if workflow_stage_key(ledger) == "resolve_review_findings" and not previous_evidence(ledger, ledger["stage"]):
@@ -2943,6 +3128,7 @@ class Supervisor:
                       "verified_evidence_index_path": str(directory / "verified-evidence-index.json"),
                       "completion_receipt_path": str(receipt_path), "verification": verification,
                       "receipt_template": receipt_template(ledger, target),
+                      "receipt_contract": RECEIPT_CONTRACT,
                       "effective_workflow_path": str(directory / "effective-workflow.json"),
                       "goal_evidence_schema_path": next((source["path"] for source in ledger.get("workflow", {}).get("effective", {}).get("sources", []) if source["kind"] == "schema"), None),
                       "agent_progress": self.progress(target, ledger),
@@ -3025,7 +3211,7 @@ class Supervisor:
                         "recycle_performed_this_tick": self._port_pressure_recycled}
         dashboard = {"run_id": self.config["run_id"], "updated_at": now(), "mode": "apply" if apply else "observe", "sessions": rows,
                      "port_pressure": pressure}
-        self.write(self.runtime / "dashboard.json", dashboard)
+        self.save_dashboard(dashboard)
         lines = ["# Mech session workflow", "", f"Updated: {dashboard['updated_at']}", "",
                  "| Repository | Stage | Phase | Native goal | Detail |", "|---|---:|---|---|---|"]
         for row in rows:

@@ -73,7 +73,7 @@ from kg_microbe_workflows import (
     portable_effective_digest,
     stage_keys_for_version,
 )
-from kg_microbe_workflows.issue_triage import validate_frozen_issue_scope
+from kg_microbe_workflows.issue_triage import live_deferred_budget, validate_frozen_issue_scope
 from kg_microbe_workflows.pr_maintenance import PR_MAINTENANCE_POLICY
 from kg_microbe_workflows.pr_maintenance_remote import validate_frozen_pr_scope
 from kg_microbe_workflows.session_durability import public_summary
@@ -138,7 +138,7 @@ INVENTORY_STATES = (
     "not_required_parent_2_0",
 )
 BUDGET_STATES = (
-    "not_applicable_parent_version", "not_started", "unobservable", "unused", "consumed",
+    "not_applicable_parent_version", "not_started", "unobservable", "active", "unused", "consumed",
     "no_verified_closure", "invalid",
 )
 OBLIGATION_STATUSES = ("verified", "pending", "unknown", "not_required")
@@ -617,7 +617,7 @@ def _open_pr_limit(key: str, version: str, pr_snapshot: dict[str, Any] | None,
 
 def _budget(ledger: dict[str, Any], records: list[dict[str, Any]], version: str, cycle: int,
             stage: int, stage_key: str | None, inventory: dict[str, Any], warnings: set[str],
-            scope_tag: str) -> dict[str, Any]:
+            scope_tag: str, now: datetime) -> dict[str, Any]:
     result: dict[str, Any] = {"state": "not_started", "selected_group_count": None,
                               "limit_seconds": None, "started_at": None, "ended_at": None,
                               "elapsed_seconds": None}
@@ -627,10 +627,18 @@ def _budget(ledger: dict[str, Any], records: list[dict[str, Any]], version: str,
     if stage == 0:
         return result
     if stage_key == "open_issue_triage":
-        # The live shared budget has no runtime owner: it exists only in evidence
-        # that becomes authority at verified closure. Never guess it (Q6).
         if inventory["issues"]["state"] in {"frozen", "invalid"}:
             result["state"] = "unobservable"
+        saved = ledger.get("deferred_budget")
+        live = live_deferred_budget(ledger, saved, now)
+        if inventory["issues"]["state"] == "frozen" and live is not None and live == saved:
+            count = len(live["selected_group_ids"])
+            limit = live["limit_seconds"]
+            result.update(state="not_started", selected_group_count=count, limit_seconds=limit)
+            if count:
+                elapsed = int((now - _parse_time(live["started_at"])).total_seconds())
+                result.update(state="active", started_at=_utc(live["started_at"]),
+                              elapsed_seconds=elapsed, remaining_seconds=max(0, limit - elapsed))
         return result
     closure = next((record for record in reversed(records)
                     if record.get("cycle", 1) == cycle
@@ -974,7 +982,7 @@ def _ok_row(run: _Run, target: dict[str, Any], ledger: dict[str, Any], row_dir: 
         "open_pr_limit": _open_pr_limit(key, version, pr_snapshot, pr_origin, manifest),
         "stage1_inventory_status": inventory,
         "stage1_budget_state": _budget(ledger, records, version, cycle, stage, stage_key,
-                                       inventory, warnings, tag),
+                                       inventory, warnings, tag, now),
         "closure_obligations": _obligations(ledger, records, version, status_file, run, now,
                                             max_age, warnings, tag),
         "revision": {
