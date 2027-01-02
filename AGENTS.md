@@ -6,6 +6,12 @@ Start at [the documentation index](docs/README.md). Code and tests take
 precedence over older guidance. Never use reports in `docs/archive/` as current
 operating instructions. Keep historical completion, phase and session reports there.
 
+Never print credentials or authenticated URLs, push private inputs or logs,
+or post local paths, native session IDs or terminal text publicly.
+Only the approved receipt may leave a private audit.
+A review alone gives no permission to push, merge, file an issue, post a
+comment or send a message.
+
 ## Fact-based answers only
 
 Verify comparisons, counts, status and historical claims with a tool in this
@@ -46,6 +52,12 @@ or editing the manifest, configuring or validating roots, or changing fleet
 membership, Mech schemas/corpora or published Pages sites. Keep the companion
 site synchronized with those changes.
 
+For [governed files](docs/guides/VENDORED_GOVERNANCE.md), edit Claw’s canonical
+source. Never patch a Mech copy by hand. Preview pin updates with
+`just governed-workflow-pins`. After committing changes to [baseline inputs](docs/guides/MECH_TEMPLATE.md),
+preview the refresh with `uv run python -m kg_microbe_skills.template_cli refresh --source-root .`.
+Add `--apply` to either command to write the reviewed changes.
+
 ## Supported versus experimental surfaces
 
 Experimental or disabled paths include `openclaw-cli agent run` and
@@ -62,7 +74,13 @@ references or installing a rendered skill adapter.
 
 On the first checkout only, run `cp .env.example .env` and edit the repository roots.
 
-Run `uv sync --extra dev` and `uv run openclaw-cli config validate`. PR gates:
+Run `uv sync --extra dev` and `uv run openclaw-cli config validate`.
+
+### Core Python checks
+
+The [GitHub workflow](.github/workflows/tests.yaml) uses Python 3.13 and Node 22,
+checks the active cron profile and workflow pins, prepares the template source,
+verifies the baseline and runs Python 3.11, embedding and history tests.
 
 ```bash
 uvx ruff@0.16.3 check cli plugins pipelines src tests

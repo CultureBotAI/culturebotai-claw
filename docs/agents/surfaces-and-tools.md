@@ -1,6 +1,6 @@
 # Supported surfaces, architecture and shared console scripts
 
-Moved verbatim from `AGENTS.md`, which says when to read it. Code-span paths
+Adapted from `AGENTS.md`, which says when to read it. Code-span paths
 are relative to the repository root.
 
 ## Supported versus experimental surfaces
@@ -45,13 +45,11 @@ Supported:
   non-billing Codex/OpenScientist canaries. It remains separate from
   `kg_microbe_research`, which does not execute providers.
 - The assertion-based suite under `tests/` and fleet workflows under `.github/`.
+- [TraitMech’s label check](https://github.com/CultureBotAI/TraitMech/blob/main/.github/workflows/label-correspondence.yaml)
+  calls Claw’s [reusable workflow](../../.github/workflows/label-correspondence-reusable.yaml).
+  Claw tests its structure here. The caller runs the check on its own records.
 
 Experimental or disabled:
-
-- `.github/workflows/label-correspondence-reusable.yaml` until a Mech calls it.
-  A `workflow_call` workflow is only executed by a caller, so claw's own CI can
-  check its shape and nothing more. TraitMech is the canary (#180); the other
-  four adopt it only after that run passes for real.
 
 - `openclaw-cli agent run` and `pipeline run` execution without `--dry-run`.
 - Environment-curation apply mode; it raises until an atomic validated writer exists.

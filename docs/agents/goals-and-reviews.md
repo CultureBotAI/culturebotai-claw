@@ -1,6 +1,6 @@
 # Prompts, reviews, goal sessions and progress accounting
 
-Moved verbatim from `AGENTS.md`, which says when to read it. Code-span paths
+Adapted from `AGENTS.md`, which says when to read it. Code-span paths
 are relative to the repository root; links are relative to this file.
 
 ## Prompts and review workflow
@@ -31,6 +31,9 @@ are relative to the repository root; links are relative to this file.
   canonical hand-over prompt for the native `/goal` and the source vendored to
   each Mech.
   Do not recreate a project command named `/goal`.
+- Use [Fleet PR review](../../.claude/skills/fleet-pr-review/SKILL.md) to review
+  open pull requests across Claw and the Mechs. Report locally unless explicitly
+  asked to post. Leave the branches under review unchanged.
 - `.claude/workflows/dynamic-review.js` is the version-controlled source for
   `/dynamic-review`. It reports to the session by default and posts PR comments
   only when explicitly requested, and never for an incomplete review. Run it by
