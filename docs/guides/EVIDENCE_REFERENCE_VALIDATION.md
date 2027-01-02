@@ -260,6 +260,8 @@ non-normal path, lies in a refused place (below), names no file, or names a
 file whose bytes do not hash to its `sha256`; if several entries share a
 reference and not exactly one is selected; or if any field is malformed. The
 same places are refused for the map file itself and for `--output-dir`.
+Keep the output directory in place throughout the run. The path check
+cannot prevent a later rename of the directory or its parents.
 
 A path lies in a refused place when it is inside the Mech checkout under
 examination or the claw checkout, or inside any other git checkout. Checkouts
@@ -365,11 +367,11 @@ printed. Libraries can write text from the file they read to the console: the
 validator's PDF reader logs raw bytes of the page it could not parse. So the
 worker disables logging, ignores warnings and points its standard output and
 error descriptors at the null device before importing the validator, and
-writes its own lines through duplicates of the original descriptors. The
-caller accepts only fixed refusal formats after the worker prefix. Diagnostic
-fields can include an entry or line number and a controlled reason. Paths,
-map values, parser messages, library output and unexpected exception details
-are withheld. The command exits 0
+writes its own lines through duplicates of the original descriptors.
+Code in the same process can still write directly to those duplicates.
+The caller checks the worker prefix and refusal format but cannot identify
+the writer. Only an allowed reason and controlled fields such as a line
+number can appear in a refusal. Other diagnostics are withheld. The command exits 0
 for any counts and 2 when it cannot stand behind them.
 
 `tests/test_evidence_source_check.py` runs the worker under the validator the

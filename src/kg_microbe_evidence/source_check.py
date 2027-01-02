@@ -16,11 +16,9 @@ reference is empty (the gate found no citation it could use) and an item
 citing nothing the map lists are left out, each class counted on its own line.
 
 The worker receives paths, hashes and quotes, and returns only verdicts,
-reason codes, hashes and character counts, and the only line of its stderr
-ever shown is one it wrote itself; nothing here writes or prints any of the
-article text. Reports go to `--output-dir`, which, like the map and every
-file it lists, may lie neither in the Mech checkout or the claw checkout nor
-in any other git checkout.
+reason codes, hashes and character counts. The caller displays only a
+recognized refusal from stderr. Keep `--output-dir` in place after the path
+check. The directory, the map and its files must lie outside all checkouts.
 
 Exit status is 0 for any counts, and 2 when the counts cannot be trusted: a
 map or output directory that is refused, records that cannot be read (listed
@@ -298,9 +296,8 @@ def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None,
 
     `run_worker` gives the worker a process group of its own and kills the
     group after `timeout` seconds or on an interrupt. If the worker fails, only
-    a recognized refusal with the worker prefix is shown: the worker writes
-    nothing else there, and anything else (uv's output, or a library's, which
-    can quote the file read) is withheld.
+    a recognized refusal with the worker prefix is shown. Other diagnostic
+    text may contain private material and is withheld.
     """
     def match(jobs: Sequence[Job]) -> SourceRun:
         payload = "".join(json.dumps(job.__dict__) + "\n" for job in jobs)
