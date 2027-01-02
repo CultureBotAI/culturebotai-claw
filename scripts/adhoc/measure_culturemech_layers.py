@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare CultureMech's derived and authoritative record layers for the quote gate.
 
-Purpose: CultureMech's manifest record_globs name data/merge_yaml/merged/, which
+Purpose: CultureMech's manifest originally named data/merge_yaml/merged/, which
 its AGENTS.md calls derived ("Regenerate; do not edit"); data/normalized_yaml/
 is the authoritative corpus. This measures, offline and read-only, how many
 quote-bearing evidence items each layer holds and how their citations split
@@ -22,7 +22,7 @@ import yaml
 from kg_microbe_evidence import EvidenceConfig, EvidenceValidator, bears_quote, iter_evidence
 
 Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-LAYERS = {"derived merged (record_globs)": "data/merge_yaml/merged/*.yaml",
+LAYERS = {"derived merged": "data/merge_yaml/merged/*.yaml",
           "authoritative normalized": "data/normalized_yaml/**/*.yaml"}
 
 

@@ -429,11 +429,10 @@ records are generated from its curation sources, whose evidence they carry
 unchanged, so a repair goes into the curation source and is regenerated.
 
 The gate reads the manifest's `record_globs`, so they must name a Mech's
-authoritative records. CultureMech's name its derived merged layer, which is
-stale on evidence (91 quotes against 38,580 in the authoritative normalized
-corpus, almost all citing web or database sources), so CultureMech is not
-adopted ([#774](https://github.com/CultureBotAI/culturebotai-claw/issues/774),
-[#779](https://github.com/CultureBotAI/culturebotai-claw/issues/779)).
+authoritative records. CultureMech now selects the maintained recipes under
+`data/normalized_yaml/` ([#779](https://github.com/CultureBotAI/culturebotai-claw/issues/779)).
+Its gate remains disabled until it can check web and database citations
+([#774](https://github.com/CultureBotAI/culturebotai-claw/issues/774)).
 
 The other eleven stay disabled, and each manifest reason records the
 measurement and what adoption needs:
