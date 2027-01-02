@@ -57,7 +57,7 @@ from kg_microbe_fleet.roots import (  # noqa: E402
 from kg_microbe_fleet.roots import (  # noqa: E402
     claw_root as default_claw_root,
 )
-from kg_microbe_pages.budgets import BudgetError, load_budgets  # noqa: E402
+from kg_microbe_pages.budgets import BudgetError, NativeBudgetCheck, load_budgets  # noqa: E402
 from kg_microbe_pages.budgets import audit as audit_pages_budget  # noqa: E402
 from kg_microbe_site.contract import check_site, site_asset_base, site_base_path  # noqa: E402
 from kg_microbe_site.contrast import check_stylesheet  # noqa: E402
@@ -470,6 +470,7 @@ def collect_local_audits(claw_root: Path | None = None) -> list[dict[str, Any]]:
             "budget_total_bytes": None,
             "budget_total_files": None,
             "budget_failures": [],
+            "budget_note": None,
             "site_contract_ok": None,
             "site_html_pages": None,
             "site_stylesheets": None,
@@ -494,6 +495,8 @@ def collect_local_audits(claw_root: Path | None = None) -> list[dict[str, Any]]:
                 row["budget_total_files"] = metrics.get("total_files")
                 row["budget_failures"] = list(failures)
                 row["budget_ok"] = len(failures) == 0
+            except NativeBudgetCheck as exc:
+                row["budget_note"] = str(exc)
             except (BudgetError, OSError, KeyError) as exc:
                 row["budget_ok"] = False
                 row["budget_failures"] = [str(exc)]
@@ -600,7 +603,8 @@ def local_audit_is_healthy(audit_row: dict[str, Any]) -> bool:
     if not audit_row.get("configured"):
         return False
     if audit_row.get("page_budgets_enabled") and not audit_row.get("budget_ok"):
-        return False
+        if audit_row.get("budget_ok") is False or not audit_row.get("budget_note"):
+            return False
     if audit_row.get("site_contract_enabled") and not audit_row.get("site_contract_ok"):
         return False
     return True
@@ -696,6 +700,8 @@ def render(data: dict[str, Any], check_live: bool = True) -> str:
                 if row["page_budgets_enabled"]
                 else "N/A"
             )
+            if row.get("budget_note"):
+                b_state = "NATIVE"
             c_state = (
                 ("PASS" if row["site_contract_ok"] else "FAIL")
                 if row["site_contract_enabled"]
@@ -717,6 +723,8 @@ def render(data: dict[str, Any], check_live: bool = True) -> str:
                 f"{row['mech']:<23} {b_state:<10} {files_s:<8} {bytes_s:<12} {c_state:<10} {html_s:<6} {css_s:<5} {findings_s}"
             )
 
+            if row.get("budget_note"):
+                lines.append(f"  NOTE {row['budget_note']}")
             lines.extend(f"  NOTE {note}" for note in row.get("site_notes", ()))
 
     lines.extend(["", "Coverage"])

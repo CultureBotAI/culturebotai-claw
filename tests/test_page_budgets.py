@@ -195,8 +195,7 @@ def test_a_budget_file_is_read(tmp_path):
     ],
 )
 def test_an_unusable_budget_declaration_is_refused(tmp_path, body, message):
-    """A budget nothing reads is a limit nobody is holding to, and a typo in a
-    metric name is exactly how one stops being enforced."""
+    """Unknown keys and invalid limits fail the shared check."""
     with pytest.raises(BudgetError, match=message):
         load_budgets(_budgets(tmp_path, body))
 
@@ -260,3 +259,56 @@ def test_a_mech_without_budgets_reports_the_reason(capsys):
 
     assert main(["audit", "--mech", "culturemech"]) == 0
     assert "declares no page budgets" in capsys.readouterr().out
+
+
+_NATIVE_LIMITS = {
+    "site_total_bytes": 2000,
+    "site_file_count": 20,
+    "browse_index_total_bytes": 500,
+    "largest_browse_shard_bytes": 100,
+    "detail_total_bytes": 1000,
+    "largest_detail_bucket_bytes": 200,
+}
+
+
+def test_native_check_requires_the_file_and_the_full_format(tmp_path, monkeypatch, capsys):
+    from kg_microbe_pages import __main__ as cli
+
+    config = tmp_path / "conf/pages_budgets.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps(_NATIVE_LIMITS))
+    monkeypatch.setattr(cli, "resolve_mech_root", lambda *a, **kw: tmp_path)
+    args = ["audit", "--mech", "proteintraitsmech"]
+    assert cli.main(args) == 2
+    error = capsys.readouterr().err
+    assert "unknown keys" in error and "nobody" not in error
+
+    script = tmp_path / "scripts/audit_pages_size.py"
+    script.parent.mkdir()
+    script.write_text("raise AssertionError('do not execute checkout code')\n")
+    assert cli.main(args) == 0
+    output = capsys.readouterr()
+    assert "scripts/audit_pages_size.py" in output.err
+    assert "NOTE" in output.err
+    assert "not measured" in output.err
+
+    # A missing field, an extra typo and a bad value must never switch the check off.
+    for broken in (
+        {"site_total_bytes": 10, "site_file_count": 3},
+        {**_NATIVE_LIMITS, "typo": 1},
+        *({**_NATIVE_LIMITS, "detail_total_bytes": v} for v in (None, True, -1, "1")),
+    ):
+        config.write_text(json.dumps(broken))
+        assert cli.main(args) == 2
+
+
+@pytest.mark.parametrize("bad", [b"\xff", b"{", b"[]", b"{}", b'{"groups": [1]}'])
+def test_damaged_files_never_delegate_to_a_local_script(tmp_path, bad):
+    script = tmp_path / "scripts/audit_pages_size.py"
+    script.parent.mkdir()
+    script.touch()
+    config = tmp_path / "conf/pages_budgets.json"
+    config.parent.mkdir()
+    config.write_bytes(bad)
+    with pytest.raises(BudgetError):
+        load_budgets(config)

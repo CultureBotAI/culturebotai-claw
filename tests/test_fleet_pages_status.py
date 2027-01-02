@@ -437,3 +437,47 @@ def test_colour_notes_and_measured_failures_reach_both_commands(tmp_path, monkey
         report = render({"org": "Org", "results": [], "repos_discovered": 0,
                          "repo_listing_truncated": False, "local_audits": [row]})
         assert "NOTE" in report and "--extra" in report
+
+
+def test_native_budget_is_named_without_claiming_a_pass(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import fleet_pages_status as status
+
+    cap = SimpleNamespace(
+        is_enabled=True,
+        settings={"site_path": "_site", "budgets_path": "conf/pages_budgets.json"},
+    )
+    mech = SimpleNamespace(github="Org/Demo", capabilities={"page_budgets": cap})
+    monkeypatch.setattr(status, "load_fleet_manifest", lambda: SimpleNamespace(mechs={"demo": mech}))
+    monkeypatch.setattr(status, "resolve_mech_root", lambda *a, **kw: tmp_path)
+    path = tmp_path / "conf/pages_budgets.json"
+    path.parent.mkdir()
+    path.write_text(
+        '{"site_total_bytes": 100, "site_file_count": 10, "browse_index_total_bytes": 5, '
+        '"largest_browse_shard_bytes": 2, "detail_total_bytes": 50, "largest_detail_bucket_bytes": 5}'
+    )
+    script = tmp_path / "scripts/audit_pages_size.py"
+    script.parent.mkdir()
+    script.write_text("raise AssertionError('do not execute checkout code')\n")
+    row, = status.collect_local_audits(tmp_path)
+    assert status.local_audit_is_healthy(row)
+    assert row["budget_ok"] is None and not row["budget_failures"]
+    assert "scripts/audit_pages_size.py" in row["budget_note"]
+    report = render({"org": "Org", "results": [], "repos_discovered": 0,
+                     "repo_listing_truncated": False, "local_audits": [row]})
+    assert "NATIVE" in report and "scripts/audit_pages_size.py" in report
+
+    for invalid in ("{", '{"site_total_bytes": -1}'):
+        path.write_text(invalid)
+        row, = status.collect_local_audits(tmp_path)
+        assert row["budget_ok"] is False and row["budget_failures"]
+        assert not status.local_audit_is_healthy(row)
+
+    # The presence of a local script must never hide a real shared budget breach.
+    path.write_text('{"site_total_bytes": 1}')
+    (tmp_path / "_site").mkdir()
+    (tmp_path / "_site/index.html").write_text("too large")
+    row, = status.collect_local_audits(tmp_path)
+    assert not status.local_audit_is_healthy(row)
+    assert "site_total_bytes" in row["budget_failures"][0]
