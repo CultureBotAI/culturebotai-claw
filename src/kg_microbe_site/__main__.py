@@ -108,15 +108,15 @@ def main(argv: list[str] | None = None) -> int:
     for finding in findings:
         print(finding, file=sys.stderr)
     for entry in contrast:
-        print(entry, file=sys.stderr)
+        print(f"NOTE {entry}" if entry.is_note else entry, file=sys.stderr)
     counts = Counter(finding.code for finding in findings)
-    counts.update(entry.code for entry in contrast)
+    counts.update(entry.code for entry in contrast if not entry.is_note)
     summary = ", ".join(f"{code} {n}" for code, n in sorted(counts.items())) or "clean"
     print(
         f"{args.mech}: {len(pages)} pages and "
         f"{len(stylesheets)} stylesheet(s) under {site}: {summary}"
     )
-    return 1 if findings or contrast else 0
+    return 1 if counts else 0
 
 
 if __name__ == "__main__":  # pragma: no cover - console entry point
