@@ -193,6 +193,3 @@ counters, publication or the `mech-progress-data` branch; handling monitoring
 requests or live control code; reviewing PRs, issues, Mech HTML or repository
 clutter; or running or changing `/curate`, `/goal` prompts, project commands,
 or review workflows in `.claude/workflows/`.
-
-- [Fleet activity status](.claude/skills/fleet-activity-status/SKILL.md) tables what
-  was opened, merged and closed in the last week, with CI and merge times.
