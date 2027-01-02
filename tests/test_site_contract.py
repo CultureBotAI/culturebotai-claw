@@ -579,10 +579,10 @@ _ENABLED = sorted(
     if (c := mech.capabilities.get("site_contract")) is not None and c.is_enabled
 )
 
-# What each enabled corpus actually reports, measured. A row here is the claim
-# that someone looked; an empty set is a measurement, not a default.
+# Expected findings for each measured site. Keep a broken link visible until
+# the publisher fixes it, even when a former heading error has gone away.
 BASELINES = {
-    "communitymech": {"HEADING_LEVEL_SKIPPED"},
+    "communitymech": set(),
     "traitmech": set(),
     "cellstructuremech": set(),
     "antibioticmech": set(),
@@ -656,13 +656,27 @@ def test_the_measured_corpora_are_the_ones_declared():
 
 @pytest.mark.parametrize("mech", _ENABLED)
 def test_a_declared_site_still_holds_to_the_contract(mech):
-    """The measured baseline, kept. CommunityMech's three skipped heading levels
-    are the whole of it; TraitMech is clean once its charting CDN is declared."""
+    """Check the published pages and all internal references, including related records."""
     try:
         root = resolve_mech_root(mech, claw_root=CLAW_ROOT)
     except MechRootError as exc:
         pytest.skip(f"needs a {mech} checkout: {exc}")
 
+    _check_declared_site(mech, root)
+
+
+def test_community_site_accepts_fixed_headings_but_still_rejects_missing_pages(tmp_path):
+    write(tmp_path / "docs", "index.html", "<h2>Related communities</h2>")
+    _check_declared_site("communitymech", tmp_path)
+    write(tmp_path / "docs", "index.html", "<h3>Related communities</h3>")
+    with pytest.raises(AssertionError, match="HEADING_LEVEL_SKIPPED"):
+        _check_declared_site("communitymech", tmp_path)
+    write(tmp_path / "docs", "index.html", '<a href="isolate.html">Isolate</a>')
+    with pytest.raises(AssertionError, match="BROKEN_REFERENCE"):
+        _check_declared_site("communitymech", tmp_path)
+
+
+def _check_declared_site(mech, root):
     capability = MANIFEST.mechs[mech].capabilities["site_contract"]
     site = root / capability.settings["site_path"]
     if not site.is_dir():
