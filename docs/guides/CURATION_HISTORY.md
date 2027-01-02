@@ -52,7 +52,7 @@ recipes and a validity check that make it usable; the table says which do not.
 | TaxonMech | yes | yes | the qc runner, `scripts/run_qc.py` |
 | NaturalProductMech | yes | `new-history` only | nothing yet |
 | AntibioticMech | yes | no | nothing yet — CultureBotAI/AntibioticMech#205 |
-| PathwayMech | yes | no | nothing yet — #515 |
+| PathwayMech | yes | `new-history`, `validate-history` | `main.yaml` runs `pathwaymech-run-qc` on pull requests and merge groups |
 
 Where validity is checked differs on purpose. A repository whose qc runner is
 the single authoritative gate puts it there; one that already separates

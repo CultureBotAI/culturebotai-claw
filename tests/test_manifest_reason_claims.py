@@ -409,6 +409,16 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
+
+def test_pathway_history_adoption_matches_the_guide():
+    history = MANIFEST.mechs["pathwaymech"].capabilities["curation_history"]
+    assert history.status == "enabled"
+    guide = (CLAW_ROOT / "docs/guides/CURATION_HISTORY.md").read_text()
+    row = next(line for line in guide.splitlines() if line.startswith("| PathwayMech |"))
+    for command in ("new-history", "validate-history", "pathwaymech-run-qc"):
+        assert command in row
+
+
 @pytest.mark.parametrize("size", [4, 39])
 def test_cellstructure_writer_audit_depends_on_the_script_not_corpus_size(
     tmp_path, monkeypatch, size

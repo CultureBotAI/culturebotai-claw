@@ -2132,15 +2132,12 @@ mechs:
       record_review:
         status: enabled
       curation_history:
-        status: disabled
+        status: enabled
         reason: >-
-          Pathway records carry an inline curation_history of CurationEvent, a
-          class of PathwayMech's own src/pathwaymech/schema/pathwaymech.yaml;
-          the governed src/pathwaymech/schema/history.yaml is vendored, the
-          justfile's new-history recipe scaffolds history/ records, and CI
-          validates history/ through pathwaymech-run-qc. That meets the
-          condition this declaration set for enabling (#515), where the switch
-          awaits review.
+          The justfile scaffolds HistoryRecord entries under history/ with
+          new-history. CI runs pathwaymech-run-qc, which validates them against
+          src/pathwaymech/schema/history.yaml. Inline events defined in
+          src/pathwaymech/schema/pathwaymech.yaml are separate.
         reason_claims:
           present: ["history", "src/pathwaymech/schema/history.yaml", "src/pathwaymech/schema/pathwaymech.yaml", "justfile"]
       # Closed-mode LinkML validation (pathwaymech-validate-strict) runs in
