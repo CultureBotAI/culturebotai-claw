@@ -169,7 +169,7 @@ test('color legends count the entire view and keep the bookmark and text alterna
   canvas.clientWidth = canvas.clientHeight = 240;
   canvas.getBoundingClientRect = () => ({left: 0, top: 0});
   const drawn = [];
-  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
+  canvas.getContext = () => ({setTransform() {}, strokeRect() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
   win.dispatchEvent(new Event('resize'));
   const click = new Event('click');
   Object.assign(click, {clientX: drawn.at(-1)[0] + canvas.clientLeft, clientY: drawn.at(-1)[1] + canvas.clientTop});
@@ -552,7 +552,7 @@ test('switching saved modes restores the bookmark and leaves the parent asset ca
   canvas.clientWidth = 240; canvas.clientHeight = 240;
   canvas.getBoundingClientRect = () => ({left: 0, top: 0});
   const drawn = [];
-  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
+  canvas.getContext = () => ({setTransform() {}, strokeRect() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
   win.dispatchEvent(new Event('resize'));
   const click = new Event('click');
   Object.assign(click, {clientX: drawn[1][0] + canvas.clientLeft, clientY: drawn[1][1] + canvas.clientTop});
@@ -892,7 +892,7 @@ test('mounted reader fetches only the chosen set and rejects stale or corrupt re
   canvas.clientHeight = 120;
   canvas.getBoundingClientRect = () => ({left: 12, top: 5});
   let drawn = [];
-  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
+  canvas.getContext = () => ({setTransform() {}, strokeRect() {}, beginPath() {}, arc(x, y) { drawn.push([x, y]); }, fill() {}});
   win.dispatchEvent(new Event('resize'));
   assert.deepEqual(drawn[0], [138, 102]);
   const click = new Event('click');
@@ -1008,7 +1008,7 @@ test('mounted reader retries the index, selects governed ties and synchronizes u
   canvas.clientWidth = 200; canvas.clientHeight = 200; canvas.clientLeft = 1; canvas.clientTop = 1;
   canvas.getBoundingClientRect = () => ({left: 10, top: 20});
   const dots = [];
-  canvas.getContext = () => ({setTransform() {}, beginPath() {}, arc(x, y) { dots.push([x, y]); }, fill() {}});
+  canvas.getContext = () => ({setTransform() {}, strokeRect() {}, beginPath() {}, arc(x, y) { dots.push([x, y]); }, fill() {}});
   win.dispatchEvent(new Event('resize'));
   assert.deepEqual(dots, [[100, 18], [100, 18], [100, 182]]);
   const hover = locate(node => 'data-map-hover' in node.attrs);
@@ -1049,3 +1049,52 @@ test('mounted reader retries the index, selects governed ties and synchronizes u
   await pair;
   assert.equal(siblingCanceled, true);
 });
+
+for (const width of [320, 1024]) {
+  test(`selection and keyboard focus mark isolated and crowded records at ${width}px`, async t => {
+    const {host, doc, win, locate, status} = mockBrowser(t);
+    // A and B coincide. C lies within the same hit radius even at desktop width.
+    const body = JSON.stringify([0, 0, 0.01, 1].map((x, i) => ({
+      identifier: 'ABCD'[i], label: 'Record ' + i, x, y: 0, page: i + '.html'
+    })));
+    const entry = {...set, point_format: 'governed-text-v1', sha256: createHash('sha256').update(body).digest('hex'),
+      coverage: {total: 4, eligible: 4, embedded: 4, shown: 4}};
+    const index = {format_version: 1, default_set: entry.id, sets: [entry]};
+    t.mock.method(globalThis, 'fetch', async url =>
+      new Response(url.pathname.endsWith('index.json') ? JSON.stringify(index) : body));
+    const ready = status(detail => detail.count === 4);
+    mountViewer(host);
+    await ready;
+    const canvas = locate(node => 'data-map-canvas' in node.attrs);
+    const selected = locate(node => 'data-map-selected' in node.attrs);
+    const results = locate(node => 'data-map-results' in node.attrs);
+    canvas.clientWidth = width;
+    canvas.clientHeight = 200;
+    canvas.getBoundingClientRect = () => ({left: 0, top: 0});
+    const marks = new Set();
+    canvas.getContext = () => ({
+      setTransform() { marks.clear(); }, beginPath() {}, arc() {}, fill() {},
+      strokeRect(x, y, w, h) { marks.add([x + w / 2, y + h / 2].join(',')); }
+    });
+    win.dispatchEvent(new Event('resize'));
+    const click = x => canvas.dispatchEvent(Object.assign(new Event('click'), {clientX: x, clientY: 100}));
+    click(width - 18);
+    assert.deepEqual([...marks], [`${width - 18},100`]);
+    assert.equal(selected.children[0].dataset.mapPoint, 'D');
+    click(18);
+    assert.deepEqual(selected.children.map(item => item.dataset.mapPoint), ['A', 'B', 'C']);
+    assert.deepEqual(selected.querySelectorAll('a').map(a => a.href), [0, 1, 2].map(i => new URL(i + '.html', root).href));
+    const nearby = 18 + (width - 36) * 0.01;
+    assert.deepEqual([...marks], ['18,100', `${nearby},100`]);
+    const row = results.children[2];
+    row.children[0].focus();
+    row.dispatchEvent(new Event('focusin'));
+    assert.deepEqual([...marks], [`${nearby},100`]);
+    doc.activeElement = null;
+    row.dispatchEvent(new Event('focusout'));
+    assert.equal(marks.size, 2);
+    click(width / 2);
+    assert.equal(marks.size, 0);
+    assert.equal(selected.children.length, 0);
+  });
+}

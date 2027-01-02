@@ -858,7 +858,18 @@ def test_recheck_report_directory_after_matching(habitat, tmp_path, capsys, chan
         assert snapshot(saved) == {previous.name: b"earlier report\n"}
 
 
-def test_cli_prints_only_the_workers_own_line_when_it_fails(habitat, tmp_path, capsys, monkeypatch):
+
+def test_source_check_guide_explains_what_a_refusal_proves():
+    # An allowed message alone cannot identify which code wrote the line.
+    line = "source check worker: input line 3: the mapped file cannot be read"
+    assert line in str(source_check._worker_failure(2, line))
+    guide = Path(__file__).resolve().parents[1] / "docs/guides/EVIDENCE_REFERENCE_VALIDATION.md"
+    text = " ".join(guide.read_text().split())
+    assert "cannot identify the writer" in text
+    assert "keep the output directory in place" in text.casefold()
+
+
+def test_cli_prints_only_the_recognized_refusal_when_the_worker_fails(habitat, tmp_path, capsys, monkeypatch):
     root, _, path = habitat
     library = "Could not read PDF: PdfReadError: b'Omicron-binds-sigma) Tj } ET'"
     refusal = "source check worker: input line 3: the mapped file no longer has the sha256 the map records"

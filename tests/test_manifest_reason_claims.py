@@ -129,6 +129,7 @@ def test_the_reasons_that_make_checkable_claims_are_the_ones_declared():
         "cellstructuremech.source_catalogue",
         "cellstructuremech.unmapped_inventory_input",
         "cellstructuremech.writer_audit",
+        "cmmmech.causal_graph_coverage",
         "cmmmech.curation_history",
         "cmmmech.deep_research",
         "cmmmech.id_label_validation",
@@ -269,6 +270,24 @@ def test_a_declared_claim_holds_against_the_repository(mech, cap, reason, capabi
             f"{mech}.{cap}'s reason asserts {relative} does NOT exist in "
             f"{where}, and it does"
         )
+
+
+def test_cmmmech_graph_example_has_a_directed_edge():
+    capability = MANIFEST.mechs["cmmmech"].capabilities["causal_graph_coverage"]
+    example = "data/records/glushinskite.yaml"
+    assert example in capability.reason_claims.present
+    try:
+        root = resolve_mech_root("cmmmech", claw_root=CLAW_ROOT)
+    except MechRootError as exc:
+        pytest.skip(f"needs a CMMMech checkout: {exc}")
+    if _tracked_on_main(root, example) is None:
+        pytest.skip("CMMMech origin/main cannot be read")
+    raw = subprocess.check_output(["git", "-C", str(root), "show", f"origin/main:{example}"])
+    assert any(
+        edge.get("source") and edge.get("target")
+        for graph in yaml.safe_load(raw)["causal_graphs"]
+        for edge in graph["edges"]
+    )
 
 
 def test_the_claw_prefixed_claims_are_checked_even_with_no_mech_checkout():

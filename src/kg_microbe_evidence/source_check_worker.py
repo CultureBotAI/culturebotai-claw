@@ -13,7 +13,7 @@ per format and the least text worth comparing with, then one
 length of the text the reader returned. Neither quotes nor article text are
 echoed.
 
-Nothing a library writes reaches the caller. Run as a script, the worker first
+Run as a script, the worker first
 disables logging, ignores warnings and points descriptors 1 and 2 at the null
 device; its JSON lines and its one-line refusal go to duplicates of the
 original two descriptors, and the refusal always starts with `PREFIX`. A
@@ -318,12 +318,11 @@ def run(expected_version: str, lines: list[str]) -> list[dict[str, Any]]:
 
 
 def own_streams() -> tuple[TextIO, TextIO]:
-    """Keep every library's output away from the caller; return the worker's own stdout and stderr.
+    """Redirect ordinary output and return streams for results and refusals.
 
-    Logging is disabled and warnings are ignored, and descriptors 1 and 2 (and
-    so `sys.stdout` and `sys.stderr`) are pointed at the null device, which
-    also silences native code. The streams returned write to duplicates of the
-    original descriptors, and only the worker writes to them.
+    Logging and warnings are disabled. Writes to descriptors 1 and 2 go to
+    the null device. Other code in this process can still write directly to
+    the duplicates used by the returned streams.
     """
     logging.disable(logging.CRITICAL)
     warnings.simplefilter("ignore")

@@ -2575,7 +2575,11 @@ mechs:
           the shared corpus-statistics adapter.
       causal_graph_coverage:
         status: disabled
-        reason: Mechanism evidence is modeled without nodes or directed causal edges.
+        reason: >-
+          Records such as data/records/glushinskite.yaml contain directed graphs.
+          The shared coverage report has no field mapping for CMMMech.
+        reason_claims:
+          present: ["data/records/glushinskite.yaml"]
       page_budgets:
         status: disabled
         reason: A pages/ tree exists, but no conf/pages_budgets.json declares its budgets.
