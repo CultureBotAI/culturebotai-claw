@@ -395,6 +395,9 @@ def isolated_producer_probe(tmp_path, mode):
     (fixture / "scripts").mkdir(parents=True)
     for name in ("build_mim_ingredient_sssom.py", "kgm_unified_mappings.py"):
         shutil.copyfile(SCRIPTS / name, fixture / "scripts" / name)
+    for relative in ("src/kg_microbe_governance/artifacts/scripts/record_review.py", "uv.lock"):
+        (fixture / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SCRIPTS.parent / relative, fixture / relative)
     for package in ("kg_microbe_utils", "kg_microbe_write", "kg_microbe_fleet"):
         shutil.copytree(SCRIPTS.parent / "src" / package, fixture / "src" / package,
                         ignore=shutil.ignore_patterns("__pycache__"))
