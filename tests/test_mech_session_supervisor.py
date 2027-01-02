@@ -1099,6 +1099,33 @@ def test_old_cycle_actions_cannot_authorize_acceptance_repair_or_completion(cycl
     assert ledger["awaiting_goal"] and ledger["actions"][before]["state"] == "uncertain"
 
 
+@pytest.mark.parametrize("cycle,stage", [(1, 5), (2, 2)])
+def test_earlier_progress_is_stale_even_when_the_goal_changed(cycle_setup, monkeypatch, cycle, stage):
+    setup = cycle_setup
+    instance = cycle_instance(setup, monkeypatch)
+    setup.ledger.update(cycle=2, stage=3)
+    progress = {key: setup.receipt[key] for key in ("run_id", "repository_key")}
+    progress.update(cycle=cycle, stage=stage, goal_identity={"start_step_index": 99})
+    supervisor.atomic_json(instance.directory(setup.target) / "progress.json", progress)
+    assert instance.progress(setup.target, setup.ledger) == {
+        "authority": "ignored", "stale": True, "error": f"progress.json is from cycle {cycle} stage {stage}",
+    }
+
+
+@pytest.mark.parametrize("changes", [
+    {"run_id": "foreign"}, {"repository_key": "foreign"}, {"cycle": 3}, {"cycle": 2, "stage": 4},
+    {"cycle": True}, {"stage": "1"}, {"cycle": 0}, {"stage": -1},
+])
+def test_foreign_future_or_invalid_progress_is_a_mismatch(cycle_setup, monkeypatch, changes):
+    setup = cycle_setup
+    instance = cycle_instance(setup, monkeypatch)
+    setup.ledger.update(cycle=2, stage=3)
+    progress = {key: setup.receipt[key] for key in ("run_id", "repository_key", "cycle", "stage")}
+    progress.update(changes)
+    supervisor.atomic_json(instance.directory(setup.target) / "progress.json", progress)
+    assert instance.progress(setup.target, setup.ledger) == {"authority": "ignored", "error": "progress identity mismatch"}
+
+
 def test_old_cycle_receipt_and_progress_are_rejected(cycle_setup, monkeypatch):
     setup = cycle_setup
     setup.ledger["cycle"] = 2

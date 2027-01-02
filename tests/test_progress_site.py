@@ -68,4 +68,5 @@ def test_progress_dynamic_content_has_no_html_interpolation() -> None:
     assert "outerHTML" not in script
     assert "insertAdjacentHTML" not in script
     assert "textContent" in script
+    assert "exclusionLabel(repo)" in script
     assert 'new URL("data/progress.json", import.meta.url)' in script
