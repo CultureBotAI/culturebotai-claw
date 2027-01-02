@@ -410,7 +410,6 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
-
 def test_pathway_history_adoption_matches_the_guide():
     history = MANIFEST.mechs["pathwaymech"].capabilities["curation_history"]
     assert history.status == "enabled"
@@ -418,7 +417,6 @@ def test_pathway_history_adoption_matches_the_guide():
     row = next(line for line in guide.splitlines() if line.startswith("| PathwayMech |"))
     for command in ("new-history", "validate-history", "pathwaymech-run-qc"):
         assert command in row
-
 
 
 def test_antibiotic_label_check_requires_its_target_file_on_main(tmp_path, monkeypatch):

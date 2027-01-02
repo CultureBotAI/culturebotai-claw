@@ -214,7 +214,9 @@ def test_review_eligibility_is_independent_of_scientific_curation():
         assert key not in eligible
         for name in ("review-yaml-record", "review-yaml-category", "curate-yaml-record"):
             assert key not in applicable_mechs(canonical[name])
-    for key in ("aimech", "cmmmech", "pathwaymech", "naturalproductmech"):
+    assert "pathwaymech" in applicable_mechs(canonical["curate-yaml-record"])
+    assert "pathwaymech" in applicable_mechs(canonical["review-yaml-record"])
+    for key in ("aimech", "cmmmech", "naturalproductmech"):
         assert not manifest.mechs[key].supports("curation_history")
         assert key in applicable_mechs(canonical["review-yaml-record"])
 
