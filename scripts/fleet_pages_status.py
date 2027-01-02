@@ -59,7 +59,7 @@ from kg_microbe_fleet.roots import (  # noqa: E402
 )
 from kg_microbe_pages.budgets import BudgetError, load_budgets  # noqa: E402
 from kg_microbe_pages.budgets import audit as audit_pages_budget  # noqa: E402
-from kg_microbe_site.contract import check_site, site_base_path  # noqa: E402
+from kg_microbe_site.contract import check_site, site_asset_base, site_base_path  # noqa: E402
 from kg_microbe_site.contrast import check_stylesheet  # noqa: E402
 
 DEFAULT_ORG = "CultureBotAI"
@@ -518,6 +518,7 @@ def collect_local_audits(claw_root: Path | None = None) -> list[dict[str, Any]]:
                         pages=pages,
                         published_root=published,
                         base_path=site_base_path(mech),
+                        asset_base=site_asset_base(mech),
                     )
                     contrast = []
                     for sheet in stylesheets:
