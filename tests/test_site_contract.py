@@ -17,6 +17,7 @@ from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_fleet.roots import MechRootError, resolve_mech_root
 from kg_microbe_site import ASSET_TAGS, check_page, check_site, read_page
 from kg_microbe_site.__main__ import main
+from kg_microbe_site.contract import site_base_path
 
 PAGE = """<!doctype html>
 <html lang="en"><head><title>A page</title></head>
@@ -198,6 +199,34 @@ def write(root: Path, name: str, body: str) -> None:
     (root / name).write_text(
         f'<html lang="en"><head><title>t</title></head><body><h1>h</h1>{body}</body></html>'
     )
+
+
+def test_project_base_path_is_one_exact_site_absolute_prefix(site: Path):
+    write(site, "index.html", "")
+    write(site, "sub/404.html", """
+        <script src="/Repo/assets/x.js?v=1"></script>
+        <a href="/Repo">project</a><a href="/Repo/">index</a>
+        <a href="/Repo/sub/">directory</a><a href="/assets/x.js">legacy</a>
+        <a href="//other.example/Repo/absent">remote</a>
+        <a href="Repo/assets/x.js">relative</a>
+        <a href="/RepoMore/assets/x.js">longer name</a>
+        <a href="/repo/assets/x.js">case</a>
+        <a href="/Repo/Repo/assets/x.js">twice</a>
+        <a href="/Repo/%2e%2e/outside">outside</a>
+    """)
+    findings = check_site(site, base_path="/Repo/")
+    assert [(f.code, f.detail.split()[0]) for f in findings] == [
+        ("BROKEN_REFERENCE", "'Repo/assets/x.js'"),
+        ("BROKEN_REFERENCE", "'/RepoMore/assets/x.js'"),
+        ("BROKEN_REFERENCE", "'/repo/assets/x.js'"),
+        ("BROKEN_REFERENCE", "'/Repo/Repo/assets/x.js'"),
+        ("REFERENCE_OUTSIDE_SITE", "'/Repo/%2e%2e/outside'"),
+    ]
+
+
+def test_project_base_href_resolves_under_the_wider_published_root(site: Path):
+    write(site, "sub/404.html", '<base href="/org/Project/assets/"><script src="x.js"></script>')
+    assert check_site(site / "sub", published_root=site, base_path="/org/Project") == []
 
 
 def test_a_reference_to_a_missing_file_is_broken(site: Path):
@@ -614,6 +643,7 @@ def test_a_declared_site_still_holds_to_the_contract(mech):
         site,
         allowed_hosts=list(capability.settings.get("allowed_hosts", ())),
         published_root=(root / declared).resolve() if declared else None,
+        base_path=site_base_path(MANIFEST.mechs[mech]),
     )
     assert {f.code for f in findings} == BASELINES[mech], [
         str(f) for f in findings[:5]
@@ -641,11 +671,34 @@ def test_traitmech_needs_its_published_root_to_come_out_clean():
     assert check_site(site, allowed_hosts=hosts, published_root=root) == []
 
 
+@pytest.mark.parametrize("count", [1, 3])
+def test_structure_pages_resolve_only_published_sibling_images(tmp_path, count):
+    site = tmp_path / "pages"
+    folder = site / "structures" / "appendage"
+    folder.mkdir(parents=True)
+    images = tmp_path / "data" / "images"
+    images.mkdir(parents=True)
+    image = images / "shared.png"
+    image.write_bytes(b"fixture")
+    link = f"../../../data/images/{image.name}"
+    expected = []
+    for index in range(count):
+        name = f"sample-{index}"
+        page = folder / f"{name}.html"
+        page.write_text(PAGE.replace("</body>", f'<img src="{link}" alt="sample"></body>'))
+        expected.append((page.relative_to(site).as_posix(), "REFERENCE_OUTSIDE_SITE", repr(link)))
+
+    assert [(f.page, f.code, f.detail.split()[0]) for f in check_site(site)] == expected
+    assert check_site(site, published_root=tmp_path) == []
+    image.unlink()
+    missing = check_site(site, published_root=tmp_path)
+    assert [(f.page, f.code, f.detail.split()[0]) for f in missing] == [
+        (page, "BROKEN_REFERENCE", reference) for page, _, reference in expected
+    ]
+
+
 def test_cellstructuremech_needs_its_published_root_to_come_out_clean():
-    """The same declaration, on a second corpus that needs it for a different
-    reason. Five structure pages embed micrographs from ../../../data/images/,
-    which CellStructureMech publishes (Pages serves main at /) but which sit
-    outside the pages/ directory being checked."""
+    """Check the published site regardless of how many structure pages reference images."""
     try:
         root = resolve_mech_root("cellstructuremech", claw_root=CLAW_ROOT)
     except MechRootError as exc:
@@ -653,10 +706,6 @@ def test_cellstructuremech_needs_its_published_root_to_come_out_clean():
     site = root / "pages"
     if not site.is_dir():
         pytest.skip("cellstructuremech has no pages/ here")
-
-    without = check_site(site)
-    assert {f.code for f in without} == {"REFERENCE_OUTSIDE_SITE"}
-    assert len(without) == 5
 
     assert check_site(site, published_root=root) == []
 
@@ -689,9 +738,66 @@ def test_an_undeclared_cdn_would_be_caught_on_a_real_corpus():
     assert len(findings) > 300
 
 
+def test_cli_project_links_default_to_the_case_sensitive_github_name(site: Path, capsys):
+    write(site, "page.html", "")
+    write(site, "404.html", """
+        <a href="/CommunityMech/page.html?v=1#top">found</a>
+        <a href="/CommunityMech/missing.html">missing</a>
+    """)
+    assert main(["check", "--mech", "communitymech", "--root", str(site), "--site", "."]) == 1
+    errors = capsys.readouterr().err
+    assert errors.count("BROKEN_REFERENCE") == 1
+    assert "/CommunityMech/missing.html" in errors and "/CommunityMech/page.html" not in errors
+
+
+def test_cli_honours_a_manifest_project_path_override(site: Path, monkeypatch, capsys):
+    import yaml
+
+    from kg_microbe_fleet import parse_fleet_manifest
+
+    doc = yaml.safe_load(MANIFEST.source.read_text(encoding="utf-8"))
+    settings = doc["mechs"]["communitymech"]["capabilities"]["site_contract"]["settings"]
+    settings["base_path"] = "/other/project/"
+    manifest = parse_fleet_manifest(doc, MANIFEST.source)
+    monkeypatch.setattr("kg_microbe_site.__main__.load_fleet_manifest", lambda: manifest)
+    write(site, "404.html", """
+        <a href="/other/project/sub/">found</a>
+        <a href="/CommunityMech/sub/">old</a>
+    """)
+    assert main(["check", "--mech", "communitymech", "--root", str(site), "--site", "."]) == 1
+    errors = capsys.readouterr().err
+    assert "/CommunityMech/sub/" in errors and "/other/project/sub/" not in errors
+
+
 def test_the_cli_reports_a_disabled_mech_and_succeeds(capsys):
     assert main(["check", "--mech", "culturemech"]) == 0
     assert "declares no site contract" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("override", [[], ["--site", "preview"]])
+def test_cli_site_root_overrides_configured_checkout(tmp_path, monkeypatch, capsys, override):
+    configured, chosen = tmp_path / "configured", tmp_path / "chosen"
+    pages = chosen / (override[-1] if override else "pages")
+    pages.mkdir(parents=True)
+    (chosen / "published.txt").write_text("published")
+    (tmp_path / "escape.txt").write_text("outside")
+    (configured / "pages").mkdir(parents=True)
+    (configured / "pages/index.html").write_text(PAGE)
+    monkeypatch.setenv("TRAITMECH_ROOT", str(configured))
+    monkeypatch.chdir(tmp_path)
+    args = ["check", "--mech", "traitmech"]
+    assert main(args) == 0
+    assert str(configured / "pages") in capsys.readouterr().out
+    assert main(args + ["--root", str(tmp_path / "absent"), "--site", str(pages)]) == 2
+    assert "not a directory" in capsys.readouterr().err
+    args += ["--root", str(chosen), *override]
+    page = pages / "index.html"
+    page.write_text(PAGE.replace("</body>", '<a href="../published.txt">link</a></body>'))
+    assert main(args) == 0
+    assert str(pages) in capsys.readouterr().out
+    page.write_text(PAGE.replace("</body>", '<a href="../../escape.txt">link</a></body>'))
+    assert main(args) == 1
+    assert "REFERENCE_OUTSIDE_SITE" in capsys.readouterr().err
 
 
 def test_the_cli_fails_when_the_site_is_not_there(capsys, tmp_path):

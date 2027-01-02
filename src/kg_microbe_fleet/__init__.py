@@ -13,6 +13,7 @@ indistinguishable from a correct one at the call site.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass, field
@@ -263,6 +264,12 @@ class FleetManifest:
         self._capability_catalogue = dict(capability_catalogue)
         self._vendored_governance = vendored_governance
         self._source = source
+        self._source_sha256: str | None = None
+
+    @property
+    def source_sha256(self) -> str | None:
+        """Digest of the bytes parsed by the loader, absent for in-memory definitions."""
+        return self._source_sha256
 
     @property
     def source(self) -> Path:
@@ -320,12 +327,14 @@ class FleetManifest:
         The original manifest remains the complete internal inventory. An empty
         public projection is valid; it must never fall back to the full fleet.
         """
-        return FleetManifest(
+        projected = FleetManifest(
             mechs={key: mech for key, mech in self._mechs.items() if mech.is_public},
             capability_catalogue=self._capability_catalogue,
             vendored_governance=self._vendored_governance,
             source=self._source,
         )
+        projected._source_sha256 = self._source_sha256
+        return projected
 
     def with_capability(self, name: str) -> tuple[str, ...]:
         """Return the keys of Mechs declaring ``name`` enabled."""
@@ -1102,15 +1111,15 @@ def parse_fleet_manifest(document: Any, source: Path) -> FleetManifest:
 
 def _load_uncached(path: Path) -> FleetManifest:
     try:
-        document = yaml.load(
-            path.read_text(encoding="utf-8"),
-            Loader=UniqueKeySafeLoader,
-        )
+        raw = path.read_bytes()
+        document = yaml.load(raw.decode("utf-8"), Loader=UniqueKeySafeLoader)
     except (OSError, yaml.YAMLError) as exc:
         raise FleetManifestError(
             f"Unable to load fleet manifest {path}: {exc}"
         ) from exc
-    return parse_fleet_manifest(document, path)
+    manifest = parse_fleet_manifest(document, path)
+    manifest._source_sha256 = hashlib.sha256(raw).hexdigest()
+    return manifest
 
 
 @lru_cache(maxsize=None)

@@ -2,17 +2,17 @@
 
 `curation/source_queue.tsv` is a Mech's ranked list of the data sources its
 corpus draws on or might adopt, with each source's licence verified before
-anything is copied. AntibioticMech wrote the pattern; CellStructureMech adapted
-it. This guide separates the part every Mech should share from the part each
-Mech has to write itself, so the next five adoptions do not each re-derive it.
+anything is copied. AntibioticMech, CellStructureMech and NaturalProductMech
+run their local queue checks with `just source-queue`. DUFMech checks its queue
+as part of `just sources-check`.
 
-The shared half is enforced: `kg-microbe-source-queue check --mech <name>`.
+Use `kg-microbe-source-queue check --mech <name>` to check the shared contract.
 
 ## What is shared
 
 ### The columns
 
-Eleven, present in both existing queues:
+The shared columns are listed below.
 
 | column | what it holds |
 |---|---|
@@ -32,9 +32,10 @@ Spell `NONCOMMERCIAL` without the underscore. Both spellings are in use today,
 which is the drift that motivated sharing this; the checker reports the other
 one and says what to change.
 
-Add columns your corpus needs and declare them in the manifest —
-CellStructureMech adds `taxon_link`, `item_id`, `script`; AntibioticMech adds
-`structures`. Neither should have to carry the other's.
+Declare extra columns in the manifest. AntibioticMech and NaturalProductMech
+add `structures`. CellStructureMech adds `taxon_link`, `item_id` and `script`.
+DUFMech adds `implementation`, `reviewed_on`, `review_basis`, `script`,
+`artifacts` and `license_url`.
 
 ### The ranking rule
 
@@ -70,8 +71,7 @@ intended.
 
 **A candidate may say `use: SEED` while `redistribution` is still `UNVERIFIED`.**
 That is the normal state before anyone has read the licence, and it is not a
-finding. An earlier version of the checker judged intent and reported twelve
-correct rows across the two real queues.
+finding. The adoption gate applies when the status changes to `ADOPTED`.
 
 ### Verifying
 

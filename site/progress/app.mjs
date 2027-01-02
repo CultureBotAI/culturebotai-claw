@@ -1,4 +1,4 @@
-import { associationLabel, blockerDescription, githubURL, isStale, phaseInfo, relativeTime, selectRepositories, stageLabel, validateSnapshot } from "./model.mjs";
+import { associationLabel, blockerDescription, exclusionLabel, githubURL, isStale, phaseInfo, relativeTime, selectRepositories, stageLabel, validateSnapshot } from "./model.mjs";
 
 const $ = (id) => document.getElementById(id);
 const formatNumber = new Intl.NumberFormat("en-US");
@@ -97,6 +97,7 @@ function repoDetail(repo) {
   }
   const prs = node("section", "detail-section");
   prs.append(node("h3", "", "Pull requests associated with goals"));
+  prs.append(node("p", "muted", exclusionLabel(repo)));
   if (!repo.pull_requests.length) {
     prs.append(node("p", "muted", "No verified PR associations in the retained history. Unassociated or earlier PRs are not counted."));
   } else {
@@ -184,9 +185,11 @@ async function loadSnapshot() {
   loading = true;
   $("refresh").disabled = true;
   try {
-    const response = await fetch(new URL("data/progress.json", import.meta.url), { cache: "no-store", signal: AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error(`Snapshot request returned ${response.status}.`);
-    const candidate = validateSnapshot(await response.json());
+    const options = { cache: "no-store", signal: AbortSignal.timeout(15000) };
+    const publication = await fetch(new URL("data/publication.json", import.meta.url), options);
+    const response = await fetch(new URL("data/progress.json", import.meta.url), options);
+    if (!publication.ok || !response.ok) throw new Error("Progress data unavailable.");
+    const candidate = validateSnapshot(await response.json(), (await publication.json()).public_repositories);
     snapshot = candidate;
     refreshFailed = false;
     $("dashboard").hidden = false;

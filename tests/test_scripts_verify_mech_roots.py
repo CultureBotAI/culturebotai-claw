@@ -16,11 +16,14 @@ of `main()`.
 from __future__ import annotations
 
 import ast
+import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
 
 from kg_microbe_fleet import load_fleet_manifest
+from kg_microbe_fleet.roots import MechRootError
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -185,3 +188,36 @@ def test_the_variable_list_is_the_manifest_and_not_a_copy_of_it():
     assert len(MECH_VARIABLES) == len(manifest.mechs)
     # The value the old literal omitted, named so the regression is legible.
     assert "CELLSTRUCTUREMECH_ROOT" in MECH_VARIABLES
+
+
+def test_chebi_report_scans_only_the_checkout_verified_at_call_time(tmp_path, monkeypatch):
+    for name, chebi in (("A", "CHEBI:1"), ("B", "CHEBI:2")):
+        mapped = tmp_path / name / "data/ingredients/mapped"
+        mapped.mkdir(parents=True)
+        for index in (1, 2):
+            (mapped / f"{name}{index}.yaml").write_text(
+                f"ontology_mapping:\n  ontology_id: {chebi}\n"
+            )
+
+    monkeypatch.setenv("MEDIAINGREDIENTMECH_ROOT", str(tmp_path / "A"))
+    script = SCRIPTS / "analyze_mim_chebi_duplicates.py"
+    spec = importlib.util.spec_from_file_location(script.stem, script)
+    assert spec and spec.loader
+    report = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    spec.loader.exec_module(report)
+    report.OUT_TSV = tmp_path / "duplicates.tsv"
+    report.OUT_MD = tmp_path / "duplicates.md"
+    monkeypatch.setattr(sys, "argv", [script.name])
+
+    monkeypatch.setenv("MEDIAINGREDIENTMECH_ROOT", str(tmp_path / "B"))
+    report.main()
+    saved = report.OUT_TSV.read_text()
+    _, row = saved.splitlines()
+    assert row.split("\t")[0] == "CHEBI:2"
+    assert row.split("\t")[-1] == "B1.yaml|B2.yaml"
+
+    monkeypatch.setenv("MEDIAINGREDIENTMECH_ROOT", str(tmp_path / "missing"))
+    with pytest.raises(MechRootError, match="missing"):
+        report.main()
+    assert report.OUT_TSV.read_text() == saved

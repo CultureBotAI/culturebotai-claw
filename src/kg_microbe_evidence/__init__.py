@@ -568,7 +568,10 @@ def validate_corpus(root: Path, globs: Sequence[str], config: EvidenceConfig, *,
             if isinstance(document, list) and any(not isinstance(item, dict) or not item for item in document):
                 raise EvidenceError("record collections must contain nonempty objects")
             config.validate_shapes(document)
-            for location, item in iter_evidence(document, config.evidence_fields):
+            # Finish traversing the record before counting any of it. A recursive
+            # alias can appear after otherwise valid evidence.
+            items = list(iter_evidence(document, config.evidence_fields))
+            for location, item in items:
                 if config.selects(location):
                     results.append({"record": relative, "location": location, **asdict(validator.check_item(item))})
                     quote_bearing += bears_quote(item, config)

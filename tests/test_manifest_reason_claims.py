@@ -129,6 +129,7 @@ def test_the_reasons_that_make_checkable_claims_are_the_ones_declared():
         "cellstructuremech.source_catalogue",
         "cellstructuremech.unmapped_inventory_input",
         "cellstructuremech.writer_audit",
+        "cmmmech.causal_graph_coverage",
         "cmmmech.curation_history",
         "cmmmech.deep_research",
         "cmmmech.id_label_validation",
@@ -271,6 +272,24 @@ def test_a_declared_claim_holds_against_the_repository(mech, cap, reason, capabi
         )
 
 
+def test_cmmmech_graph_example_has_a_directed_edge():
+    capability = MANIFEST.mechs["cmmmech"].capabilities["causal_graph_coverage"]
+    example = "data/records/glushinskite.yaml"
+    assert example in capability.reason_claims.present
+    try:
+        root = resolve_mech_root("cmmmech", claw_root=CLAW_ROOT)
+    except MechRootError as exc:
+        pytest.skip(f"needs a CMMMech checkout: {exc}")
+    if _tracked_on_main(root, example) is None:
+        pytest.skip("CMMMech origin/main cannot be read")
+    raw = subprocess.check_output(["git", "-C", str(root), "show", f"origin/main:{example}"])
+    assert any(
+        edge.get("source") and edge.get("target")
+        for graph in yaml.safe_load(raw)["causal_graphs"]
+        for edge in graph["edges"]
+    )
+
+
 def test_the_claw_prefixed_claims_are_checked_even_with_no_mech_checkout():
     """`claw:` paths live in this repository, so they never skip. Five
     unmapped_inventory_input reasons name a claw script, and HabitatMech's
@@ -387,6 +406,40 @@ def _git(root: Path, *args: str) -> None:
             "GIT_COMMITTER_EMAIL": "t@x",
         },
     )
+
+
+@pytest.mark.parametrize("size", [4, 39])
+def test_cellstructure_writer_audit_depends_on_the_script_not_corpus_size(
+    tmp_path, monkeypatch, size
+):
+    mech = MANIFEST.mechs["cellstructuremech"]
+    audit = mech.capabilities["writer_audit"]
+    script = "scripts/audit_writers.py"
+    assert audit.status == "disabled"
+    assert audit.reason_claims.absent == (script,)
+    assert not re.search(r"\b(corpus|grows|records)\b", audit.reason, re.IGNORECASE)
+
+    _git(tmp_path, "init", "-b", "main")
+    monkeypatch.setenv(mech.environment_variable, str(tmp_path))
+    records = tmp_path / "data/structures/example"
+    records.mkdir(parents=True)
+    for index in range(size):
+        (records / f"{index}.yaml").touch()
+    assert len(list(tmp_path.glob(mech.record_globs[0]))) == size
+
+    def check_main():
+        _git(tmp_path, "add", ".")
+        tree = subprocess.check_output(["git", "-C", tmp_path, "write-tree"], text=True).strip()
+        _git(tmp_path, "update-ref", "refs/remotes/origin/main", tree)
+        test_a_declared_claim_holds_against_the_repository(
+            "cellstructuremech", "writer_audit", audit.reason, audit
+        )
+
+    check_main()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / script).touch()
+    with pytest.raises(AssertionError, match="audit_writers.py.*and it does"):
+        check_main()
 
 
 @pytest.fixture

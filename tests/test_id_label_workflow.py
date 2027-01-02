@@ -138,20 +138,20 @@ def test_id_label_contract_remains_a_nightly_dependency_canary() -> None:
 
 def test_dependency_canary_imports_real_oak_before_offline_behavioral_tests() -> None:
     steps = _steps(ID_LABEL_WORKFLOW, "id-label-contract")
-    install = next(
-        index for index, step in enumerate(steps)
-        if "pip install" in step.get("run", "") and "oaklib" in step["run"]
-    )
+    setup = next(i for i, step in enumerate(steps) if step.get("uses") == SETUP_UV_ACTION)
+    install = next(i for i, step in enumerate(steps) if step.get("run") == "uv sync --locked --extra dev")
+    python = "uv run --locked --extra dev python"
     smoke = next(
         index for index, step in enumerate(steps)
         if step.get("run")
-        == 'python -c "from oaklib import get_adapter; assert callable(get_adapter)"'
+        == f'{python} -c "from oaklib import get_adapter; assert callable(get_adapter)"'
     )
     behavioral = next(
         index for index, step in enumerate(steps)
-        if "python -m pytest" in step.get("run", "")
+        if step.get("run", "").startswith(f"{python} -m pytest ")
     )
-    assert install < smoke < behavioral
+    assert setup < install < smoke < behavioral
+    assert all("pip install" not in step.get("run", "") for step in steps)
     assert "if" not in steps[smoke]
     assert not steps[smoke].get("continue-on-error", False)
 

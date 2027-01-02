@@ -11,6 +11,9 @@ displayed label keeps the colon.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
+
+from kg_microbe_utils.culturemech_ingredients import recipe_ingredients
 
 _MERMAID_ID_RE = re.compile(r"[^A-Za-z0-9_]")
 
@@ -64,15 +67,22 @@ def build_community_membership_graph(community: dict) -> str:
     return "\n".join(lines)
 
 
-def build_ingredient_composition_graph(medium: dict,
-                                       max_ingredients: int = 30) -> str:
+def build_ingredient_composition_graph(
+    medium: dict,
+    max_ingredients: int = 30,
+    *,
+    record_ids: Collection[str] | None = None,
+    solution_ids: Collection[str] | None = None,
+) -> str:
     """Mermaid flowchart: medium → ingredients → CHEBI (when mapped).
 
-    Caps at max_ingredients to avoid runaway diagrams for complex media.
+    Cap the combined root and inline list at max_ingredients. Supply local
+    record IDs and upstream solution IDs to distinguish stale links from
+    references. A standalone page leaves named references unexpanded.
     """
     mid = medium.get("id") or "medium"
     mname = medium.get("name") or mid
-    ingredients = medium.get("ingredients") or []
+    ingredients = recipe_ingredients(medium, record_ids, solution_ids)
     if not ingredients:
         return ""
 
