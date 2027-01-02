@@ -177,16 +177,11 @@ that header. If the worker, environment build included, has not finished
 within `--worker-timeout` seconds (default 1800), the command kills the
 worker's process group and exits 2. The value must be more than 0 and at most
 86400; anything else, `inf` and `nan` included, is refused with exit 2.
-Killing the group stops uv and the processes uv started that are still in it;
-a process that moved to a session or group of its own is out of reach. Ctrl-C
-kills the group too. So do SIGTERM and SIGHUP, which by default would end the
-command at once and leave the group running: while the worker runs they raise
-`SystemExit`, the group is killed, and the command exits with 128 plus the
-signal number (143 or 129); the previous handlers are put back when the worker
-is done. A signal that is ignored, such as SIGHUP under `nohup`, stays
-ignored. Python lets only the main thread set signal handlers, so when
-`run_worker` is called from another thread nothing is installed, and by
-default either signal ends the process and leaves the group running.
+Cleanup requires POSIX process groups. Windows is unsupported. While waiting
+for the worker, Ctrl-C, SIGTERM and SIGHUP stop uv and children still in its
+group. A signal between launch and the wait can miss that cleanup. The main
+thread restores the previous handlers and exits with 143 for SIGTERM or 129
+for SIGHUP. Ignored signals stay ignored. Other threads install no handlers.
 
 Inside the worker, `block_network()` makes the listed calls raise: creating
 a socket with `socket.socket` or `_socket.socket`; `connect`, `connect_ex`,
@@ -198,14 +193,19 @@ network through those calls, such as `urllib`, `http.client` and `requests`.
 It does not cover the raw socket class `socket.SocketType` (the same class as
 `_socket.SocketType`), from which a socket can still be made and connected,
 nor native code or a child process that opens a connection itself.
+The block also stops local `socket.socketpair()` calls. On systems where
+`asyncio.new_event_loop()` needs a socket pair, it fails too.
 
 Pairs travel over the worker's stdin and stdout; no cache is converted to the
 validator's format. Before anything is sent, every recovered pair is checked
 against the gate's row: the quote and the cache must hash as the gate
 recorded, and claw's comparison of the pair must give the gate's verdict.
 
-The command writes three files, and none of them holds quote or abstract
-text. `evidence_replay_<mech>.tsv` has one row per selected evidence item
+The three reports omit quote and abstract bodies. Before sharing, check
+record paths, keys in `location` and raw references on `UNSUPPORTED_REFERENCE`
+rows. Replay stderr can include input text from the last line of a traceback.
+
+`evidence_replay_<mech>.tsv` has one row per selected evidence item
 (items outside the manifest's `evidence_paths` are not listed): the record
 path, the item's location, the reference as the gate recorded it, the
 known-finding issue, the quote and cache hashes, the gate verdict, the replay
@@ -216,7 +216,12 @@ there by its path, with the line and column when the failure is a YAML error
 that gives them. The error message is not copied, because a YAML message
 quotes the offending line of the record. The Markdown table holds the same
 counts, the repository, revision and input state, the validator and Python
-versions, and the number of unreadable records. The first table splits the
+versions, and the number of unreadable records. The revision identifies HEAD.
+The Markdown and JSON (`working_tree_dirty`) report whether Git saw staged,
+unstaged or untracked changes before collection. Git ignores excluded files.
+The historical JSON key `gate_failing` groups non-OK quote-bearing verdicts,
+including nonblocking verdicts and findings excused by the ledger.
+The first table splits the
 gate's `OK` items by validator match and no match; the second does the same
 for `SNIPPET_NOT_IN_SOURCE` and lists the other quote-bearing verdicts as not
 compared, because the gate made no comparison for them. A disagreement is a
@@ -245,8 +250,9 @@ paths are all claw learns about the store.
   spelling, `PMID:<n>` or a lower-case `DOI:<doi>`.
 - `path` must be absolute and in normal form. A store usually names its files
   by hash, without a suffix, which is why `media_type` is mandatory.
-- `kind` is `fulltext` or `pdf`. `rights` is a free label; claw keeps it and
-  never acts on it.
+- The JSON summary lists `kind` (`fulltext` or `pdf`) for each attempted
+  source. Only `media_type` selects the reader. Claw keeps the free label
+  `rights` in memory and takes no action on it. All reports omit `rights`.
 - Each JSON object must have unique member names after decoding, even inside
   ignored metadata. A duplicate stops the check before any article is read.
 - When several entries share a reference, exactly one carries
@@ -303,9 +309,10 @@ An attempted item is matched against the mapped file by
 linkml-reference-validator 0.10.0 in the replay harness's separate uv
 environment, with the same network block, the Python version and a fixed
 set of reader and matcher package versions in the header, and the same
-`--worker-timeout` (default 1800 seconds, at most 86400, after which the
-worker's process group is killed and the command exits 2; SIGTERM and SIGHUP
-are handled as in the replay). Matching runs under a default
+`--worker-timeout` (default 1800 seconds, at most 86400). One timeout covers
+environment setup and all files. On timeout the command kills the worker
+group and exits 2. It handles SIGTERM and SIGHUP as in replay.
+Matching runs under a default
 `ReferenceValidationConfig()`, reporting the
 validator's own reason codes; bracketed text is therefore dropped and whole
 words are required exactly as in the replay. The worker hashes the bytes it
@@ -321,8 +328,10 @@ holds decides what a match or a no match means:
 | `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF | all text drawn on every page, running heads, footers and download stamps included |
 | `text/plain`, `text/markdown` | the bytes decoded as UTF-8, as `FileSource` reads a local text or Markdown file; the validator registers no text extractor | the whole file, markup included |
 
-The same statements are in the JSON summary (`text_coverage`) and the
-Markdown summary of every run.
+The table describes version 0.10.0. For other versions the JSON summary
+(`text_coverage`) and Markdown mark coverage as unverified.
+If the HTML reader lacks `extract_full_text`, HTML items
+receive `no_full_text_reader` and the summaries claim no HTML coverage.
 
 An attempted item is recorded as `not_compared`, never as a match and never
 as a wrong quote, when its media type has no reader (`unsupported_format`),
@@ -332,7 +341,9 @@ when the validator's `sniff_format` recognises the bytes as some other format
 not UTF-8 (`not_utf8`), or when the reader returns fewer than 200 characters
 (`too_little_text`, the worker's `MIN_TEXT_CHARACTERS`): that is a download
 stamp, a cover page or an error page rather than an article. A media type the
-sniffer cannot recognise is taken as declared. It is also `not_compared`,
+sniffer cannot recognise is taken as declared, except that an article XML
+root or article doctype in plain text or Markdown gives `media_type_mismatch`
+even without an XML declaration. An item is also `not_compared`,
 with the validator's own reason, when the validator rejects the quote before
 comparing it with any text: nothing left once brackets are removed
 (`no_quoted_text`), or too short or too long under its settings
@@ -366,7 +377,8 @@ validator's PDF reader logs raw bytes of the page it could not parse. So the
 worker disables logging, ignores warnings and points its standard output and
 error descriptors at the null device before importing the validator, and
 writes its own lines through duplicates of the original descriptors. The
-caller accepts only fixed refusal formats after the worker prefix. Diagnostic
+caller shows the last recognized worker refusal. If none arrives on a
+failed run, check uv and its offline cache. Diagnostic
 fields can include an entry or line number and a controlled reason. Paths,
 map values, parser messages, library output and unexpected exception details
 are withheld. The command exits 0
@@ -378,7 +390,8 @@ matter, HTML full text, the short-text threshold, a quote rejected before
 comparing, and the PDF reader's log line) through the command's own isolated
 uv environment with `UV_OFFLINE=1`. Those tests are skipped only when uv is
 missing or the 0.10.0 environment cannot be built from uv's cache without the
-network, as on a fresh CI runner.
+network, as on a fresh CI runner. Alternate spellings need a case-insensitive
+volume or a macOS volume alias. The root alias test also runs on Linux.
 
 ## The MIM canary
 

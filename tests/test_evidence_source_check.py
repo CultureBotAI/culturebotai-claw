@@ -459,7 +459,7 @@ class StubAPI:
 
     @staticmethod
     def resolve_format(media_type, url, hint):
-        return "html"
+        return "text" if media_type == "text/plain" else "html"
 
     @staticmethod
     def sniff_format(data):
@@ -486,6 +486,107 @@ def installed():
     from importlib.metadata import version
 
     return version("linkml-reference-validator")
+
+
+@pytest.mark.parametrize("opening", [
+    pytest.param(b"", id="article"),
+    pytest.param(b"<pmc-articleset>", id="wrapped"),
+    pytest.param(b"<!-- export -->\n<pmc-articleset>", id="comment"),
+    pytest.param(b'<pmc-articleset xmlns:xlink="http://www.w3.org/1999/xlink">', id="namespace"),
+    pytest.param(b"<!DOCTYPE pmc-articleset>\n<pmc-articleset>", id="doctype"),
+    pytest.param(b"<!DOCTYPE export>", id="stale-doctype"),
+    pytest.param(b"<!DOCTYPE export [<!ELEMENT export ANY><!-- ]> -->]><?note ok?><pmc-articleset>",
+                 id="stale-doctype-subset"),
+    pytest.param(b"<!DOCTYPE pmc-articleset[]><pmc-articleset>", id="empty-subset"),
+    pytest.param(b"<!DOCTYPE pmc-articleset[<!ELEMENT pmc-articleset ANY>]><pmc-articleset>",
+                 id="populated-subset"),
+])
+def test_declaration_free_jats_cannot_match_abstract_as_plain_text(tmp_path, installed, opening):
+    data = JATS.split(b"?>", 1)[1]
+    if b"<pmc-articleset" in opening:
+        data += b"</pmc-articleset>"
+    data = opening + data
+    path = tmp_path / "article"
+    path.write_bytes(data)
+    quotes = ["Front matter epsilon appears here"] * 3 + ["Gamma reduces delta"]
+    jobs = [Job(i, "PMID:1", quotes[i], str(path), sha(data), media)
+            for i, media in enumerate(("text/plain", "text/markdown", "application/xml", "text/xml"))]
+    completed = run_worker(installed, jobs)
+    assert completed.returncode == 0, completed.stderr
+    results = source_check.parse_worker_output(completed.stdout, jobs, installed).results
+    assert results[0] == results[1] == ("not_compared", "media_type_mismatch")
+    assert results[2][0] == "no_match"
+    assert results[3] == ("match", "match")
+
+
+@pytest.mark.parametrize("prefix", [
+    b'<!-- export --><?source pmc?><j:pmc-articleset xmlns:j="urn:test">',
+    b'<pmc-articleset xmlns="urn:test">',
+    b'<!DOCTYPE j:pmc-articleset SYSTEM "local.dtd">',
+    b'<!DOCTYPE article[]>',
+    '<!DOCTYPE export SYSTEM "a>b" [<!ENTITY note "]>">]><!-- note --><π:article>'.encode(),
+    '<π:pmc-articleset xmlns:π="urn:test">'.encode(),
+    '<文:article xmlns:文="urn:test">'.encode(),
+    '<!DOCTYPE e\u0301:article[]>'.encode(),
+])
+@pytest.mark.parametrize("media_type", ["text/plain", "text/markdown"])
+def test_article_set_root_or_doctype_with_namespace_rejects_prose(prefix, media_type):
+    from kg_microbe_evidence import source_check_worker
+
+    result = source_check_worker.read_text(prefix + BODY.encode(), media_type, StubAPI())
+    assert result == (None, "", "media_type_mismatch", 0)
+
+
+@pytest.mark.parametrize("opening", [
+    "<pmc-articleset-notes>", "<π:article-notes>", "<article[notes]>", "<some text:article>",
+    "<!DOCTYPE export><article-notes>", "<!DOCTYPE export><notes><article>",
+])
+def test_article_set_name_must_end_at_a_tag_boundary(opening):
+    from kg_microbe_evidence import source_check_worker
+
+    prose = opening + " " + BODY
+    assert source_check_worker.read_text(prose.encode(), "text/markdown", StubAPI())[0] == prose
+
+
+@pytest.mark.parametrize("version", ["0.10.0", "0.2.1"])
+def test_coverage_depends_on_reported_validator_version(setup, version):
+    from kg_microbe_evidence.source_check_worker import CALLS
+
+    root, _, roots, path = setup
+    loaded = load_source_map(path, roots)
+    selection = source_check.collect(root, ["data/*.yaml"], CONFIG, loaded)
+
+    def offline(jobs):
+        header = {"validator": "linkml-reference-validator", "version": version, "calls": CALLS,
+                  "python": "3.13.0", "distributions": {"linkml-reference-validator": version}}
+        rows = [{"id": job.id, "sha256": job.sha256, "characters": 500,
+                 "status": "match", "reason": "match"} for job in jobs]
+        return source_check.parse_worker_output("\n".join(map(json.dumps, [header, *rows])), jobs, version)
+
+    summary = source_check.check(selection, loaded, offline)
+    reports = source_check.render(dict(summary, mech="sample", repository="example/sample", revision="abc"))
+    coverage = json.loads(reports["json"])["text_coverage"]
+    assert set(coverage) == {"xml", "html", "pdf", "text"}
+    if version == "0.10.0":
+        assert "JATS body and tables" in coverage["xml"]
+        assert "article-body container" in reports["md"]
+    else:
+        assert all("unverified" in value for value in coverage.values())
+        assert "unverified" in reports["md"] and "JATS body" not in reports["md"]
+
+
+def test_missing_html_reader_does_not_claim_body_coverage(setup):
+    from kg_microbe_evidence import source_check_worker
+
+    api = StubAPI()
+    api.HTMLExtractor = object
+    assert source_check_worker.read_text(HTML, "text/html", api)[2] == "no_full_text_reader"
+    assert source_check_worker.read_text(BODY.encode(), "text/markdown", api)[0] == BODY
+    root, _, roots, path = setup
+    loaded = load_source_map(path, roots)
+    selection = source_check.collect(root, ["data/*.yaml"], CONFIG, loaded)
+    summary = source_check.check(selection, loaded, FakeMatcher())
+    assert "no HTML full-text reader" in summary["text_coverage"]["html"]
 
 
 def test_worker_reads_each_format_with_the_validators_own_code(tmp_path, installed):
@@ -527,7 +628,7 @@ def test_worker_reads_each_format_with_the_validators_own_code(tmp_path, install
     assert run.results[8][1] in {"no_text_extracted", "extraction_failed"}
     assert run.characters[2] == len(NOTES.decode()) and run.characters[3] == 0
     assert 0 < run.characters[9] < run.validator["min_text_characters"] <= run.characters[7]
-    assert run.validator["calls"]["html"] == "HTMLExtractor.extract_full_text"
+    assert ("html" in run.validator["calls"]) == hasattr(HTMLExtractor, "extract_full_text")
     assert run.validator["distributions"]["linkml-reference-validator"] == installed
     for word in ("Gamma", "Zeta", "epsilon", "Synthetic", "synthetic"):
         assert word not in completed.stdout
@@ -624,6 +725,7 @@ def test_validator_0_10_0_reads_each_format_as_the_summary_says(tmp_path, offlin
     ]
     run = offline_matcher(jobs)
     assert run.validator["version"] == "0.10.0"
+    assert run.validator["calls"]["html"] == "HTMLExtractor.extract_full_text"
     assert run.results == {
         0: ("match", "match"),
         1: ("no_match", "part_not_found"),
@@ -713,13 +815,56 @@ def test_cli_writes_counts_and_hashes_and_no_text(habitat, tmp_path, capsys):
     written = "".join(file.read_text() for file in out.iterdir()) + stdout
     for text in ("Alpha", "Zeta", "Gamma", "Eta binds", "synthetic culture", "Upsilon"):
         assert text not in written
+    loaded = load_source_map(path, {"Mech checkout": root})
+    assert loaded.entries["PMID:1"].rights == LABEL
+    assert LABEL not in written
+    assert {row["kind"] for row in summary["sources"]} == {"fulltext"}
+    guide = (Path(__file__).parents[1] / "docs/guides/EVIDENCE_REFERENCE_VALIDATION.md").read_text()
+    assert "reports omit `rights`" in guide
+
+
+@pytest.mark.parametrize("change", ["checkout", "parent-link", "output-link", "unchanged"])
+def test_recheck_report_directory_after_matching(habitat, tmp_path, capsys, change):
+    root, _, path = habitat
+    parent = tmp_path / "results"
+    out = parent / "reports"
+    out.mkdir(parents=True)
+    previous = out / "evidence_source_check_habitatmech.tsv"
+    previous.write_bytes(b"earlier report\n")
+    original = tmp_path / "original"
+
+    def match(jobs):
+        if change == "checkout":
+            git(parent, "init", "-b", "main")
+            git(parent, "-c", "user.name=Fixture", "-c", "user.email=fixture.invalid",
+                "commit", "--allow-empty", "-m", "Local fixture")
+        elif change in ("parent-link", "output-link"):
+            moved = parent if change == "parent-link" else out
+            moved.rename(original)
+            moved.symlink_to(root)
+        return FakeMatcher()(jobs)
+
+    before = snapshot(root)
+    code = source_check.main(command(root, path, out), matcher=match)
+    assert snapshot(root) == before
+    if change == "unchanged":
+        assert code == 0
+        assert previous.read_bytes() != b"earlier report\n"
+        assert {p.suffix for p in out.iterdir()} == {".tsv", ".json", ".md"}
+    else:
+        assert code == 2
+        assert "output directory is within" in capsys.readouterr().err
+        saved = {"checkout": out, "parent-link": original / "reports", "output-link": original}[change]
+        assert snapshot(saved) == {previous.name: b"earlier report\n"}
 
 
 def test_cli_prints_only_the_workers_own_line_when_it_fails(habitat, tmp_path, capsys, monkeypatch):
     root, _, path = habitat
     library = "Could not read PDF: PdfReadError: b'Omicron-binds-sigma) Tj } ET'"
     refusal = "source check worker: input line 3: the mapped file no longer has the sha256 the map records"
-    script = f"import sys; print({library!r}, file=sys.stderr); print({refusal!r}, file=sys.stderr); sys.exit(2)"
+    startup = "source check worker: input line 1 is not a source check job"
+    script = (f"import sys; print({startup!r}, file=sys.stderr); print({library!r}, file=sys.stderr); "
+              f"print({refusal!r}, file=sys.stderr); sys.exit(2)")
     monkeypatch.setattr(source_check, "worker_command", lambda *args: [sys.executable, "-I", "-c", script])
     assert source_check.main(command(root, path, tmp_path / "out")) == 2
     assert capsys.readouterr().err == f"evidence source check: source check worker exited 2: {refusal}\n"
@@ -732,6 +877,35 @@ def test_cli_withholds_a_failed_workers_other_output(habitat, tmp_path, capsys, 
     assert source_check.main(command(root, path, tmp_path / "out")) == 2
     err = capsys.readouterr().err
     assert "no message of its own" in err and "Omicron" not in err
+    assert all(word in err for word in ("uv", "cache", "offline"))
+
+
+def test_missing_uv_gives_an_offline_hint_without_the_private_path(habitat, tmp_path, capsys, monkeypatch):
+    root, _, path = habitat
+    monkeypatch.setattr(source_check, "worker_command", lambda *args: [str(tmp_path / "private-builder")])
+    assert source_check.main(command(root, path, tmp_path / "out")) == 2
+    err = capsys.readouterr().err
+    assert all(word in err for word in ("uv", "cache", "offline"))
+    assert "private-builder" not in err
+
+
+def test_checkout_identity_through_an_unresolved_root_alias(tmp_path):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(root)
+    with pytest.raises(SourceMapError, match="within the Mech checkout"):
+        source_check.refuse_inside(root / "new", {"Mech checkout": alias}, "output directory")
+
+
+def test_directory_link_through_checkout_and_back_out(setup, tmp_path):
+    root, files, roots, path = setup
+    (root / "inner").symlink_to("../store")
+    (tmp_path / "outer").symlink_to("mech/inner")
+    document = source_map(files)
+    document["entries"][0]["path"] = str(tmp_path / "outer" / files["jats"].name)
+    with pytest.raises(SourceMapError, match="within the Mech checkout"):
+        load_source_map(save(path, document), roots)
 
 
 def spell(root: Path, tmp_path: Path, how: str) -> Path:

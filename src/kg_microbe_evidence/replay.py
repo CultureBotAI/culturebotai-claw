@@ -49,6 +49,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -122,6 +123,26 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _recovered_items(root: Path, rows: Sequence[dict[str, Any]], config: EvidenceConfig,
+                     opened: set[FileId] | None) -> Iterator[tuple[dict[str, Any], object]]:
+    # Use the gate's traversal order. A dotted key and nested keys can have
+    # the same display location, so a location cannot identify an occurrence.
+    for record, group in groupby(rows, key=lambda row: row["record"]):
+        try:
+            document = yaml.load(read_input_text(root / record, opened), Loader=UniqueKeySafeLoader)
+            items = list(iter_evidence(document, config.evidence_fields))
+        except (yaml.YAMLError, RecursionError):
+            raise EvidenceError(f"{record}: cannot read YAML after the gate read it") from None
+        selected = ((location, item) for location, item in items if config.selects(location))
+        for row in group:
+            location, item = next(selected, (None, None))
+            if location != row["location"]:
+                raise EvidenceError(f"{record} {row['location']}: evidence item changed after the gate read it")
+            yield row, item
+        if next(selected, None) is not None:
+            raise EvidenceError(f"{record}: extra evidence after the gate read it")
+
+
 def collect(root: Path, globs: Sequence[str], config: EvidenceConfig,
             opened: set[FileId] | None = None) -> tuple[dict[str, Any], list[Pair], list[bool]]:
     """Run the gate, then recover the quote and abstract of every compared item.
@@ -134,22 +155,15 @@ def collect(root: Path, globs: Sequence[str], config: EvidenceConfig,
     """
     root = root.resolve()
     report = validate_corpus(root, globs, config, opened=opened)
-    items: dict[str, dict[str, object]] = {}
-    for record in sorted({row["record"] for row in report["results"]}):
-        document = yaml.load(read_input_text(root / record, opened), Loader=UniqueKeySafeLoader)
-        items[record] = {location: item for location, item in iter_evidence(document, config.evidence_fields)
-                         if config.selects(location)}
     pairs: list[Pair] = []
     quote_bearing: list[bool] = []
-    for index, row in enumerate(report["results"]):
-        if row["location"] not in items[row["record"]]:
-            raise EvidenceError(f"{row['record']} {row['location']}: evidence item changed after the gate read it")
-        item = items[row["record"]][row["location"]]
+    for index, (row, item) in enumerate(_recovered_items(root, report["results"], config, opened)):
         quote_bearing.append(bears_quote(item, config))
         if row["verdict"] not in COMPARED:
             continue
-        assert isinstance(item, Mapping)  # a compared item is an object
         where = f"{row['record']} {row['location']}"
+        if not isinstance(item, Mapping):
+            raise EvidenceError(f"{where}: compared item is no longer an object")
         quote = first_quote(item, config)
         if _sha256(quote.encode()) != row["quote_sha256"]:
             raise EvidenceError(f"{where}: quote does not hash as the gate recorded")
@@ -173,6 +187,11 @@ def worker_command(version: str = VALIDATOR_VERSION, python: str | None = None,
     return [*command, "python", "-I", str(script), version]
 
 
+def _check_answer(found: bool, reason: str) -> None:
+    if not isinstance(found, bool) or not isinstance(reason, str) or found != (reason == "match"):
+        raise EvidenceError("replay result contradicts its reason")
+
+
 def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> MatchRun:
     """Read the worker's answer; every pair must be answered exactly once.
 
@@ -181,7 +200,8 @@ def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> Match
     records what actually answered.
     """
     lines = [json.loads(line) for line in text.splitlines() if line.strip()]
-    if not lines or lines[0].get("validator") != VALIDATOR or lines[0].get("version") != version:
+    if (not lines or not isinstance(lines[0], dict)
+            or lines[0].get("validator") != VALIDATOR or lines[0].get("version") != version):
         raise EvidenceError(f"replay worker did not report {VALIDATOR} {version}")
     header = lines[0]
     distributions = header.get("distributions")
@@ -190,9 +210,11 @@ def parse_worker_output(text: str, pairs: Sequence[Pair], version: str) -> Match
         raise EvidenceError("replay worker did not report its Python version and distributions")
     results: dict[int, tuple[bool, str]] = {}
     for row in lines[1:]:
-        found, reason = row.get("found"), row.get("reason")
-        if row.get("id") in results or not isinstance(found, bool) or not isinstance(reason, str):
+        if (not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] in results
+                or not isinstance(row.get("found"), bool) or not isinstance(row.get("reason"), str)):
             raise EvidenceError("replay worker returned a malformed or repeated answer")
+        found, reason = row["found"], row["reason"]
+        _check_answer(found, reason)
         results[row["id"]] = (found, reason)
     if set(results) != {pair.id for pair in pairs}:
         raise EvidenceError("replay worker did not answer every pair exactly once")
@@ -340,8 +362,11 @@ def unreadable_records(errors: Sequence[Mapping[str, str]]) -> list[dict[str, An
 def replay(report: Mapping[str, Any], pairs: Sequence[Pair], quote_bearing: Sequence[bool],
            matcher: Matcher) -> dict[str, Any]:
     """Tabulate the matcher's answers against the gate's verdicts."""
+    expected = {i for i, row in enumerate(report["results"]) if row["verdict"] in COMPARED}
+    if len(pairs) != len(expected) or {pair.id for pair in pairs} != expected:
+        raise EvidenceError("replay requires exactly one pair per compared item")
     run = matcher(pairs) if pairs else MatchRun({}, {})
-    if set(run.results) != {pair.id for pair in pairs}:
+    if set(run.results) != expected:
         raise EvidenceError("matcher did not answer every compared item exactly once")
     rows: list[dict[str, Any]] = []
     agreement: dict[str, Counter[str]] = {verdict: Counter() for verdict in COMPARED}
@@ -351,6 +376,7 @@ def replay(report: Mapping[str, Any], pairs: Sequence[Pair], quote_bearing: Sequ
         verdict = row["verdict"]
         if index in run.results:
             found, reason = run.results[index]
+            _check_answer(found, reason)
             replayed = "match" if found else "no_match"
             agreement[verdict][replayed] += 1
             reasons[verdict][reason] += 1
@@ -400,12 +426,13 @@ def render(summary: Mapping[str, Any]) -> dict[str, str]:
     lines = [
         f"# Quote gate replay: {summary['mech']}", "",
         f"Repository {summary['repository']} at {summary['revision']}; input: {summary['input_state']}.",
+        "Working tree is modified." if summary["working_tree_dirty"] else "Working tree is clean.",
         f"Matcher: {validator.get('validator', VALIDATOR)} {validator.get('version', 'not run')}{python}.",
         f"Evidence items: {summary['evidence_items']}; quote-bearing: {summary['quote_bearing_items']}.",
         "", "## Gate OK items", "",
         "| Gate OK | Validator match | Validator no match |", "|---:|---:|---:|",
         f"| {ok['items']} | {ok['match']} | {ok['no_match']} |",
-        "", "## Gate failing quote-bearing items", "",
+        "", "## Quote-bearing items with non-OK gate verdicts", "",
         "| Gate verdict | Items | Validator match | Validator no match |", "|---|---:|---:|---:|",
         f"| SNIPPET_NOT_IN_SOURCE | {snippet['items']} | {snippet['match']} | {snippet['no_match']} |",
     ]
@@ -450,13 +477,15 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
             raise EvidenceError(f"{args.mech}: evidence validation is not enabled")
         config = EvidenceConfig.from_settings(capability.settings)
         target = RepositoryTarget(mech.key, args.root.expanduser().resolve(), mech.github)
-        revision = target.open().head.commit.hexsha
+        repo = target.open()
+        revision = repo.head.commit.hexsha
+        dirty = repo.is_dirty(untracked_files=True)
         opened: set[FileId] = set()
         report, pairs, quote_bearing = collect(target.path, mech.record_globs, config, opened)
         summary = replay(report, pairs, quote_bearing,
                          matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
-                   "input_state": "checkout working tree", **summary}
+                   "input_state": "checkout working tree", "working_tree_dirty": dirty, **summary}
 
         def inputs() -> Iterator[Path]:
             # Include records with no evidence rows and an untracked ledger.

@@ -265,6 +265,7 @@ _TIMEOUT = f"--worker-timeout must be more than 0 and at most {WORKER_TIMEOUT_MA
 _UNKNOWN = "unknown Mech"
 _DISABLED = "evidence validation is not enabled, so the gate selects nothing"
 _WITHHELD = "check failed, details withheld"
+_UV_HINT = "Check that uv is installed and its cache has the requested validator for offline use."
 
 
 class _PublicError(EvidenceError):
@@ -273,10 +274,10 @@ class _PublicError(EvidenceError):
     def __init__(self, message: str = "", *, worker_exit: int | None = None, refusal: str = "") -> None:
         if type(worker_exit) is int:
             detail = (PREFIX + refusal if safe_refusal(refusal)
-                      else "no message of its own on stderr; any other output there is withheld")
+                      else "no message of its own on stderr. Other output is withheld. " + _UV_HINT)
             super().__init__(f"source check worker exited {worker_exit}: {detail}")
         else:
-            super().__init__(message if type(message) is str and message in (_TIMEOUT, _UNKNOWN, _DISABLED)
+            super().__init__(message if type(message) is str and message in (_TIMEOUT, _UNKNOWN, _DISABLED, _UV_HINT)
                              else _WITHHELD)
 
 
@@ -286,7 +287,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _worker_failure(code: int, stderr: str) -> EvidenceError:
-    for line in stderr.splitlines():
+    for line in reversed(stderr.splitlines()):
         if line.startswith(PREFIX) and safe_refusal(line[len(PREFIX):]):
             return _PublicError(worker_exit=code, refusal=line[len(PREFIX):])
     return _PublicError(worker_exit=code)
@@ -307,9 +308,12 @@ def uv_matcher(version: str = VALIDATOR_VERSION, python: str | None = None,
         environment = {key: value for key, value in os.environ.items()
                        if key not in {"VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "UV_PROJECT_ENVIRONMENT"}}
         with tempfile.TemporaryDirectory(prefix="evidence-source-check-") as directory:
-            stdout = run_worker(worker_command(version, python, WORKER), payload, cwd=directory,
-                                env=environment, timeout=timeout, label="source check worker",
-                                failure=_worker_failure)
+            try:
+                stdout = run_worker(worker_command(version, python, WORKER), payload, cwd=directory,
+                                    env=environment, timeout=timeout, label="source check worker",
+                                    failure=_worker_failure)
+            except FileNotFoundError:
+                raise _PublicError(_UV_HINT) from None
         return parse_worker_output(stdout, jobs, version)
     return match
 
@@ -360,6 +364,10 @@ def check(selection: Selection, source_map: SourceMap, matcher: Matcher) -> dict
             or len(scope) != classes["no_quote"] + quote_bearing
             or quote_bearing != report["quote_bearing_items"]):
         raise EvidenceError("item classes do not add up")
+    coverage = (TEXT_COVERAGE.copy() if version == VALIDATOR_VERSION else
+                dict.fromkeys(TEXT_COVERAGE, "coverage unverified for this validator version"))
+    if "html" not in validator.get("calls", {}):
+        coverage["html"] = "no HTML full-text reader reported"
     entries = source_map.entries
     return {
         "validator": validator,
@@ -376,7 +384,7 @@ def check(selection: Selection, source_map: SourceMap, matcher: Matcher) -> dict
                      "kind": entries[reference].kind,
                      "items": per_source[reference], "characters": characters.get(reference)}
                     for reference in sorted(per_source)],
-        "text_coverage": TEXT_COVERAGE,
+        "text_coverage": coverage,
         "evidence_items": len(scope),
         "items": {"without_quote": classes["no_quote"], "quote_bearing": quote_bearing,
                   "without_gate_reference": classes["no_gate_reference"],
@@ -491,7 +499,10 @@ def main(argv: list[str] | None = None, *, matcher: Matcher | None = None) -> in
                         matcher or uv_matcher(args.validator_version, args.python, args.worker_timeout))
         summary = {"mech": mech.key, "repository": mech.github, "revision": revision,
                    "input_state": "checkout working tree", **summary}
-        write_reports(output, f"evidence_source_check_{mech.key}", render(summary),
+        reports = render(summary)
+        # A checkout can appear around the destination while the worker runs.
+        refuse_inside(output, roots, "output directory")
+        write_reports(output, f"evidence_source_check_{mech.key}", reports,
                       inputs=source_map.input_paths, opened=opened)
     except (SourceMapError, _PublicError) as exc:
         # A subclass may override __str__ with arbitrary private text.
