@@ -43,7 +43,7 @@ repository that resembles one.
 | 1.2 | Records modelled in LinkML, with the schema in-repo | 5/5 |
 | 1.3 | `schema/mech_shared.yaml`, **byte-identical** to claw's canonical copy | 5/5, md5 `3cf80648…` |
 | 1.4 | `schema/history.yaml`, **byte-identical** to claw's canonical copy | 5/5, md5 `3742bc20…` |
-| 1.5 | `curation_history` on every curated record, appended through `just new-history` | 5/5 — `new-history` is the only non-`default` recipe all five share |
+| 1.5 | `curation_history` on every curated record, appended through `just new-history` | 5/5 — `new-history` is present in all five repositories |
 | 1.6 | A `justfile` whose recipes are the repository's real interface; CI calls recipes, not inlined shell | 5/5 have `default` |
 | 1.7 | `uv` with `pyproject.toml` and a committed `uv.lock` | 5/5 |
 | 1.8 | Strict closed-schema validation, run in CI on every PR | 5/5 — `validate-strict.yaml` is the **only** workflow filename common to all five |
