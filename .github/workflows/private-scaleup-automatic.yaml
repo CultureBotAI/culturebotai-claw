@@ -47,6 +47,7 @@ jobs:
       SCALEUP_AUDIT_APP_ID: ${{ vars.SCALEUP_AUDIT_APP_ID }}
       BINDING_SHA: ${{ needs.preflight.outputs.binding_sha256 }}
     steps:
+      - run: echo "CLAW_AUDIT_START=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}

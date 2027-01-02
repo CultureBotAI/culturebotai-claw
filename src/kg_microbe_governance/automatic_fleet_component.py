@@ -8,10 +8,13 @@ owed. The required aggregate authenticates their Actions artifact before use.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,11 +28,14 @@ from . import scaleup_transition as transition
 from .artifacts.scripts.check_vendored_sync import _git_environment, parse_manifest
 from .fleet_audit import _commit_at
 from .public_repository_metadata import (
+    REPOSITORY,
     PublicMetadataFailure,
     PublicRepositoryMetadata,
     diagnostic_suffix,
 )
 
+CLONE_BUDGET = 15 * 60  # Leave five minutes for verification and publication.
+GIT_CLEANUP_TIMEOUT = 0.5
 LANES = ("protected", "candidate")
 ROW_FIELDS = {
     "key",
@@ -70,15 +76,90 @@ def diagnostic_stage(stage: str) -> Iterator[None]:
 
 
 def git(root: Path, *arguments: str) -> str:
-    result = subprocess.run(
+    started = time.monotonic()
+    timeout = 180.0
+    if arguments[0] in {"clone", "sparse-checkout", "checkout"}:
+        timeout = min(timeout, manual.transfer_remaining(CLONE_BUDGET))
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(["git"], 0)
+    return _run_git(
         ["git", "-c", "core.hooksPath=/dev/null", *arguments],
-        cwd=root,
-        env=_git_environment(),
-        capture_output=True,
-        timeout=180,
-        check=True,
+        cwd=root, env=_git_environment(), timeout=timeout, deadline=started + timeout,
     )
-    return result.stdout.decode().strip()
+
+
+def _stop_git(process: subprocess.Popen[bytes]) -> bool:
+    """Stop the group before collecting Git, even if only a helper holds a pipe."""
+    if process.returncode is not None:
+        return False  # Cancellation arrived after Popen collected Git.
+    # An earlier SIGKILL must not count as ours. Observe without releasing
+    # the leader's PID. An unknown status prevents retry but never skips cleanup.
+    live = False
+    with suppress(OSError):
+        waitid = getattr(os, "waitid", None)
+        if waitid is not None:
+            live = waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+        elif sys.platform == "darwin":
+            # Older macOS Python lacks waitid. Darwin excludes zombies from getpgid.
+            live = os.getpgid(process.pid) == process.pid
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+        group_signalled = True
+    except OSError:
+        # Stopping just the leader is best effort and never authorizes a retry.
+        group_signalled = False
+        with suppress(OSError):
+            process.kill()
+    try:
+        code = process.wait(timeout=GIT_CLEANUP_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        # Only a transfer timeout may escape to the retry loop.
+        raise subprocess.SubprocessError("Git cleanup was not confirmed") from error
+    return live and group_signalled and code == -signal.SIGKILL
+
+
+class _StoppedGitTimeout(subprocess.TimeoutExpired):
+    """The audit stopped a live Git process and confirmed its exit."""
+
+
+def _run_git(
+    command: list[str], *, cwd: Path, env: dict[str, str], timeout: float,
+    deadline: float | None = None,
+) -> str:
+    """Popen collects Git, so no other code in the audit process may collect children."""
+    if deadline is None:
+        deadline = time.monotonic() + timeout
+    if time.monotonic() >= deadline:
+        raise subprocess.TimeoutExpired(command, timeout)
+    process = subprocess.Popen(
+        command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    # Close both pipes on every path without Popen.__exit__'s unbounded wait.
+    assert process.stdout is not None and process.stderr is not None
+    with process.stdout, process.stderr:
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(command, timeout)
+            stdout, stderr = process.communicate(timeout=remaining)
+        except subprocess.TimeoutExpired as error:
+            if _stop_git(process):
+                raise _StoppedGitTimeout(error.cmd, error.timeout, error.output, error.stderr) from error
+            # A helper can hold a pipe open after Git itself has failed.
+            if process.returncode:
+                raise subprocess.CalledProcessError(
+                    process.returncode, command, error.output, error.stderr
+                ) from error
+            raise subprocess.SubprocessError("Git group cleanup was not confirmed") from error
+        except BaseException:
+            _stop_git(process)
+            raise
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    if time.monotonic() >= deadline:
+        raise subprocess.TimeoutExpired(command, timeout, stdout, stderr)
+    return stdout.decode().strip()
 
 
 def manifests(public, binding: dict):
@@ -240,10 +321,12 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
     workspace.mkdir(parents=True, exist_ok=False)
     for key, consumer in sorted(consumers.items()):
         with diagnostic_stage("public_metadata"):
-            metadata = metadata_client.get(consumer.github)
+            with manual.transfer_window(manual.transfer_remaining(CLONE_BUDGET)):
+                metadata = metadata_client.get(consumer.github)
             auto.check(
                 metadata.get("full_name") == consumer.github
                 and metadata.get("private") is False
+                and metadata.get("visibility", "public") == "public"
                 and (key != transition.KEY or (
                     metadata.get("id") == manual.PRIVATE_ID and metadata.get("visibility") == "public"
                 ))
@@ -255,17 +338,31 @@ def clone_public(public, workspace: Path, values: dict) -> dict[str, Path]:
         # tree's blobs up front; depth one avoids history and sparse checkout
         # still limits materialized files. A blobless clone cannot do this checkout.
         with diagnostic_stage("public_clone"):
-            git(
-                workspace,
-                "clone",
-                "--no-checkout",
-                "--depth",
-                "1",
-                "--branch",
-                "main",
-                f"https://github.com/{consumer.github}.git",
-                str(target),
-            )
+            for attempt in (1, 2):
+                started = time.monotonic()
+                try:
+                    git(
+                        workspace, "clone", "--no-checkout", "--depth", "1", "--branch", "main",
+                        f"https://github.com/{consumer.github}.git", str(target),
+                    )
+                    break
+                except subprocess.TimeoutExpired as error:
+                    # Use only the verified public name. Never echo Git arguments or output.
+                    name = consumer.github
+                    identity = ""
+                    if (len(name) <= 200 and REPOSITORY.fullmatch(name)
+                            and name.casefold() != manual.PRIVATE.casefold()):
+                        identity = f" repository={name}"
+                    print(
+                        f"public_clone_timeout{identity} attempt={attempt} "
+                        f"elapsed_ms={int((time.monotonic() - started) * 1000)}",
+                        file=sys.stderr,
+                    )
+                    if (not isinstance(error, _StoppedGitTimeout)
+                            or attempt == 2 or "CLAW_AUDIT_START" not in os.environ
+                            or manual.transfer_remaining(CLONE_BUDGET) <= 0):
+                        raise
+                    target = Path(tempfile.mkdtemp(prefix=".retry-", dir=workspace))
         targets = set()
         for manifest in values.values():
             if key in manifest.consumers:
@@ -659,4 +756,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    # Let CLI cancellation unwind through the same cleanup as other interruptions.
+    signal.signal(signal.SIGTERM, lambda signum, _: sys.exit(128 + signum))
     raise SystemExit(main())

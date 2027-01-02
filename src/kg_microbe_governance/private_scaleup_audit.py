@@ -13,12 +13,15 @@ import io
 import json
 import os
 import re
+import signal
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from pathlib import Path
@@ -26,6 +29,7 @@ from typing import Any
 
 from .artifacts.scripts.check_vendored_sync import (
     CANONICAL_MANIFEST_PATH,
+    RETRY_HTTP_STATUSES,
     Consumer,
     _run_git,
     parse_manifest,
@@ -50,6 +54,10 @@ CODES = frozenset({
 })
 
 
+class _TransferExpired(Exception):
+    """Unlike OSError, this escapes socket address fallback."""
+
+
 class AuditError(ValueError):
     def __init__(self, code: str):
         self.code = code if code in CODES else "unexpected_failure"
@@ -59,6 +67,34 @@ class AuditError(ValueError):
 def require(condition: bool, code: str) -> None:
     if not condition:
         raise AuditError(code)
+
+
+def transfer_remaining(budget: int) -> float:
+    """Both jobs stamp their monotonic start before checkout, including setup time."""
+    now = time.monotonic()
+    start = float(os.environ.get("CLAW_AUDIT_START", now))
+    require(0 <= start <= now, "source_unverified")
+    return start + budget - now
+
+
+@contextmanager
+def transfer_window(seconds: float) -> Iterator[float]:
+    """Interrupt even a blocking header or chunk read in the single-threaded Linux CLI."""
+    require(seconds > 0, "source_unverified")
+
+    def expired(*_):
+        raise _TransferExpired
+
+    deadline = time.monotonic() + seconds
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield deadline
+    except _TransferExpired:
+        raise AuditError("source_unverified") from None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def digest(value: bytes) -> str:
@@ -176,12 +212,30 @@ def public_source(path: str, ref: str) -> bytes:
         and not any(char in path for char in "\r\n#?"), "source_unverified")
     try:
         url = f"https://raw.githubusercontent.com/{CONTROL}/{ref}/{path}"
-        with urllib.request.build_opener(NoRedirect()).open(url, timeout=30) as response:
-            raw = response.read(MAX_BLOB + 1)
-        require(len(raw) <= MAX_BLOB, "source_unverified")
-        return raw
+        # Keep three minutes of either producer job for private checks and upload.
+        with transfer_window(min(30, transfer_remaining(7 * 60))) as deadline:
+            opener = urllib.request.build_opener(NoRedirect())
+            for attempt in (1, 2):
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, "source_unverified")
+                try:
+                    with opener.open(url, timeout=remaining) as response:
+                        raw = response.read(MAX_BLOB + 1)
+                    require(len(raw) <= MAX_BLOB and time.monotonic() <= deadline, "source_unverified")
+                    return raw
+                except urllib.error.HTTPError as error:
+                    error.close()
+                    if error.geturl() != url or error.code not in RETRY_HTTP_STATUSES:
+                        raise
+                    print(f"public_source_temporary_error http_status={error.code} attempt={attempt}",
+                          file=sys.stderr)
+                    if (attempt == 2 or "CLAW_AUDIT_START" not in os.environ
+                            or time.monotonic() + 2 >= deadline):
+                        raise
+                    time.sleep(2)
     except (OSError, ValueError, urllib.error.URLError):
-        raise AuditError("source_unverified") from None
+        pass
+    raise AuditError("source_unverified")
 
 
 def authenticate_source(policy: dict, fetch: Callable[[str, str], bytes]) -> dict[str, bytes]:

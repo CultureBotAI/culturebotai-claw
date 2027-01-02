@@ -6,6 +6,9 @@ import copy
 import hashlib
 import io
 import json
+import time
+import urllib.error
+import urllib.request
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -513,6 +516,92 @@ def test_cli_masks_unexpected_private_errors_and_refuses_missing_configuration(m
     ):
         with pytest.raises(audit.AuditError, match="source_unverified"):
             audit.public_source(bad_path, SUBJECT)
+
+
+@pytest.mark.parametrize("first,second,seconds,attempts,success", [
+    (503, 200, 5, 2, True), (500, 200, 5, 2, True), (502, 200, 5, 2, True),
+    (504, 200, 5, 2, True), (503, 503, 5, 2, False), (503, 200, 29, 1, False),
+    (503, "last", 5, 1, False),
+    (503, "late", 5, 2, False), (503, "large", 5, 2, False),
+    (302, 200, 5, 1, False), (403, 200, 5, 1, False), (404, 200, 5, 1, False),
+    (429, 200, 5, 1, False), (501, 200, 5, 1, False),
+])
+def test_public_source_retry_budget(monkeypatch, capsys, first, second, seconds, attempts, success):
+    monkeypatch.setenv("CLAW_AUDIT_START", "0")
+    now = 414 if second == "last" else 0
+    timeouts = []
+    path = audit.CANONICAL_MANIFEST_PATH
+    url = f"https://raw.githubusercontent.com/{audit.CONTROL}/{SUBJECT}/{path}"
+
+    def advance(delay):
+        nonlocal now
+        now += delay
+
+    class Opener:
+        def open(self, request, timeout):
+            assert request == url
+            timeouts.append(timeout)
+            status = first if len(timeouts) == 1 else second
+            if status == "late":
+                advance(timeout + 1)
+            elif status == "large":
+                return io.BytesIO(b"x" * (audit.MAX_BLOB + 1))
+            elif status != 200:
+                advance(seconds)
+                raise urllib.error.HTTPError(url, status, SECRET, {}, io.BytesIO(SECRET.encode()))
+            return io.BytesIO(b"source")
+
+    def build(handler):
+        assert isinstance(handler, audit.NoRedirect)
+        return Opener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", build)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "sleep", advance)
+    if success:
+        assert audit.public_source(path, SUBJECT) == b"source"
+    else:
+        with pytest.raises(audit.AuditError, match="^source_unverified$"):
+            audit.public_source(path, SUBJECT)
+    expected = [6] if second == "last" else [30]
+    assert timeouts == ([30, 23] if attempts == 2 else expected)
+    captured = capsys.readouterr()
+    assert ("temporary" in captured.err) == (first in {500, 502, 503, 504})
+    assert not captured.out and SECRET not in captured.err and url not in captured.err
+
+
+@pytest.mark.parametrize("stage", ["open", "body"])
+def test_last_source_interrupts_blocking_io_at_job_cutoff(monkeypatch, stage):
+    entered = []
+
+    class Slow(io.BytesIO):
+        def block(self):
+            entered.append(stage)
+            time.sleep(2)
+            pytest.fail("blocked past the job cutoff")
+
+        def open(self, url, timeout):
+            if stage == "open":
+                self.block()
+            return self
+
+        def read(self, size):
+            self.block()
+
+        read1 = read
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda handler: Slow())
+    monkeypatch.setenv("CLAW_AUDIT_START", str(time.monotonic() - 419.5))
+    with pytest.raises(audit.AuditError, match="source_unverified"):
+        audit.public_source(audit.CANONICAL_MANIFEST_PATH, SUBJECT)
+    assert entered == [stage]
+
+
+def test_both_producers_start_the_budget_before_checkout():
+    import yaml
+    for name in ("private-scaleup-audit", "private-scaleup-automatic"):
+        jobs = yaml.safe_load(Path(f".github/workflows/{name}.yaml").read_text())["jobs"]
+        assert jobs["produce"]["steps"][0]["run"] == '''echo "CLAW_AUDIT_START=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"'''
 
 
 def test_transport_follows_only_bounded_artifact_redirect_without_authorization():

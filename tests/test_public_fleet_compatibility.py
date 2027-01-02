@@ -139,6 +139,23 @@ def test_historical_adapter_absence_only_allows_public_only(tmp_path, protected,
 
 
 @pytest.mark.parametrize("root", ["control", "fleet/trusted-claw"])
+@pytest.mark.parametrize("step", [0, 1], ids=["selector", "finalizer"])
+def test_duplicate_manifest_identity_is_confidential(tmp_path, root, step):
+    env = setup(tmp_path)
+    path = tmp_path / root / auto.MANIFEST_PATH
+    document = json.loads(path.read_bytes())
+    identity = "Example/Undisclosed"
+    for key in ("first", "second"):
+        document["consumers"][key] = {"github": identity, "package_path": "src/" + key}
+    path.write_text(json.dumps(document))
+    result = shell(steps()[step], tmp_path, dict(env, AUTOMATIC_AVAILABLE="false"))
+    assert result.returncode != 0
+    assert identity not in result.stdout + result.stderr
+    assert result.stderr.strip() == "Invalid audit manifest"
+    assert not (tmp_path / "automatic-verifier-called").exists()
+
+
+@pytest.mark.parametrize("root", ["control", "fleet/trusted-claw"])
 @pytest.mark.parametrize("raw", [None, b"{}", b"not json", b'{"consumers":{},"consumers":{}}'])
 def test_missing_or_malformed_either_manifest_never_selects_compatibility(tmp_path, root, raw):
     env = setup(tmp_path)
@@ -206,10 +223,10 @@ def test_complete_legacy_audits_and_required_aggregate_are_preserved():
     }
     first = current["jobs"]["public-first"]
     assert first["needs"] == old_public["needs"]
-    assert first["steps"][:4] == public["steps"][:4] == old_public["steps"][:4]
-    assert public["steps"][4]["id"] == "automatic"
-    assert public["steps"][8:] == old_public["steps"][7:]
-    audit, publish = public["steps"][5:7]
+    assert first["steps"][1:5] == public["steps"][1:5] == old_public["steps"][:4]
+    assert public["steps"][5]["id"] == "automatic"
+    assert public["steps"][9:] == old_public["steps"][7:]
+    audit, publish = public["steps"][6:8]
     assert audit["env"] == old_public["steps"][5]["env"]
     assert {k: v for k, v in publish.items() if k not in {"id", "if"}} == {
         k: v for k, v in old_public["steps"][6].items() if k != "if"

@@ -100,7 +100,8 @@ def diagnostic_suffix(error: Exception) -> str:
     hint = " reason=anonymous_quota_exhausted action=rerun_after_reset" if error.quota_exhausted else ""
     if repository.casefold() == manual.PRIVATE.casefold():
         return hint  # Even after public admission, keep the reserved identity redacted.
-    fields = [f"repository={repository}", f"category={category}"]
+    # A declared name is not proof of public visibility on a failed lookup.
+    fields = [f"category={category}"]
     if status is not None:
         fields.append(f"http_status={status}")
     fields.extend(f"{key}={quota[key]}" for key in QUOTA_HEADERS if key in quota)
@@ -192,6 +193,7 @@ class PublicRepositoryMetadata:
                 isinstance(value, dict)
                 and value.get("full_name") == repository
                 and value.get("private") is False
+                and value.get("visibility", "public") == "public"
                 and (repository != manual.PRIVATE or (
                     value.get("id") == manual.PRIVATE_ID and value.get("visibility") == "public"
                 ))

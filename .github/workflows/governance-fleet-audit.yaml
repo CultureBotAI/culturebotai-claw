@@ -32,6 +32,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - &audit-start
+        name: Record the public audit start time
+        run: echo "CLAW_AUDIT_START=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_ENV"
       - &checkout-event
         name: Check out candidate workflow revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -79,7 +82,10 @@ jobs:
 
           trusted = Path("fleet/trusted-claw")
           manifest_path = "src/kg_microbe_governance/vendored_artifacts.json"
-          manifests = [parse_manifest((root / manifest_path).read_bytes()) for root in (Path("control"), trusted)]
+          try:
+              manifests = [parse_manifest((root / manifest_path).read_bytes()) for root in (Path("control"), trusted)]
+          except (OSError, ValueError):
+              raise SystemExit("Invalid audit manifest") from None
           private_key = private_repository.rsplit("/", 1)[-1].casefold()
           for manifest in manifests:
               for key, consumer in manifest.consumers.items():
@@ -190,6 +196,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - *audit-start
       - *checkout-event
       - *checkout-protected
       - *install-uv
@@ -573,7 +580,10 @@ jobs:
 
           trusted = Path("fleet/trusted-claw")
           manifest_path = "src/kg_microbe_governance/vendored_artifacts.json"
-          manifests = [parse_manifest((root / manifest_path).read_bytes()) for root in (Path("control"), trusted)]
+          try:
+              manifests = [parse_manifest((root / manifest_path).read_bytes()) for root in (Path("control"), trusted)]
+          except (OSError, ValueError):
+              raise SystemExit("Invalid audit manifest") from None
           private_key = private_repository.rsplit("/", 1)[-1].casefold()
           for manifest in manifests:
               for key, consumer in manifest.consumers.items():
