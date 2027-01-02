@@ -15,7 +15,7 @@ Outputs: cache files under the profile's cache_dir and, with --ledger-issue,
 the ledger -- both only with --apply and under LockManager -- plus a JSON
 summary at --json.
 Serves: culturebotai-claw#729. Written 2026-11-03. CultureMech was prepared
-here but not adopted: its record_globs name a derived layer (#774, #779).
+here but not adopted: its record_globs then named a derived layer (#774, #779).
 """
 from __future__ import annotations
 

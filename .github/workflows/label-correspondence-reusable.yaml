@@ -1,8 +1,8 @@
 # A reusable id<->label correspondence gate, called by each Mech (#132 Phase 5,
 # #180).
 #
-# `label-correspondence.yaml` exists in four Mechs with four distinct hashes and
-# one common core: install just + uv, cache the OAK ontologies, generate a drift
+# The Mech callers share the same core steps in `label-correspondence.yaml`.
+# They install just + uv, cache the OAK ontologies, generate a drift
 # report, upload it, then fail on any error-class verdict. What legitimately
 # differs is the Python version, which recipes build the product the gate reads,
 # and where the report lands -- so those are inputs, and everything else lives

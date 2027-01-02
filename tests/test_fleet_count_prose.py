@@ -34,6 +34,7 @@ MAINTAINED = (
     "docs/guides",
     ".claude/skills",
     ".claude/commands",
+    ".github/workflows",
     # #131 item 3 says "maintained prose AND package docstrings". Leaving src/
     # out let "all five repositories" sit in the governance audit's own
     # docstrings, beside a hardcoded EXPECTED_MECH_COUNT = 5.
@@ -67,7 +68,7 @@ _COUNT = re.compile(
     # "N repos" is only one when it says ALL of them. boss/SKILL.md warns
     # against "modifying two repos at once from the same worktree", which is a
     # claim about an action, not about how many exist.
-    rf"|\ball\s+{_NUMBER}\s+(?:repos|repositories|checkouts)\b",
+    rf"|\ball\s+{_NUMBER}\s+(?:repos|repositories|checkouts|consumers)\b",
     re.IGNORECASE,
 )
 # A count whose basis is stated nearby is a claim about something real.
@@ -97,6 +98,9 @@ def _maintained_files() -> list[Path]:
         target = ROOT / entry
         if target.is_file():
             files.append(target)
+        elif entry == ".github/workflows":
+            files.extend(sorted(target.glob("*.yaml")))
+            files.extend(sorted(target.glob("*.yml")))
         elif target.is_dir():
             files.extend(sorted(target.rglob("*.md")))
             files.extend(sorted(target.rglob("*.py")))
@@ -145,6 +149,7 @@ def test_maintained_prose_states_the_basis_of_any_mech_count():
         "coordinate that immutable pin across all eight\nMechs.",  # wraps (#514)
         "the fleet has ten Mechs",  # above six (#514)
         "all eleven repositories re-pin",
+        "all six consumers",
     ],
 )
 def test_a_count_the_old_guard_missed_is_caught(text: str) -> None:
@@ -161,6 +166,15 @@ def test_a_count_the_old_guard_missed_is_caught(text: str) -> None:
 )
 def test_prose_that_is_not_a_bare_fleet_count_passes(text: str) -> None:
     assert not _offenders("prose.md", text), text
+
+
+def test_the_guard_checks_both_workflow_suffixes(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    workflows = tmp_path / ".github/workflows"
+    workflows.mkdir(parents=True)
+    for name in ("check.yml", "check.yaml"):
+        (workflows / name).touch()
+    assert set(_maintained_files()) == set(workflows.iterdir())
 
 
 def test_the_guard_examines_a_non_trivial_number_of_files():

@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+import cli.main as cli_main
 from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_research import (
     PolicyError,
@@ -78,6 +78,7 @@ def _provenance() -> dict[str, dict[str, Any]]:
 def _configured_mech_profiles() -> list[tuple[str, Path]]:
     """Return configured local profiles for the optional drift audit."""
     manifest = load_fleet_manifest()
+    environment = cli_main._runtime_environment()
     found = []
     for key, mech in manifest.mechs.items():
         # A Mech that declares deep_research disabled owns no profile by
@@ -85,7 +86,7 @@ def _configured_mech_profiles() -> list[tuple[str, Path]]:
         # already accounts for (#254).
         if not mech.supports("deep_research"):
             continue
-        root = os.environ.get(mech.environment_variable, "").strip()
+        root = environment.get(mech.environment_variable, "").strip()
         if not root:
             continue
         candidate = Path(root).expanduser() / PROFILE_RELATIVE_PATH
@@ -171,12 +172,33 @@ def test_configured_local_profiles_match_the_owned_contract() -> None:
         assert profile == load_profile(_fixture_paths()[key])
 
 
-def test_an_explicit_but_missing_local_root_fails_closed(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    manifest = load_fleet_manifest()
-    for mech in manifest.mechs.values():
+@pytest.fixture
+def isolated_cli_settings(monkeypatch, tmp_path):
+    for mech in load_fleet_manifest().mechs.values():
         monkeypatch.delenv(mech.environment_variable, raising=False)
+    monkeypatch.setattr(cli_main, "PROJECT_ROOT", tmp_path)
+    (tmp_path / "pyproject.toml").touch()
+
+
+def test_profile_audit_reads_cli_settings_without_exported_roots(isolated_cli_settings, tmp_path):
+    root = tmp_path / "TraitMech"
+    (tmp_path / ".env").write_text(f"TRAITMECH_ROOT={root}\n")
+    profile = root / PROFILE_RELATIVE_PATH
+    profile.parent.mkdir(parents=True)
+    original = _fixture_paths()["traitmech"].read_text(encoding="utf-8")
+    profile.write_text(original.replace("falcon: 4", "unknown_provider: 4", 1))
+
+    assert _configured_mech_profiles() == [("traitmech", profile)]
+    with pytest.raises(ProfileError, match="unknown_provider"):
+        test_configured_local_profiles_match_the_owned_contract()
+
+    profile.write_text(original)
+    test_configured_local_profiles_match_the_owned_contract()
+
+
+def test_an_explicit_but_missing_local_root_fails_closed(
+    isolated_cli_settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("CULTUREMECH_ROOT", str(tmp_path / "missing-culturemech"))
     with pytest.raises(AssertionError, match="CULTUREMECH_ROOT is set"):
         _configured_mech_profiles()
@@ -187,7 +209,9 @@ def test_a_profile_path_that_does_not_exist_raises_profile_error(tmp_path: Path)
         load_profile(tmp_path / "conf" / "deep_research_provider.yaml")
 
 
-def test_a_mech_that_declined_deep_research_owes_no_profile(monkeypatch, tmp_path):
+def test_a_mech_that_declined_deep_research_owes_no_profile(
+    isolated_cli_settings, monkeypatch, tmp_path
+):
     """The drift audit reads configured checkouts, so it must respect the same
     declaration the rest of the fleet does. Before this it demanded a profile
     from every configured Mech regardless: a member with `deep_research`

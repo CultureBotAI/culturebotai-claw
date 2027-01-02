@@ -10,7 +10,7 @@ any hard error.
 
 Safety:
 - Acquires the `mediaingredientmech` lock via plugins.lock_manager.LockManager
-  (see CLAUDE.md "Lock System") before touching the MIM repo.
+  before touching MIM (AGENTS.md, "Mandatory cross-repository mutation checklist", step 5).
 - Diffs the working copy against the published file as row *sets* keyed on
   `(subject_id, object_id)`, and refuses to promote if more than 5 rows would
   be genuinely removed (guards against truncation), or if any row would flip
