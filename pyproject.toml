@@ -51,6 +51,7 @@ dependencies = [
     "linkml>=1.10",
     "linkml-runtime>=1.10",
     "jsonschema>=4",
+    "ijson>=3",  # Stream large TaxonMech detail shards in the sibling link report.
     # kg_microbe_qc imports both at module scope. They are runtime dependencies
     # because src/kg_microbe_qc is now an installed package and console tool.
     "matplotlib>=3.8",
@@ -148,6 +149,7 @@ kg_microbe_qc = ["templates/*.j2"]
 kg_microbe_discussions = ["templates/*.html", "public_export.schema.json"]
 # The Biolink snapshot the KGX exporter maps to (scripts/snapshot_biolink.py).
 kg_microbe_kgx = ["data/*.json"]
+kg_microbe_site = ["sibling_routes.json"]
 
 [tool.uv]
 package = true

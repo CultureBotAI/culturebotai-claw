@@ -1,0 +1,109 @@
+{
+  "https://culturebotai.github.io/CultureMech/": {
+    "search": "app/browser.html?q={query}",
+    "pages": ["app/index.html"],
+    "records": ["pages/normalized/{id}.html", "pages/media/{id}.html"]
+  },
+  "https://culturebotai.github.io/MediaIngredientMech/": {
+    "search": "browser.html?q={query}",
+    "records": ["records/ingredient/mapped/{id}.html", "records/ingredient/unmapped/{id}.html"]
+  },
+  "https://culturebotai.github.io/CommunityMech/": {
+    "search": "browser.html?q={query}",
+    "unindexed": ["NCBITaxon:"],
+    "records": ["communities/{id}.html"]
+  },
+  "https://culturebotai.github.io/TraitMech/": {
+    "search": "pages/browse.html?q={query}",
+    "pages": ["pages/index.html"],
+    "records": ["pages/traits/{category}/{id}.html"]
+  },
+  "https://culturebotai.github.io/proteintraitsmech/": {
+    "search": "browse.html?q={query}",
+    "fragment_search": "browse.html#q={query}",
+    "records": ["browse.html#record={id}"]
+  },
+  "https://culturebotai.github.io/AntibioticMech/": {
+    "search": "pages/browse.html?q={query}",
+    "pages": ["pages/index.html"],
+    "records": [
+      "pages/antibacterial/{id}.html", "pages/antifungal/{id}.html",
+      "pages/antimycobacterial/{id}.html", "pages/antiprotozoal/{id}.html",
+      "pages/antiviral/{id}.html", "pages/biocide/{id}.html", "pages/unspecified/{id}.html"
+    ]
+  },
+  "https://culturebotai.github.io/CellStructureMech/": {
+    "search": "pages/browse.html?q={query}",
+    "pages": ["pages/index.html"],
+    "records": ["pages/structures/{category}/{id}.html"]
+  },
+  "https://culturebotai.github.io/HabitatMech/": {
+    "search": "pages/browse.html?q={query}",
+    "unindexed": ["NCBITaxon:"],
+    "pages": ["pages/index.html"],
+    "records": ["pages/habitats/{id}.html"]
+  },
+  "https://culturebotai.github.io/NaturalProductMech/": {
+    "search": "pages/browse.html?q={query}",
+    "unindexed": ["NCBITaxon:"],
+    "pages": ["pages/index.html"],
+    "records": [
+      "pages/alkaloids/{id}.html", "pages/amino_acids_and_peptides/{id}.html",
+      "pages/carbohydrates/{id}.html", "pages/fatty_acids/{id}.html",
+      "pages/polyketides/{id}.html", "pages/shikimates_and_phenylpropanoids/{id}.html",
+      "pages/terpenoids/{id}.html", "pages/unclassified/{id}.html"
+    ]
+  },
+  "https://culturebotai.github.io/TaxonMech/": {
+    "search": "pages/browse.html?q={query}",
+    "pages": ["pages/index.html"],
+    "records": ["pages/taxon.html?id=NCBITaxon:{number}"]
+  },
+  "https://culturebotai.github.io/PathwayMech/": {
+    "search": "pages/browse.html?q={query}",
+    "unindexed": ["NCBITaxon:"],
+    "pages": ["pages/index.html"],
+    "records": ["pages/records/{id}.html"]
+  },
+  "https://culturebotai.github.io/DUFMech/": {
+    "search": "index.html?q={query}#families",
+    "records": ["families/{id}.html"]
+  },
+  "https://culturebotai.github.io/CMMMech/": {
+    "search": "pages/browse.html?q={query}",
+    "pages": ["pages/index.html"],
+    "records": ["pages/materials/{id}.html"]
+  },
+  "https://culturebotai.github.io/AIMech/": {
+    "search": "pages/browse.html?q={query}",
+    "pages": ["pages/index.html"],
+    "records": ["pages/aio/{id}.html", "pages/curated/{id}.html"]
+  },
+  "https://culturebotai.github.io/EdgeMech/": {
+    "search": "index.html?q={query}",
+    "records": ["index.html?id=urn:kg-microbe:occurrence:v1:{id}#detail"]
+  },
+  "https://culturebotai.github.io/CofactorMech/": {
+    "search": "index.html?q={query}",
+    "records": ["records/{id}/index.html"]
+  },
+  "https://culturebotai.github.io/AssayMech/": {
+    "search": "index.html?q={query}",
+    "records": ["records/{id}/index.html"]
+  },
+  "https://culturebotai.github.io/RNATraitsMech/": {
+    "search": null,
+    "pages": ["records/index.html"],
+    "records": ["records/records/{id}.html"]
+  },
+  "https://culturebotai.github.io/GapMech/": {
+    "search": "index.html?q={query}",
+    "pages": ["records/index.html"],
+    "records": ["index.html?gap={id}", "records/records/{id}.html"]
+  },
+  "https://culturebotai.github.io/ScaleupMech/": {
+    "search": null,
+    "pages": ["tree.html"],
+    "records": ["tree.html#record={id}"]
+  }
+}
