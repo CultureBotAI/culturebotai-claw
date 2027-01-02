@@ -39,10 +39,9 @@ COUNTERS = (
     "open_prs", "closed_prs", "no_change_goals",
 )
 MAX_INPUT_BYTES = 64 * 1024 * 1024
-# The readiness reasons the supervisor records verbatim as a waiting decision's
-# reason (and so the ledger's blocked_reason) when the agent is busy: the return
-# value of terminal_busy_reason, and observe()'s "native execution is " + the
-# native execution state "busy" (scripts/mech_session_supervisor.py; #1333).
+# decide() records these exact readiness reasons for a busy agent. On a failed
+# receipt check, repair_decision() can instead save the validation error while
+# waiting. Classify the ledger reason only, even if the agent is busy (#1359).
 AGENT_BUSY_REASONS = frozenset({
     "busy, background, or queued terminal state", "native execution is busy",
 })
@@ -136,13 +135,16 @@ def read_json(path: Path) -> dict[str, Any]:
     """Reject symlinks, special files, duplicate keys and partial JSON writes."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(fd, "r") as stream:
-            metadata = os.fstat(stream.fileno())
+        try:
+            metadata = os.fstat(fd)
             if not stat.S_ISREG(metadata.st_mode):
                 raise ProgressError("source is not a regular file")
             if metadata.st_size > MAX_INPUT_BYTES:
                 raise ProgressError("progress input exceeds size limit")
-            value = json.load(stream, object_pairs_hook=_unique_pairs)
+            with os.fdopen(fd, "r", closefd=False) as stream:
+                value = json.load(stream, object_pairs_hook=_unique_pairs)
+        finally:
+            os.close(fd)
         if not isinstance(value, dict):
             raise ProgressError("source must be a JSON object")
         json.dumps(value, allow_nan=False)

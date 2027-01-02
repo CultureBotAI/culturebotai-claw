@@ -86,7 +86,10 @@ governed text maps without pan and zoom. Overlapping hits show the first
 record at the closest distance and the number of choices. A click with one nearby point
 and one destination opens that record. Crowded points and multiple
 destinations show their choices in source order below the plot. The
-matching-record list provides the same destinations by keyboard. Returning
+matching-record list provides the same destinations by keyboard. Every
+point within 12 CSS pixels of a click gets a square outline and a separate
+entry, even when several records share coordinates. Tab to a record to
+outline just its point. Click empty space to clear the selection. Returning
 from a record restores its link and viewport.
 
 ### Importing saved coordinates and derived views

@@ -1,10 +1,4 @@
-"""The shared source-queue contract, and the rule that was too strict.
-
-Proved against the only two queues that exist: AntibioticMech wrote the pattern
-and CellStructureMech adapted it. Both are well kept -- one finding between them,
-and it is the spelling drift that argues for sharing the contract before five
-more copies are made.
-"""
+"""The source-queue contract and the findings measured in each enabled queue."""
 
 from __future__ import annotations
 
@@ -12,11 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_fleet.roots import MechRootError, resolve_mech_root
 from kg_microbe_source_queue import (
     CORE_COLUMNS,
     SourceQueueProfile,
     check_queue,
+    read_queue,
     summarise,
 )
 
@@ -161,6 +157,26 @@ def test_an_undeclared_column_is_reported(tmp_path: Path):
     assert check_queue(path, SourceQueueProfile(extensions=("structures",))) == []
 
 
+def test_cellstructuremech_cli_requires_a_script_for_adopted_sources(tmp_path, capsys):
+    from kg_microbe_source_queue.__main__ import main
+
+    path = queue(tmp_path, row(status="ADOPTED") + "\t", header=HEADER + "\tscript")
+    assert main(["check", "--mech", "cellstructuremech", "--path", str(path)]) == 1
+    assert "ADOPTED_WITHOUT_SCRIPT" in capsys.readouterr().err
+
+
+def test_antibioticmech_accepts_its_structures_column(tmp_path):
+    from kg_microbe_source_queue.__main__ import main
+
+    path = queue(tmp_path, row() + "\t3", header=HEADER + "\tstructures")
+    assert main(["check", "--mech", "antibioticmech", "--path", str(path)]) == 0
+
+
+def test_summary_counts_repeated_findings_on_distinct_sources(tmp_path):
+    path = queue(tmp_path, row(source_id="a", priority="0"), row(source_id="b", priority="9"))
+    assert summarise(check_queue(path)) == {"BAD_PRIORITY": 2}
+
+
 def test_a_repeated_source_id_is_reported(tmp_path: Path):
     assert "DUPLICATE_SOURCE_ID" in codes(check_queue(queue(tmp_path, row(), row())))
 
@@ -169,44 +185,76 @@ def test_a_row_without_a_source_id_is_reported(tmp_path: Path):
     assert "MISSING_SOURCE_ID" in codes(check_queue(queue(tmp_path, row(source_id=""))))
 
 
-# -- against the two real queues --------------------------------------------
+# -- against the published queues -------------------------------------------
 
-REAL = {
-    "antibioticmech": (
-        SourceQueueProfile(extensions=("structures",)),
-        {"REDISTRIBUTION_SPELLING": 1},
-    ),
-    "cellstructuremech": (
-        SourceQueueProfile(
-            extensions=("taxon_link", "item_id", "script"),
-            required_when_adopted=("script",),
-        ),
-        {},
-    ),
-    # Measured on joining (2026-09-11): four rows spell NON_COMMERCIAL where the
-    # fleet spells NONCOMMERCIAL (npatlas, cmnpd, npbs, np-mrd). The same
-    # defect AntibioticMech#188 records for its queue; NaturalProductMech#99
-    # tracks the fix, and this row drops to {} when it lands.
-    "naturalproductmech": (
-        SourceQueueProfile(extensions=("structures",)),
-        {"REDISTRIBUTION_SPELLING": 4},
-    ),
+# Known findings may be resolved. Another source with the same problem is new.
+KNOWN = {
+    "antibioticmech": {
+        ("REDISTRIBUTION_SPELLING", name)
+        for name in ("npatlas", "who-aware", "who-antibacterial-pipeline")
+    },
+    "cellstructuremech": {
+        ("ADOPTED_BUT_UNVERIFIED", name)
+        for name in ("subtiwiki", "psortdb", "pride_archive")
+    },
+    "dufmech": set(),
+    "naturalproductmech": set(),
 }
 
 
-@pytest.mark.parametrize(("mech", "spec"), sorted(REAL.items()))
-def test_the_real_queues_report_exactly_what_was_measured(mech, spec):
-    """One finding between two well-kept queues, and it is the spelling drift."""
-    profile, expected = spec
+def test_known_queue_findings_can_disappear_without_hiding_replacements(tmp_path):
+    def check(*names):
+        rows = [
+            row(source_id=name, status="ADOPTED", redistribution="UNVERIFIED") + "\treader.py"
+            for name in names
+        ]
+        path = queue(tmp_path, *rows, header=HEADER + "\tscript")
+        _check_queue_baseline("cellstructuremech", path)
+
+    with pytest.raises(AssertionError, match="new-source"):
+        check("subtiwiki", "psortdb", "new-source")
+    check("subtiwiki", "psortdb")
+    with pytest.raises(AssertionError, match="ADOPTED_WITHOUT_SCRIPT"):
+        _check_queue_baseline(
+            "cellstructuremech", queue(tmp_path, row(source_id="subtiwiki", status="ADOPTED"))
+        )
+
+
+def test_licence_corrections_can_clear_the_last_spelling_finding(tmp_path):
+    path = queue(tmp_path, row(source_id="npatlas", redistribution="NONCOMMERCIAL"))
+    _check_queue_baseline("antibioticmech", path)
+
+
+def test_naturalproductmech_rejects_a_returning_spelling_finding(tmp_path):
+    path = queue(tmp_path, row(source_id="npatlas", redistribution="NON_COMMERCIAL"))
+    with pytest.raises(AssertionError, match="REDISTRIBUTION_SPELLING"):
+        _check_queue_baseline("naturalproductmech", path)
+
+
+def test_an_empty_inventory_is_not_a_licence_correction(tmp_path):
+    with pytest.raises(AssertionError, match="no sources"):
+        _check_queue_baseline("antibioticmech", queue(tmp_path))
+
+
+def test_every_enabled_source_queue_has_a_baseline():
+    assert set(KNOWN) == set(load_fleet_manifest().with_capability("source_queue"))
+
+
+@pytest.mark.parametrize("mech", sorted(KNOWN))
+def test_real_queues_have_no_new_findings(mech):
+    settings = load_fleet_manifest().get(mech).capabilities["source_queue"].settings
     try:
         root = resolve_mech_root(mech, claw_root=CLAW_ROOT)
     except MechRootError as exc:
-        # AntibioticMech is not a manifest member, so its root cannot resolve at
-        # all -- the Tier 1.12 gap the Mech standard names, and the reason the
-        # repository that *wrote* this pattern is the one whose queue cannot be
-        # checked here. Tracked as CultureBotAI/AntibioticMech#29.
         pytest.skip(f"needs a {mech} checkout: {exc}")
-    path = root / "curation/source_queue.tsv"
-    if not path.is_file():
-        pytest.skip(f"{mech} has no source queue here")
-    assert summarise(check_queue(path, profile)) == expected
+    path = root / settings["queue_path"]
+    assert path.is_file(), f"{mech} is missing its configured queue: {settings['queue_path']}"
+    _check_queue_baseline(mech, path)
+
+
+def _check_queue_baseline(mech, path):
+    settings = load_fleet_manifest().get(mech).capabilities["source_queue"].settings
+    assert read_queue(path)[1], f"{mech} queue has no sources"
+    findings = check_queue(path, SourceQueueProfile.from_settings(settings))
+    unexpected = [str(f) for f in findings if (f.code, f.source_id) not in KNOWN[mech]]
+    assert not unexpected, unexpected

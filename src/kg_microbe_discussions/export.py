@@ -41,13 +41,12 @@ GAP_KINDS = {"KNOWLEDGE_GAP", "HUMAN_MODEL_MISMATCH"}
 _TEMPLATE = Path(__file__).resolve().parent / "templates" / "index.html"
 _SLOT = re.compile(r"<!--slot:([a-z-]+)-->")
 
-#: The page's look before #668 in light, and its counterpart in dark. A
-#: palette may override kg_microbe_browser.theme.PALETTE_TOKENS; the badge
-#: colours stay these.
+#: Default colours for each theme. A caller may override the shared palette
+#: tokens. Badge colours stay fixed.
 DEFAULT_PALETTE = {
     "light": {
         "page": "#fff", "card": "#fff", "fg": "#1a1a1a", "fg-soft": "#333",
-        "muted": "#666", "line": "#e2e2e2", "accent": "#2a6", "focus": "#0969da",
+        "muted": "#666", "line": "#e2e2e2", "accent": "#187b49", "focus": "#0969da",
         "badge": "#eef", "badge-fg": "#225", "gap": "#fee", "gap-fg": "#922",
     },
     "dark": {

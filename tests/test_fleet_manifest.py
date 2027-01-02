@@ -602,6 +602,13 @@ def test_duplicate_yaml_mapping_key_is_rejected(tmp_path: Path):
         load_fleet_manifest(manifest_path)
 
 
+@pytest.mark.parametrize("mech", ["CofactorMech", "AssayMech"])
+def test_agent_instructions_link_to_the_admission_guides(mech):
+    guide = f"docs/guides/{mech.upper()}_ADMISSION.md"
+    assert (REPOSITORY_ROOT / guide).is_file()
+    assert f"]({guide})" in (REPOSITORY_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+
+
 def test_documented_and_ci_mypy_targets_agree():
     """The type-check gate must be the same in both docs and CI.
 

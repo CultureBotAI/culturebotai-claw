@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,8 +14,9 @@ def _relative(*parts: str) -> str:
     return Path(*parts).as_posix()
 
 
+RETIRED_TREE = _relative("shared")
 RETIRED_PATHS = (
-    _relative("shared"),
+    RETIRED_TREE,
     _relative("scripts", "audit_idlabel_fleet.sh"),
     _relative("tests", "test_fleet_governance_mirror.py"),
     _relative("prompts", "backlog-loop-goal.md"),
@@ -59,12 +61,45 @@ def _live_operational_text_files() -> list[Path]:
 @pytest.mark.parametrize("relative", RETIRED_PATHS)
 def test_retired_compatibility_path_is_absent(relative: str) -> None:
     path = ROOT / relative
-    if path.is_dir():
-        assert not any(
-            candidate.is_file() for candidate in path.rglob("*")
-        ), f"retired compatibility tree returned: {relative}"
+    if relative == RETIRED_TREE:
+        files = subprocess.check_output(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", relative],
+            cwd=ROOT,
+        )
+        assert not files, f"retired compatibility tree returned: {relative}"
+        assert not path.is_file(), f"retired compatibility path returned: {relative}"
     else:
         assert not path.exists(), f"retired compatibility path returned: {relative}"
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_retired_tree_ignores_only_untracked_ignored_files(tmp_path, monkeypatch, tracked):
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("__pycache__/\n")
+    cache = tmp_path / "shared/__pycache__/dummy.pyc"
+    cache.parent.mkdir(parents=True)
+    cache.touch()
+    test_retired_compatibility_path_is_absent("shared")
+
+    if tracked:
+        subprocess.run(["git", "add", "-f", "--", str(cache)], cwd=tmp_path, check=True)
+    else:
+        (tmp_path / "shared/returned.py").touch()
+    with pytest.raises(AssertionError, match="retired compatibility tree"):
+        test_retired_compatibility_path_is_absent("shared")
+
+
+def test_retired_tree_is_still_rejected_when_only_in_the_index(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, check=True)
+    tree = tmp_path / "shared"
+    tree.mkdir()
+    (tree / "live.py").touch()
+    subprocess.run(["git", "add", "--", "shared/live.py"], cwd=tmp_path, check=True)
+    tree.rename(tmp_path / "moved")
+    with pytest.raises(AssertionError, match="retired compatibility tree"):
+        test_retired_compatibility_path_is_absent("shared")
 
 
 def test_live_operational_sources_do_not_reference_unique_retired_paths() -> None:

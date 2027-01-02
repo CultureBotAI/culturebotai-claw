@@ -363,3 +363,44 @@ def test_collect_and_render_include_companion_suite_site_without_non_member_warn
     assert report_is_healthy(data) is False
     stale_text = render(data)
     assert f"  {SUITE_SITE_REPO}: main is 1 commit(s) ahead" in stale_text
+
+
+def test_local_site_audit_uses_project_path_from_github(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import fleet_pages_status as status
+
+    cap = SimpleNamespace(is_enabled=True, settings={"site_path": "docs"})
+    mech = SimpleNamespace(github="Example/PagesDemo", capabilities={"site_contract": cap})
+    monkeypatch.setattr(status, "load_fleet_manifest", lambda: SimpleNamespace(mechs={"demo": mech}))
+    monkeypatch.setattr(status, "resolve_mech_root", lambda *a, **kw: tmp_path)
+    site = tmp_path / "docs"
+    site.mkdir()
+    (site / "index.html").write_text(
+        '<html lang="en"><title>Page</title><a href="/PagesDemo/index.html">home</a></html>'
+    )
+    assert status.collect_local_audits(tmp_path)[0]["site_contract_ok"] is True
+    cap.settings["base_path"] = "/"
+    assert status.collect_local_audits(tmp_path)[0]["site_finding_counts"] == {"BROKEN_REFERENCE": 1}
+
+
+def test_local_site_audit_checks_absolute_project_assets(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import fleet_pages_status as status
+
+    cap = SimpleNamespace(is_enabled=True, settings={"site_path": "pages"})
+    mech = SimpleNamespace(github="Example/PagesDemo", capabilities={"site_contract": cap})
+    monkeypatch.setattr(status, "load_fleet_manifest", lambda: SimpleNamespace(mechs={"demo": mech}))
+    monkeypatch.setattr(status, "resolve_mech_root", lambda *a, **kw: tmp_path)
+    site = tmp_path / "pages"
+    site.mkdir()
+    (site / "404.html").write_text(
+        '<html lang="en"><title>Not found</title>'
+        '<script src="https://example.github.io/PagesDemo/pages/theme.js"></script></html>'
+    )
+    script = site / "theme.js"
+    script.touch()
+    assert status.collect_local_audits(tmp_path)[0]["site_finding_counts"] == {}
+    script.unlink()
+    assert status.collect_local_audits(tmp_path)[0]["site_finding_counts"] == {"BROKEN_REFERENCE": 1}
