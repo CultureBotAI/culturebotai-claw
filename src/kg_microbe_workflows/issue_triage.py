@@ -110,6 +110,41 @@ def validate_frozen_issue_scope(scope: dict, github_repository: str) -> dict:
     return snapshot
 
 
+def live_deferred_budget(ledger: dict, report: object, observed_at: datetime) -> dict | None:
+    """Bind an informational selection to this goal. Never infer it from elapsed stage time."""
+    if (not isinstance(report, dict) or ledger.get("awaiting_goal") or not ledger.get("adopted_goal")
+            or not ledger.get("issue_scope") or ledger.get("stage") != 1):
+        return None
+    groups = report.get("selected_group_ids")
+    if (not isinstance(groups, list)
+            or any(not isinstance(g, str) or not g.strip() for g in groups)
+            or len(set(groups)) != len(groups)):
+        return None
+    start = report.get("started_at")
+    try:
+        workflow = ledger["workflow"]
+        policy = workflow["effective"]["issue_triage_policy"]
+        validate_triage_policy(policy)
+        if len(groups) > policy["max_deferred_groups"]:
+            return None
+        scope = ledger["issue_scope"]
+        frozen = _time(scope["frozen_at"])
+        if groups:
+            if not isinstance(start, str) or not frozen <= _time(start) <= observed_at:
+                return None
+        elif start is not None or frozen > observed_at:
+            return None
+        return {
+            "run_id": ledger["run_id"], "repository_key": ledger["repository_key"],
+            "cycle": ledger["cycle"], "goal_identity": ledger["adopted_goal"],
+            "workflow_sha256": workflow["sha256"], "scope_sha256": scope["sha256"],
+            "started_at": start, "selected_group_ids": groups,
+            "limit_seconds": policy["deferred_budget_seconds"],
+        }
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def issue_triage_blockers(data: dict) -> list[int]:
     triage = data.get("issue_triage", {})
     mandatory = {item["number"] for item in triage.get("inventory", [])

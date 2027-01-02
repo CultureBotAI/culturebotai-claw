@@ -30,7 +30,13 @@ def build(source: Path, destination: Path) -> str:
     data.mkdir(exist_ok=True)
     for name, value in (("progress.json", snapshot), ("history.json", bundle["history"])):
         (data / name).write_text(json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n")
-    (data / "publication.json").write_text(json.dumps({"data_commit": head}, indent=2) + "\n")
+    # Pin identities separately so a replaced progress.json cannot authorize its own rows.
+    identities = [
+        {key: row[key] for key in ("key", "name", "github_url")}
+        for row in snapshot["repositories"]
+    ]
+    publication = {"data_commit": head, "public_repositories": identities}
+    (data / "publication.json").write_text(json.dumps(publication, indent=2) + "\n")
     (destination / ".nojekyll").touch()
     return head
 

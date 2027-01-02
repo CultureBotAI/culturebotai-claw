@@ -312,8 +312,7 @@ def test_config_show_never_prints_api_key(monkeypatch):
 
 def _config_with_only(tmp_path, monkeypatch, keys):
     """Write a config naming only `keys`, with real verified worktrees."""
-    from kg_microbe_fleet import load_fleet_manifest
-
+    _project_dotenv(tmp_path, monkeypatch, "")
     manifest = load_fleet_manifest()
     lines = ["repositories:"]
     for key in keys:

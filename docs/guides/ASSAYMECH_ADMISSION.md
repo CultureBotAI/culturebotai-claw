@@ -1,5 +1,22 @@
 # AssayMech admission and release dependencies
 
+## Current assessment · 2027-01-01
+
+[AssayMech main](https://github.com/CultureBotAI/AssayMech/tree/275c9e727aae3228d7be9f07c0e3b6671c711e2d)
+contains assay records, a LinkML schema with `causal_graph`, record history
+and structured reviews. Its strict workflow runs `just check` for lint,
+validation, seed checks and tests, and checks vendored files separately.
+The Pages workflow builds and checks the site. Deployment requires an
+explicit repository setting.
+The native workflow enables its assay graph stage.
+
+The sealed fleet reasons describe the initial checkout. The verifier protects
+them by digest. Review the native validation, record review, history, graph
+and site checks against their shared contracts before proposing a successor
+declaration (#1504). Only vendored synchronization is enabled.
+
+## Historical admission record
+
 AssayMech is the public repository
 [CultureBotAI/AssayMech](https://github.com/CultureBotAI/AssayMech). Its verified
 initial main is the empty commit

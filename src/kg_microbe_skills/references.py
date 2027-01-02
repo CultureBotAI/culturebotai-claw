@@ -472,13 +472,6 @@ def _resolve_path(
             )
         if not rest:
             return Finding(reference, "ok")
-        # A repeated prefix is not a typo. CommunityMech's checkout sits at
-        # `CommunityMech/CommunityMech`, so a skill citing
-        # `CommunityMech/CommunityMech/reports/...` has written the path from
-        # the directory the checkouts share, and both segments are real. Drop
-        # them until the remainder is relative to the checkout itself.
-        while rest.split("/")[0] == head:
-            rest = rest.partition("/")[2]
         verdict = repo.verdict(rest)
         if verdict == "ok":
             return Finding(reference, "ok")

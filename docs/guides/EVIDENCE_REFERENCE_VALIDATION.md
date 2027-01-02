@@ -177,16 +177,11 @@ that header. If the worker, environment build included, has not finished
 within `--worker-timeout` seconds (default 1800), the command kills the
 worker's process group and exits 2. The value must be more than 0 and at most
 86400; anything else, `inf` and `nan` included, is refused with exit 2.
-Killing the group stops uv and the processes uv started that are still in it;
-a process that moved to a session or group of its own is out of reach. Ctrl-C
-kills the group too. So do SIGTERM and SIGHUP, which by default would end the
-command at once and leave the group running: while the worker runs they raise
-`SystemExit`, the group is killed, and the command exits with 128 plus the
-signal number (143 or 129); the previous handlers are put back when the worker
-is done. A signal that is ignored, such as SIGHUP under `nohup`, stays
-ignored. Python lets only the main thread set signal handlers, so when
-`run_worker` is called from another thread nothing is installed, and by
-default either signal ends the process and leaves the group running.
+Cleanup requires POSIX process groups. Windows is unsupported. While waiting
+for the worker, Ctrl-C, SIGTERM and SIGHUP stop uv and children still in its
+group. A signal between launch and the wait can miss that cleanup. The main
+thread restores the previous handlers and exits with 143 for SIGTERM or 129
+for SIGHUP. Ignored signals stay ignored. Other threads install no handlers.
 
 Inside the worker, `block_network()` makes the listed calls raise: creating
 a socket with `socket.socket` or `_socket.socket`; `connect`, `connect_ex`,
@@ -198,14 +193,19 @@ network through those calls, such as `urllib`, `http.client` and `requests`.
 It does not cover the raw socket class `socket.SocketType` (the same class as
 `_socket.SocketType`), from which a socket can still be made and connected,
 nor native code or a child process that opens a connection itself.
+The block also stops local `socket.socketpair()` calls. On systems where
+`asyncio.new_event_loop()` needs a socket pair, it fails too.
 
 Pairs travel over the worker's stdin and stdout; no cache is converted to the
 validator's format. Before anything is sent, every recovered pair is checked
 against the gate's row: the quote and the cache must hash as the gate
 recorded, and claw's comparison of the pair must give the gate's verdict.
 
-The command writes three files, and none of them holds quote or abstract
-text. `evidence_replay_<mech>.tsv` has one row per selected evidence item
+The three reports omit quote and abstract bodies. Before sharing, check
+record paths, keys in `location` and raw references on `UNSUPPORTED_REFERENCE`
+rows. Replay stderr can include input text from the last line of a traceback.
+
+`evidence_replay_<mech>.tsv` has one row per selected evidence item
 (items outside the manifest's `evidence_paths` are not listed): the record
 path, the item's location, the reference as the gate recorded it, the
 known-finding issue, the quote and cache hashes, the gate verdict, the replay
@@ -216,13 +216,40 @@ there by its path, with the line and column when the failure is a YAML error
 that gives them. The error message is not copied, because a YAML message
 quotes the offending line of the record. The Markdown table holds the same
 counts, the repository, revision and input state, the validator and Python
-versions, and the number of unreadable records. The first table splits the
+versions, and the number of unreadable records. The revision identifies HEAD.
+The Markdown and JSON (`working_tree_dirty`) report whether Git saw staged,
+unstaged or untracked changes before collection. Git ignores excluded files.
+The historical JSON key `gate_failing` groups non-OK quote-bearing verdicts,
+including nonblocking verdicts and findings excused by the ledger.
+The first table splits the
 gate's `OK` items by validator match and no match; the second does the same
 for `SNIPPET_NOT_IN_SOURCE` and lists the other quote-bearing verdicts as not
 compared, because the gate made no comparison for them. A disagreement is a
 finding to report, never something to tune away with extra normalization or
 special cases. The command exits 0 whatever the counts are and 2 when it
 cannot vouch for them.
+
+#### Where full validation can give a different answer
+
+The fleet uses claw's gate to select the quote and abstract. Replay changes
+only the matcher. On a clean checkout its comparisons cover committed caches
+only. A missing cache tells us nothing about whether the quote would match.
+
+In linkml-reference-validator 0.10.0, running `validate()` or the plugin can
+change both the input and the result.
+
+- Without YAML front matter, the legacy reader takes everything after the
+  first blank line. A quote found only in the title, authors, source metadata
+  or `## Abstract` heading can then pass. Replay uses only the abstract body.
+- A signed excerpt can support a quote that the source text did not match.
+  Replay never consults signed excerpts.
+- For `DOI:10.1000/abc.def`, claw reads `DOI_10.1000%2Fabc.def.md`.
+  The validator's `find_cache_file` looks for `DOI_10.1000_abc.def.md`.
+  A cache miss can trigger a fetch and change the text being checked.
+- The plugin can reject a title or an individual quote slot. It checks
+  the title when configured and each quote separately. Claw treats
+  `Area in m²` and `Area in m2` as equivalent under NFKC. Replay sends
+  just the first nonempty configured quote, in its original spelling.
 
 ### Comparing quotes with privately held article text
 
@@ -245,8 +272,9 @@ paths are all claw learns about the store.
   spelling, `PMID:<n>` or a lower-case `DOI:<doi>`.
 - `path` must be absolute and in normal form. A store usually names its files
   by hash, without a suffix, which is why `media_type` is mandatory.
-- `kind` is `fulltext` or `pdf`. `rights` is a free label; claw keeps it and
-  never acts on it.
+- The JSON summary lists `kind` (`fulltext` or `pdf`) for each attempted
+  source. Only `media_type` selects the reader. Claw keeps the free label
+  `rights` in memory and takes no action on it. All reports omit `rights`.
 - Each JSON object must have unique member names after decoding, even inside
   ignored metadata. A duplicate stops the check before any article is read.
 - When several entries share a reference, exactly one carries
@@ -260,6 +288,8 @@ non-normal path, lies in a refused place (below), names no file, or names a
 file whose bytes do not hash to its `sha256`; if several entries share a
 reference and not exactly one is selected; or if any field is malformed. The
 same places are refused for the map file itself and for `--output-dir`.
+Keep the output directory in place throughout the run. The path check
+cannot prevent a later rename of the directory or its parents.
 
 A path lies in a refused place when it is inside the Mech checkout under
 examination or the claw checkout, or inside any other git checkout. Checkouts
@@ -303,9 +333,10 @@ An attempted item is matched against the mapped file by
 linkml-reference-validator 0.10.0 in the replay harness's separate uv
 environment, with the same network block, the Python version and a fixed
 set of reader and matcher package versions in the header, and the same
-`--worker-timeout` (default 1800 seconds, at most 86400, after which the
-worker's process group is killed and the command exits 2; SIGTERM and SIGHUP
-are handled as in the replay). Matching runs under a default
+`--worker-timeout` (default 1800 seconds, at most 86400). One timeout covers
+environment setup and all files. On timeout the command kills the worker
+group and exits 2. It handles SIGTERM and SIGHUP as in replay.
+Matching runs under a default
 `ReferenceValidationConfig()`, reporting the
 validator's own reason codes; bracketed text is therefore dropped and whole
 words are required exactly as in the replay. The worker hashes the bytes it
@@ -321,8 +352,10 @@ holds decides what a match or a no match means:
 | `application/pdf` | `PDFExtractor(backend=config.pdf_backend).extract`, the call `FileSource` makes for a local PDF | all text drawn on every page, running heads, footers and download stamps included |
 | `text/plain`, `text/markdown` | the bytes decoded as UTF-8, as `FileSource` reads a local text or Markdown file; the validator registers no text extractor | the whole file, markup included |
 
-The same statements are in the JSON summary (`text_coverage`) and the
-Markdown summary of every run.
+The table describes version 0.10.0. For other versions the JSON summary
+(`text_coverage`) and Markdown mark coverage as unverified.
+If the HTML reader lacks `extract_full_text`, HTML items
+receive `no_full_text_reader` and the summaries claim no HTML coverage.
 
 An attempted item is recorded as `not_compared`, never as a match and never
 as a wrong quote, when its media type has no reader (`unsupported_format`),
@@ -332,7 +365,9 @@ when the validator's `sniff_format` recognises the bytes as some other format
 not UTF-8 (`not_utf8`), or when the reader returns fewer than 200 characters
 (`too_little_text`, the worker's `MIN_TEXT_CHARACTERS`): that is a download
 stamp, a cover page or an error page rather than an article. A media type the
-sniffer cannot recognise is taken as declared. It is also `not_compared`,
+sniffer cannot recognise is taken as declared, except that an article XML
+root or article doctype in plain text or Markdown gives `media_type_mismatch`
+even without an XML declaration. An item is also `not_compared`,
 with the validator's own reason, when the validator rejects the quote before
 comparing it with any text: nothing left once brackets are removed
 (`no_quoted_text`), or too short or too long under its settings
@@ -365,11 +400,14 @@ printed. Libraries can write text from the file they read to the console: the
 validator's PDF reader logs raw bytes of the page it could not parse. So the
 worker disables logging, ignores warnings and points its standard output and
 error descriptors at the null device before importing the validator, and
-writes its own lines through duplicates of the original descriptors. The
-caller accepts only fixed refusal formats after the worker prefix. Diagnostic
-fields can include an entry or line number and a controlled reason. Paths,
-map values, parser messages, library output and unexpected exception details
-are withheld. The command exits 0
+writes its own lines through duplicates of the original descriptors.
+Code in the same process can still write directly to those duplicates.
+The caller checks the worker prefix and refusal format but cannot identify
+the writer. It shows the last recognized refusal. If none arrives on a
+failed run, check uv and its offline cache. A refusal can include an
+allowed reason and controlled fields such as an entry or line number.
+The caller withholds paths, map values, parser messages, other library
+output and unexpected exception details. The command exits 0
 for any counts and 2 when it cannot stand behind them.
 
 `tests/test_evidence_source_check.py` runs the worker under the validator the
@@ -378,7 +416,8 @@ matter, HTML full text, the short-text threshold, a quote rejected before
 comparing, and the PDF reader's log line) through the command's own isolated
 uv environment with `UV_OFFLINE=1`. Those tests are skipped only when uv is
 missing or the 0.10.0 environment cannot be built from uv's cache without the
-network, as on a fresh CI runner.
+network, as on a fresh CI runner. Alternate spellings need a case-insensitive
+volume or a macOS volume alias. The root alias test also runs on Linux.
 
 ## The MIM canary
 
@@ -416,11 +455,10 @@ records are generated from its curation sources, whose evidence they carry
 unchanged, so a repair goes into the curation source and is regenerated.
 
 The gate reads the manifest's `record_globs`, so they must name a Mech's
-authoritative records. CultureMech's name its derived merged layer, which is
-stale on evidence (91 quotes against 38,580 in the authoritative normalized
-corpus, almost all citing web or database sources), so CultureMech is not
-adopted ([#774](https://github.com/CultureBotAI/culturebotai-claw/issues/774),
-[#779](https://github.com/CultureBotAI/culturebotai-claw/issues/779)).
+authoritative records. CultureMech now selects the maintained recipes under
+`data/normalized_yaml/` ([#779](https://github.com/CultureBotAI/culturebotai-claw/issues/779)).
+Its gate remains disabled until it can check web and database citations
+([#774](https://github.com/CultureBotAI/culturebotai-claw/issues/774)).
 
 The other eleven stay disabled, and each manifest reason records the
 measurement and what adoption needs:
