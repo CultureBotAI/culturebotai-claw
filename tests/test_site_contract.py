@@ -17,7 +17,7 @@ from kg_microbe_fleet import load_fleet_manifest
 from kg_microbe_fleet.roots import MechRootError, resolve_mech_root
 from kg_microbe_site import ASSET_TAGS, check_page, check_site, read_page
 from kg_microbe_site.__main__ import main
-from kg_microbe_site.contract import site_base_path
+from kg_microbe_site.contract import site_asset_base, site_base_path
 
 PAGE = """<!doctype html>
 <html lang="en"><head><title>A page</title></head>
@@ -199,6 +199,36 @@ def write(root: Path, name: str, body: str) -> None:
     (root / name).write_text(
         f'<html lang="en"><head><title>t</title></head><body><h1>h</h1>{body}</body></html>'
     )
+
+
+@pytest.mark.parametrize("repo", ["AntibioticMech", "NaturalProductMech"])
+def test_project_404_assets_are_checked_locally(repo, tmp_path, capsys):
+    pages = tmp_path / "pages"
+    pages.mkdir()
+    base = f"https://culturebotai.github.io/{repo}/pages/"
+    write(pages, "404.html", f"""
+        <link rel="stylesheet" href="{base}style.css?v=2">
+        <script src="{base}theme-toggle.js"></script>
+    """)
+    (pages / "style.css").write_text(":root { --ink: #000000; --page: #ffffff; }")
+    (pages / "theme-toggle.js").touch()
+    args = ["check", "--mech", repo.lower(), "--root", str(tmp_path)]
+    assert main(args) == 0
+    (pages / "theme-toggle.js").unlink()
+    assert main(args) == 1
+    errors = capsys.readouterr().err
+    assert "BROKEN_REFERENCE" in errors and "theme-toggle.js" in errors
+    assert "EXTERNAL_ASSET" not in errors
+
+
+def test_a_sibling_project_on_the_same_host_is_still_external(tmp_path, capsys):
+    write(tmp_path, "404.html", """
+        <script src="https://culturebotai.github.io/Other/pages/tool.js"></script>
+        <script src="https://other.example/AntibioticMech/pages/tool.js"></script>
+    """)
+    (tmp_path / "tool.js").touch()
+    assert main(["check", "--mech", "antibioticmech", "--site", str(tmp_path)]) == 1
+    assert capsys.readouterr().err.count("EXTERNAL_ASSET") == 2
 
 
 def test_project_base_path_is_one_exact_site_absolute_prefix(site: Path):
@@ -644,6 +674,7 @@ def test_a_declared_site_still_holds_to_the_contract(mech):
         allowed_hosts=list(capability.settings.get("allowed_hosts", ())),
         published_root=(root / declared).resolve() if declared else None,
         base_path=site_base_path(MANIFEST.mechs[mech]),
+        asset_base=site_asset_base(MANIFEST.mechs[mech]),
     )
     assert {f.code for f in findings} == BASELINES[mech], [
         str(f) for f in findings[:5]
